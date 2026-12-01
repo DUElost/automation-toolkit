@@ -37,13 +37,26 @@ def _fingerprint(rec):
     return ("raw", caused)
 
 
+def _safe_int(val, default=1):
+    if val is None or val == "":
+        return default
+    return int(val)
+
+
 def dedup(records, config=None):
     """records: 12 列 dict 列表 -> (before, after)。"""
     threshold = 0.9
     if config:
         threshold = config.get("dedup", {}).get("similarity_threshold", threshold)
 
-    before = [dict(r, sum=1, DeviceCount=1) for r in records]
+    before = [
+        dict(
+            r,
+            sum=_safe_int(r.get("sum"), 1),
+            DeviceCount=_safe_int(r.get("DeviceCount"), 1),
+        )
+        for r in records
+    ]
 
     groups = []  # [(代表 rec, [成员 rec])]
     for rec in records:
@@ -90,9 +103,15 @@ def dedup(records, config=None):
             if m["ExpTime"] and (not best["ExpTime"] or m["ExpTime"] < best["ExpTime"]):
                 best = m
         out = dict(best)
-        out["sum"] = len(members)
-        # 出现该问题的样机次数（组内不同设备数）
-        out["DeviceCount"] = len({m.get("snNum", "") for m in members if m.get("snNum")})
+        out["sum"] = sum(_safe_int(m.get("sum"), 1) for m in members)
+        # 出现该问题的样机次数（组内不同设备数）；无 snNum 的预汇总输入回退累加 DeviceCount
+        sns = {m.get("snNum", "") for m in members if m.get("snNum")}
+        no_sn_dev_counts = [
+            _safe_int(m["DeviceCount"], 1)
+            for m in members
+            if not m.get("snNum") and "DeviceCount" in m and m["DeviceCount"] is not None
+        ]
+        out["DeviceCount"] = len(sns) + sum(no_sn_dev_counts)
         # Rom_Ram：组内唯一配置集合（跨设备配置不同时拼接，如 64GB+4GB/128GB+4GB）
         rr_set = []
         for m in members:
@@ -102,5 +121,11 @@ def dedup(records, config=None):
         if rr_set:
             out["Rom_Ram"] = "/".join(rr_set)
         after.append(out)
-    after.sort(key=lambda r: (r["ExpClass"], r["Package"], r["ExpTime"]))
+    after.sort(
+        key=lambda r: (
+            r.get("ExpClass") or "",
+            r.get("Package") or "",
+            r.get("ExpTime") or "",
+        )
+    )
     return before, after

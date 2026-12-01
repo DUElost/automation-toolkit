@@ -28,18 +28,27 @@ MTK 格式 Excel → 第三阶段 Jira 自动化
 ## 用法
 
 ```bash
+# 模式一：扫描第一阶段问题包目录（输出至 -d 目录）
 python scan_result.py -d <第一阶段保存根目录> [--threshold 0.9]
+
+# 模式二：合并跨主机 *_org.xls 清单为去重终表（不改动输入文件）
+python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>] [--threshold 0.9]
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `-d` | 第一阶段保存根目录（含 `{version}/{device}/{type}_{ts}/`）；产物 .xls 生成在此 |
+| `-d`, `--dir` | 第一阶段保存根目录（含 `{version}/{device}/{type}_{ts}/`）；产物 .xls 生成在此 |
+| `-merge_files_list`, `--merge-files-list` | UTF-8 清单文件路径（一行一个 `*_org.xls` 路径，忽略空行），跨主机合并去重为 `Result_MergeFiles.xls` |
+| `-o`, `--output-dir` | 仅用于 `-merge_files_list`：显式指定输出目录（默认当前工作目录下 `merge_result/{时间戳}/`） |
 | `--threshold` | 去重相似度阈值（默认 0.9，覆盖 config；NE 类用 pc 指纹硬匹配，不受阈值影响） |
 
-## 输出（生成在 -d 目录下）
+## 输出
 
-- `Result_None_None_MonkeyAEE_SPRD_{时间戳}.xls`：去重后（每组代表一行，Count=组内条数）
-- `Result_None_None_MonkeyAEE_SPRD_{时间戳}_org.xls`：去重前（每问题一行，Count=1）
+- `-d` 模式（生成在 `-d` 目录下）：
+  - `Result_None_None_MonkeyAEE_SPRD_{时间戳}.xls`：去重后（每组代表一行，Count=组内条数）
+  - `Result_None_None_MonkeyAEE_SPRD_{时间戳}_org.xls`：去重前（每问题一行，Count=1）
+- `-merge_files_list` 模式（生成在 `-o` 或 `merge_result/{时间戳}/` 下）：
+  - `Result_MergeFiles.xls`：跨主机合并去重终表（不改动或删除输入 `*_org.xls`）
 
 15 列（MTK 格式，表名 aeeexp）：`Id / Path / Version / ExpTime / ExpClass / ExpType / CurProcess / Package / Detail / CausedBy / extraTag / Count / Activity / DeviceCount / Rom_Ram`
 
@@ -87,11 +96,12 @@ pytest 覆盖 classify / collect / dedup / export / caused_by_rules / ylog_enric
 ## 目录结构
 
 ```
-scan_result.py            # 主入口（-d 输出）
+scan_result.py            # 主入口（-d / -merge_files_list）
 config.json               # ExpClass 映射 / 去重阈值 / 输出配置（15 列 / 文件名模板）
 modules/collect.py        # 问题包扫描 + 字段提取（MTK Detail 模板 / pid / Rom_Ram）
 modules/classify.py       # ExpClass 映射
 modules/dedup.py          # pc 指纹 + 清洗 SequenceMatcher 去重
+modules/merge.py          # 跨主机 *_org.xls 合并与去重
 modules/export.py         # xlwt .xls 导出（MTK 样式/列宽）
 modules/caused_by_rules.py # CausedBy/Detail 规则（默认对齐 ABPS config.xml）
 test/                     # pytest
