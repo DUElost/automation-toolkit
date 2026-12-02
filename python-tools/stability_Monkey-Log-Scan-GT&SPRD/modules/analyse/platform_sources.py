@@ -247,14 +247,114 @@ class PlatformSources:
 
     # ---- uniview（展锐异常监控，AEE 等价物）----
 
+    _GENERIC_REBOOT_REASONS = frozenset((
+        "unknow_reboot",
+        "unknown_reboot",
+        "reboot due to sysdump finish",
+    ))
+    _NORMAL_REBOOT_EXACT = frozenset((
+        "normalboot",
+        "normal",
+        "userrequested",
+        "reboot,userrequested",
+        "shutdown",
+        "poweroff",
+        "bootloader",
+        "recovery",
+        "fastboot",
+    ))
+    _ABNORMAL_REBOOT_KEYWORDS = (
+        "ap_watchdog",
+        "watchdog",
+        "kernel_crash",
+        "panic",
+        "sysdump",
+        "minidump",
+        "ramdump",
+        "hardlockup",
+        "softlockup",
+        "hung",
+        "crash",
+        "exception",
+        "tz_crash",
+        "modem_crash",
+        "wcn_crash",
+        "fatal",
+        "abort",
+        "thermal",
+        "ocp",
+        "uvlo",
+        "smpl",
+    )
+
+    @classmethod
+    def _pick_primary_reboot_reason(cls, reasons):
+        """从重复 reboot_reason 中选取主因，避免被结尾通用提示覆盖。"""
+        cleaned = [r.strip() for r in reasons if isinstance(r, str) and r.strip()]
+        if not cleaned:
+            return ""
+        for r in cleaned:
+            low = r.lower()
+            if (low not in cls._GENERIC_REBOOT_REASONS
+                    and not low.startswith("reboot into normal")):
+                return r
+        for r in cleaned:
+            if r.lower().startswith("reboot into normal"):
+                return r
+        return cleaned[0]
+
+    @classmethod
+    def _parse_uniview_json(cls, raw):
+        """解析单行 unievent_info JSON，保留重复出现的 reboot_reason 键。"""
+        import json as _json
+
+        reboot_reasons = []
+
+        def _hook(pairs):
+            obj = {}
+            for k, v in pairs:
+                if k == "reboot_reason" and isinstance(v, str):
+                    s = v.strip()
+                    if s:
+                        reboot_reasons.append(s)
+                obj[k] = v
+            return obj
+
+        obj = _json.loads(raw, object_pairs_hook=_hook)
+        if isinstance(obj, dict) and reboot_reasons:
+            obj["reboot_reason"] = cls._pick_primary_reboot_reason(reboot_reasons)
+            if len(reboot_reasons) > 1:
+                obj["reboot_reasons"] = reboot_reasons
+        return obj
+
+    @classmethod
+    def _is_normal_reboot_event(cls, ev):
+        """区分正常重启与异常重启（存在异常信号时保留，明确正常重启时过滤）。"""
+        reasons = list(ev.get("reboot_reasons") or [])
+        if ev.get("reboot_reason"):
+            reasons.append(ev["reboot_reason"])
+        for r in reasons:
+            low = str(r).strip().lower()
+            if any(kw in low for kw in cls._ABNORMAL_REBOOT_KEYWORDS):
+                return False
+        file_paths = ev.get("file_path") or []
+        if isinstance(file_paths, str):
+            file_paths = [file_paths]
+        for fp in file_paths:
+            if any(kw in str(fp).lower() for kw in ("minidump", "sysdump", "ramdump")):
+                return False
+        for r in reasons:
+            low = str(r).strip().lower()
+            if low in cls._NORMAL_REBOOT_EXACT or low.startswith("reboot into normal"):
+                return True
+        return False
+
     def _handle_uniview(self, src_cfg, type_dir):
         """处理单个 uniview 类型目录：unievent_info 增量检测 + 新 tar.gz 拉取。
 
         type_dir: /data/ylog/uniview_exception/{Type.event_id}
         返回新增事件 dict 列表（含 tag/event_name 信号），供事件检测。
         """
-        import json as _json
-
         info_lines = self.adb.run_command(
             f"adb -s {self.device} shell cat {type_dir}/unievent_info")
         events = []
@@ -263,7 +363,7 @@ class PlatformSources:
             if not line or not line.startswith("{"):
                 continue
             try:
-                obj = _json.loads(line)
+                obj = self._parse_uniview_json(line)
             except ValueError:
                 continue
             # 事件行特征：含 kick_datetime / event_time / reboot_reason
@@ -284,9 +384,9 @@ class PlatformSources:
         new_events = events[seen:]
         if not new_events:
             return []
-        # 过滤正常重启（reboot_reason=normalboot 非报错，uniview 记录每次开机）
+        # 过滤正常重启（normalboot / Reboot into normal* 非报错，保留异常重启）
         new_events = [ev for ev in new_events
-                      if ev.get("reboot_reason") != "normalboot"]
+                      if not self._is_normal_reboot_event(ev)]
         if not new_events:
             src_cfg["_uniview_seen"] = len(events)
             return []

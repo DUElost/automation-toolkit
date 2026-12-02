@@ -418,5 +418,55 @@ def test_snapshot_bugreport_skips_missing_package(tmp_path):
                    "scene_map": {}},
     }, adb=object())
     assert ps.snapshot_bugreport("data-app-crash_2026-08-13-011405") is None
+
+
+def test_uniview_reboot_dup_key_and_normal_filter(tmp_path):
+    """#38：unievent_info 重复 reboot_reason 保留主因，过滤正常重启并保留 ap_watchdog_timeout。"""
+    cfg = _fake_config()
+
+    class RebootAdb:
+        def run_command(self, cmd):
+            if "cat " in cmd:
+                return [
+                    '{"kick_datetime":"1970-01-01_00:06:02.276","event_time":362276,'
+                    '"reboot_reason":"unknow_reboot","reboot_reason":"Reboot into normal due to download finish"}',
+                    '{"kick_datetime":"2026-11-20_09:18:36.055","event_options":64,'
+                    '"file_path":["/data/minidump/1/"],"reboot_reason":" ap_watchdog_timeout",'
+                    '"reboot_reason":"Reboot due to sysdump finish"}',
+                    '{"kick_datetime":"2026-11-28_11:30:42.529","event_time":1795836642529,'
+                    '"reboot_reason":"normalboot","reboot_reason":"Reboot into normal"}',
+                    '{"kick_datetime":"2026-12-02_21:02:41.333","event_options":64,'
+                    '"file_path":["/data/minidump/1/"],"reboot_reason":" ap_watchdog_timeout",'
+                    '"reboot_reason":"Reboot due to sysdump finish"}',
+                ]
+            if "ls " in cmd:
+                return [
+                    "001-2026-11-20_09-18-36.tar.gz",
+                    "002-2026-12-02_21-02-41.tar.gz",
+                ]
+            return []
+
+        def pull_file(self, remote, local):
+            Path = __import__("pathlib").Path
+            p = Path(local)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("tar")
+            return []
+
+        def _run_argv(self, *a, **k):
+            return []
+
+    ps = PlatformSources("SN1", str(tmp_path), "sprd", cfg, adb=RebootAdb())
+    evs = ps._handle_uniview({"dest_folder": "uniview"},
+                             "/data/ylog/uniview_exception/Reboot.103000002")
+    assert len(evs) == 2
+    assert [e["reboot_reason"] for e in evs] == [
+        "ap_watchdog_timeout",
+        "ap_watchdog_timeout",
+    ]
+    assert os.path.isdir(os.path.join(str(tmp_path), "SN1", "Reboot_2026-11-20-091836"))
+    assert os.path.isdir(os.path.join(str(tmp_path), "SN1", "Reboot_2026-12-02-210241"))
+    assert not os.path.isdir(os.path.join(str(tmp_path), "SN1", "Reboot_1970-01-01-000602"))
+    assert not os.path.isdir(os.path.join(str(tmp_path), "SN1", "Reboot_2026-11-28-113042"))
     assert not os.path.isdir(os.path.join(
         str(tmp_path), "sn1", "data-app-crash_2026-08-13-011405"))
