@@ -245,6 +245,37 @@ def test_merge_preaggregated_counts_without_device_id(tmp_path):
     assert int(rows[0]["DeviceCount"]) == 9
 
 
+def test_merge_org_files_loads_default_config_when_none(tmp_path):
+    """直接调用 merge_org_files(config=None) 须加载默认 15 列，不得写出 0 列空表。"""
+    from modules.merge import merge_org_files
+
+    cfg = _load_config()
+    p = tmp_path / "a_org.xls"
+    export_xls(
+        [
+            _org_record(
+                expclass="JE",
+                exptype="data_app_crash",
+                package="com.demo",
+                caused_by="java.lang.NullPointerException",
+                exptime="2026-11-24-090000",
+                sn="SN1",
+            )
+        ],
+        str(p),
+        cfg,
+    )
+    listfile = tmp_path / "list.txt"
+    listfile.write_text(str(p) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    before_cnt, after_cnt, out_path = merge_org_files(str(listfile), output_dir=str(out_dir))
+    assert before_cnt == 1 and after_cnt == 1
+    sheet_name, headers, rows = _read_xls(out_path)
+    assert sheet_name == "aeeexp"
+    assert headers == cfg["export"]["columns"]
+    assert len(rows) == 1
+
+
 def test_merge_header_only_alongside_non_empty(tmp_path):
     """含只有表头的 *_org.xls 时正常合并非空行。"""
     cfg = _load_config()

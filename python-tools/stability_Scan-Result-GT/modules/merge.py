@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """跨主机 *_org.xls 合并与去重（不修改/删除任何输入原件）。"""
 
+import json
 import os
 import re
 from datetime import datetime
@@ -11,6 +12,7 @@ from modules.logger import TEST_LOGGER
 
 _PACKAGE_DIR_RE = re.compile(r"^(.+)[_-](\d{4}-\d{2}-\d{2}-\d{6})$")
 _DEVICE_ID_RE = re.compile(r"(?im)^\s*Device_id\s*:\s*([^\s\r\n]+)")
+_CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.json")
 
 _STRING_COLUMNS = (
     "Path",
@@ -188,8 +190,17 @@ def _resolve_output_dir(output_dir):
     return candidate
 
 
+def _load_default_config():
+    """加载与 CLI load_config() 同路径的默认 config.json。"""
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def merge_org_files(list_path, output_dir=None, config=None):
     """合并清单内全部 *_org.xls 并去重，输出 Result_MergeFiles.xls。"""
+    if config is None:
+        # 直接模块调用时勿传空 dict：export_xls 会写出 0 列空表
+        config = _load_default_config()
     xls_paths = read_list_file(list_path)
     TEST_LOGGER.info("待合并文件数: %d" % len(xls_paths))
 
@@ -207,5 +218,5 @@ def merge_org_files(list_path, output_dir=None, config=None):
     out_dir = _resolve_output_dir(output_dir)
     out_path = os.path.join(out_dir, MERGE_OUTPUT_FILENAME)
     TEST_LOGGER.info("导出 Excel（去重后）: %s" % out_path)
-    export_xls(after, out_path, config or {})
+    export_xls(after, out_path, config)
     return len(records), len(after), out_path
