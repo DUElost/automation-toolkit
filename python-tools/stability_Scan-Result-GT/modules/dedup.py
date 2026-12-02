@@ -37,13 +37,26 @@ def _fingerprint(rec):
     return ("raw", caused)
 
 
+def _safe_int(val, default=1):
+    if val is None or val == "":
+        return default
+    return int(val)
+
+
 def dedup(records, config=None):
     """records: 12 列 dict 列表 -> (before, after)。"""
     threshold = 0.9
     if config:
         threshold = config.get("dedup", {}).get("similarity_threshold", threshold)
 
-    before = [dict(r, sum=1, DeviceCount=1) for r in records]
+    before = [
+        dict(
+            r,
+            sum=_safe_int(r.get("sum"), 1),
+            DeviceCount=_safe_int(r.get("DeviceCount"), 1),
+        )
+        for r in records
+    ]
 
     groups = []  # [(代表 rec, [成员 rec])]
     for rec in records:
@@ -90,17 +103,32 @@ def dedup(records, config=None):
             if m["ExpTime"] and (not best["ExpTime"] or m["ExpTime"] < best["ExpTime"]):
                 best = m
         out = dict(best)
-        out["sum"] = len(members)
-        # 出现该问题的样机次数（组内不同设备数）
-        out["DeviceCount"] = len({m.get("snNum", "") for m in members if m.get("snNum")})
-        # Rom_Ram：组内唯一配置集合（跨设备配置不同时拼接，如 64GB+4GB/128GB+4GB）
+        out["sum"] = sum(_safe_int(m.get("sum"), 1) for m in members)
+        # DeviceCount：有 snNum 按唯一设备计数；无 snNum 才累加成员 DeviceCount。
+        # 输入须为逐条 org 行（每行 1 次出现）或不含 Device_id 的预汇总行——
+        # 若混入已去重终表行（Detail 仍带 Device_id 且 DeviceCount>1），会按 1 台计。
+        sns = {m.get("snNum", "") for m in members if m.get("snNum")}
+        no_sn_dev_counts = [
+            _safe_int(m["DeviceCount"], 1)
+            for m in members
+            if not m.get("snNum") and "DeviceCount" in m and m["DeviceCount"] is not None
+        ]
+        out["DeviceCount"] = len(sns) + sum(no_sn_dev_counts)
+        # Rom_Ram：组内唯一配置集合（跨设备配置不同时拼接，如 64GB+4GB/128GB+4GB）。
+        # 跳过 export 占位符 "/"，避免跨主机合并拼出 "//64GB+4GB"；全空时由 export_xls 兜底 "/"。
         rr_set = []
         for m in members:
             rr = m.get("Rom_Ram")
-            if rr and rr not in rr_set:
+            if rr and rr != "/" and rr not in rr_set:
                 rr_set.append(rr)
         if rr_set:
             out["Rom_Ram"] = "/".join(rr_set)
         after.append(out)
-    after.sort(key=lambda r: (r["ExpClass"], r["Package"], r["ExpTime"]))
+    after.sort(
+        key=lambda r: (
+            r.get("ExpClass") or "",
+            r.get("Package") or "",
+            r.get("ExpTime") or "",
+        )
+    )
     return before, after

@@ -105,3 +105,15 @@ def test_jank_focus_timeout_cross_device_merged():
     assert len(after) == 1
     assert after[0]["sum"] == 2
     assert after[0]["DeviceCount"] == 2
+
+
+def test_rom_ram_placeholder_slash_skipped_on_merge():
+    """已导出 *_org.xls 的 Rom_Ram=\"/\" 占位符不得拼进 \"//64GB+4GB\"。"""
+    a = _rec("JE", "com.foo", "Caused by: java.lang.NPE", "2026-08-05-110000")
+    a["Rom_Ram"] = "/"
+    b = _rec("JE", "com.foo", "Caused by: java.lang.NPE", "2026-08-05-120000")
+    b["Rom_Ram"] = "64GB+4GB"
+    b["snNum"] = "SN2"
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["Rom_Ram"] == "64GB+4GB"
