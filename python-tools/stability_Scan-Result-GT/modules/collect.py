@@ -1511,6 +1511,8 @@ def _collect_package(package_dir, version, device):
 
     if expclass == "SR" and _is_normal_reboot(package_dir, ev):
         return None
+    if expclass == "SR" and exp_type == "Reboot" and ev and ev.get("reboot_reason"):
+        exp_type = str(ev["reboot_reason"]).strip() or exp_type
 
     detail = _find_file(package_dir, ("detail.txt",))
     detail_lines = _read_lines(detail) if detail else []

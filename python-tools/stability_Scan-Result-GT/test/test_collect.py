@@ -830,6 +830,7 @@ def test_reboot_dup_key_ap_watchdog_timeout_and_normal_reboot_filter(tmp_path):
     assert [r["ExpTime"] for r in records] == ["2026-11-20-091836", "2026-12-02-210241"]
     for r in records:
         assert r["ExpClass"] == "SR"
+        assert r["ExpType"] == "ap_watchdog_timeout"
         assert "ap_watchdog_timeout" in r["Detail"]
         assert r["CausedBy"].startswith("class:[SR]")
 
