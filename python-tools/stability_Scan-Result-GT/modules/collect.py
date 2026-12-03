@@ -1495,6 +1495,22 @@ def _is_normal_reboot(package_dir, ev=None):
     return False
 
 
+def _extract_sr_reboot_reason(package_dir, ev=None):
+    """提取 SR 异常重启原因：优先 unievent_info 主因，通用 sysdump 提示时回退 dump_report.txt。"""
+    ev_reason = str((ev or {}).get("reboot_reason") or "").strip()
+    if ev_reason and ev_reason.lower() not in _GENERIC_REBOOT_REASONS:
+        return ev_reason
+    dump = _read_pkg_file(package_dir, "dump_report.txt")
+    if dump:
+        for line in dump[:80]:
+            m = re.search(r"exception_reboot_reason\s*(?:is|:)\s*(\S+)", line, re.IGNORECASE)
+            if m:
+                val = m.group(1).strip()
+                if val and val.lower() not in _GENERIC_REBOOT_REASONS:
+                    return val
+    return ev_reason
+
+
 def _collect_package(package_dir, version, device):
     type_dash, ts = _parse_package_name(package_dir)
     exp_type = type_dash
@@ -1539,8 +1555,9 @@ def _collect_package(package_dir, version, device):
     elif expclass in ("Assert", "WCN", "SR"):
         # 参照 MTK：特殊类型无法确定进程时，CurProcess/Package 直接填 ExpClass；
         # SR 若有明确的 reboot_reason（如 ap_watchdog_timeout），优先写入 CurProcess/Package。
-        if expclass == "SR" and ev and ev.get("reboot_reason"):
-            package = str(ev["reboot_reason"]).strip() or expclass
+        if expclass == "SR":
+            sr_reason = _extract_sr_reboot_reason(package_dir, ev)
+            package = sr_reason or expclass
         else:
             package = expclass
         cur_process = package
