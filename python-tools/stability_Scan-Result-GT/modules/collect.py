@@ -36,6 +36,45 @@ _PACKAGE_RE = re.compile(r"^(.+)[_-](\d{4}-\d{2}-\d{2}-\d{6})$")
 # Assert/WCN 已有专用指纹（unievent.message）；Jank 已有 event_name + 包名。
 # SR 仍走随机兜底，不按 reboot_reason 合并。
 _SKIP_UNIVIEW_CAUSE_FALLBACK = frozenset(("SWT", "Assert", "WCN", "SR"))
+_GENERIC_REBOOT_REASONS = frozenset((
+    "unknow_reboot",
+    "unknown_reboot",
+    "reboot due to sysdump finish",
+))
+_NORMAL_REBOOT_EXACT = frozenset((
+    "normalboot",
+    "normal",
+    "userrequested",
+    "reboot,userrequested",
+    "shutdown",
+    "poweroff",
+    "bootloader",
+    "recovery",
+    "fastboot",
+))
+_ABNORMAL_REBOOT_KEYWORDS = (
+    "ap_watchdog",
+    "watchdog",
+    "kernel_crash",
+    "panic",
+    "sysdump",
+    "minidump",
+    "ramdump",
+    "hardlockup",
+    "softlockup",
+    "hung",
+    "crash",
+    "exception",
+    "tz_crash",
+    "modem_crash",
+    "wcn_crash",
+    "fatal",
+    "abort",
+    "thermal",
+    "ocp",
+    "uvlo",
+    "smpl",
+)
 _AM_CRASH_RE = re.compile(r"am_crash:\s*\[([^]]+)\]")
 # ActivityRecord{… u0 com.foo/.Bar tN d0} → 包名 / 组件
 _ACTIVITY_RECORD_RE = re.compile(r"([\w.]+)/(\.?[\w.$]+)")
@@ -190,6 +229,43 @@ def _uniview_info_path(package_dir):
     return None
 
 
+def _pick_primary_reboot_reason(reasons):
+    """从同一 JSON 行可能出现的多条 reboot_reason 中选取主因（避免被结尾通用提示覆盖）。"""
+    cleaned = [r.strip() for r in reasons if isinstance(r, str) and r.strip()]
+    if not cleaned:
+        return ""
+    for r in cleaned:
+        low = r.lower()
+        if low not in _GENERIC_REBOOT_REASONS and not low.startswith("reboot into normal"):
+            return r
+    for r in cleaned:
+        if r.lower().startswith("reboot into normal"):
+            return r
+    return cleaned[0]
+
+
+def _parse_uniview_json(raw):
+    """解析单段 JSON，保留重复出现的 reboot_reason 键。"""
+    reboot_reasons = []
+
+    def _hook(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k == "reboot_reason" and isinstance(v, str):
+                s = v.strip()
+                if s:
+                    reboot_reasons.append(s)
+            obj[k] = v
+        return obj
+
+    obj = json.loads(raw, object_pairs_hook=_hook)
+    if isinstance(obj, dict) and reboot_reasons:
+        obj["reboot_reason"] = _pick_primary_reboot_reason(reboot_reasons)
+        if len(reboot_reasons) > 1:
+            obj["reboot_reasons"] = reboot_reasons
+    return obj
+
+
 def _uniview_info(package_dir):
     """读取 uniview 事件元信息（unievent_info.json / unievent_info，包根）。
 
@@ -205,7 +281,7 @@ def _uniview_info(package_dir):
     except OSError:
         return None
     try:
-        obj = json.loads(text)
+        obj = _parse_uniview_json(text)
         if isinstance(obj, dict):
             return obj
     except (ValueError, json.JSONDecodeError):
@@ -218,7 +294,7 @@ def _uniview_info(package_dir):
         if not line.startswith("{"):
             continue
         try:
-            obj = json.loads(line)
+            obj = _parse_uniview_json(line)
         except (ValueError, json.JSONDecodeError):
             continue
         if not isinstance(obj, dict):
@@ -1371,6 +1447,70 @@ def _build_detail(expclass, package_dir, exp_detail, ev, summary,
     return _truncate("\n".join(parts))
 
 
+def _has_abnormal_reboot_signal(package_dir, ev):
+    """判断 Reboot 包是否存在异常重启信号（watchdog/panic/sysdump/minidump 等）。"""
+    if ev:
+        reasons = list(ev.get("reboot_reasons") or [])
+        if ev.get("reboot_reason"):
+            reasons.append(ev["reboot_reason"])
+        for r in reasons:
+            low = str(r).strip().lower()
+            if any(kw in low for kw in _ABNORMAL_REBOOT_KEYWORDS):
+                return True
+        file_paths = ev.get("file_path") or []
+        if isinstance(file_paths, str):
+            file_paths = [file_paths]
+        for fp in file_paths:
+            low_fp = str(fp).lower()
+            if any(kw in low_fp for kw in ("minidump", "sysdump", "ramdump")):
+                return True
+
+    dump = _read_pkg_file(package_dir, "dump_report.txt")
+    if dump:
+        dump_text = "\n".join(dump[:80]).lower()
+        if any(kw in dump_text for kw in _ABNORMAL_REBOOT_KEYWORDS):
+            return True
+    return False
+
+
+def _is_normal_reboot(package_dir, ev=None):
+    """区分正常重启与异常重启：仅当存在明确正常重启信号且无异常信号时返回 True。"""
+    if _has_abnormal_reboot_signal(package_dir, ev):
+        return False
+
+    if ev:
+        reasons = list(ev.get("reboot_reasons") or [])
+        if ev.get("reboot_reason"):
+            reasons.append(ev["reboot_reason"])
+        for r in reasons:
+            low = str(r).strip().lower()
+            if low in _NORMAL_REBOOT_EXACT or low.startswith("reboot into normal"):
+                return True
+
+    dump = _read_pkg_file(package_dir, "dump_report.txt")
+    if dump:
+        dump_text = "\n".join(dump[:80]).lower()
+        if "reboot into normal" in dump_text:
+            return True
+    return False
+
+
+def _extract_sr_reboot_reason(package_dir, ev=None):
+    """提取 SR 异常重启原因：优先 unievent_info 主因，通用 sysdump 提示时回退 dump_report.txt。"""
+    ev_reason = str((ev or {}).get("reboot_reason") or "").strip()
+    if ev_reason and ev_reason.lower() not in _GENERIC_REBOOT_REASONS:
+        return ev_reason
+    dump = _read_pkg_file(package_dir, "dump_report.txt")
+    if dump:
+        for line in dump[:80]:
+            m = re.search(r"exception_reboot_reason\s*(?:is|:)\s*(\S+)", line, re.IGNORECASE)
+            if m:
+                val = m.group(1).strip()
+                if val and val.lower() not in _GENERIC_REBOOT_REASONS:
+                    return val
+    return ev_reason
+
+
 def _collect_package(package_dir, version, device):
     type_dash, ts = _parse_package_name(package_dir)
     exp_type = type_dash
@@ -1384,6 +1524,9 @@ def _collect_package(package_dir, version, device):
             if pat.search(base):
                 expclass = name
                 break
+
+    if expclass == "SR" and _is_normal_reboot(package_dir, ev):
+        return None
 
     detail = _find_file(package_dir, ("detail.txt",))
     detail_lines = _read_lines(detail) if detail else []
@@ -1410,8 +1553,13 @@ def _collect_package(package_dir, version, device):
             (ev or {}).get("appname") or (ev or {}).get("proc") or "")
         cur_process = component or package
     elif expclass in ("Assert", "WCN", "SR"):
-        # 参照 MTK：特殊类型无法确定进程时，CurProcess/Package 直接填 ExpClass
-        package = expclass
+        # 参照 MTK：特殊类型无法确定进程时，CurProcess/Package 直接填 ExpClass；
+        # SR 若有明确的 reboot_reason（如 ap_watchdog_timeout），优先写入 CurProcess/Package。
+        if expclass == "SR":
+            sr_reason = _extract_sr_reboot_reason(package_dir, ev)
+            package = sr_reason or expclass
+        else:
+            package = expclass
         cur_process = package
         if expclass in ("Assert", "WCN"):
             # 可去重：unievent.message 稳定根因串；不用 event_name，不用随机兜底
@@ -1569,6 +1717,9 @@ def collect_problems(root, config=None):
         pkg_name = os.path.basename(pkg)
         TEST_LOGGER.info("采集 [%d/%d] %s/%s %s" % (idx, total, version, device, pkg_name))
         rec = _collect_package(pkg, version, device)
+        if rec is None:
+            TEST_LOGGER.info("  -> 跳过正常重启")
+            continue
         if device in device_rom_ram:
             rec["Rom_Ram"] = device_rom_ram[device]
         records.append(rec)

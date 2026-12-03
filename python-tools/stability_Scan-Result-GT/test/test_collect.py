@@ -797,3 +797,58 @@ def test_ke_killed_by_signal_from_kernel_log(tmp_path):
     set_active_rules()
     caused = extract_caused_by("KE", pkg)
     assert "killed by signal" in caused
+
+
+def test_reboot_dup_key_ap_watchdog_timeout_and_normal_reboot_filter(tmp_path):
+    """unievent_info 重复 reboot_reason 保留主因，并区分正常重启与异常重启。"""
+    unievent_raw = (
+        '{"sn":"0010NX26BE009600","software_version":"MLY-LX3-16-261119V343","event_count":"2"}\n'
+        '{"event_id":"103000002","event_type":"FAULT","event_level":"GENERAL","event_name":"Boot Category"}\n'
+        '{"kick_datetime":"1970-01-01_00:06:02.276","event_time":362276,"reboot_reason":"unknow_reboot",'
+        '"pwroff_reason":"device power down","reboot_reason":"Reboot into normal due to download finish"}\n'
+        '{"kick_datetime":"2026-11-20_09:18:36.055","event_options":64,"event_time":1795137516055,'
+        '"file_path":["/data/minidump/1/"],"reboot_reason":" ap_watchdog_timeout",'
+        '"pwroff_reason":"device power down","reboot_reason":"Reboot due to sysdump finish"}\n'
+        '{"kick_datetime":"2026-11-28_11:30:42.529","event_time":1795836642529,"reboot_reason":"normalboot",'
+        '"pwroff_reason":"device power down","reboot_reason":"Reboot into normal"}\n'
+        '{"kick_datetime":"2026-12-02_21:02:41.333","event_options":64,"event_time":1796216561333,'
+        '"file_path":["/data/minidump/1/"],"reboot_reason":" ap_watchdog_timeout",'
+        '"pwroff_reason":"device power down","reboot_reason":"Reboot due to sysdump finish"}\n'
+    )
+    for ts in (
+        "1970-01-01-000602",
+        "2026-11-20-091836",
+        "2026-11-28-113042",
+        "2026-12-02-210241",
+    ):
+        pkg = _make_package(str(tmp_path), "Reboot", ts, summary="类型: Reboot  场景: SR\n")
+        with open(os.path.join(pkg, "unievent_info"), "w", encoding="utf-8") as f:
+            f.write(unievent_raw)
+
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 2
+    assert [r["ExpTime"] for r in records] == ["2026-11-20-091836", "2026-12-02-210241"]
+    for r in records:
+        assert r["ExpClass"] == "SR"
+        assert r["ExpType"] == "Reboot"
+        assert r["Package"] == "ap_watchdog_timeout"
+        assert r["CurProcess"] == "ap_watchdog_timeout"
+        assert "ap_watchdog_timeout" in r["Detail"]
+        assert r["CausedBy"].startswith("class:[SR]")
+
+
+def test_reboot_normal_dump_report_filtered(tmp_path):
+    """dump_report.txt 明确为 Reboot into normal 且无异常信号时跳过。"""
+    import tarfile
+    import io
+
+    pkg = _make_package(str(tmp_path), "Reboot", "2026-11-28-113042",
+                        summary="类型: Reboot  场景: SR\n")
+    with tarfile.open(os.path.join(pkg, "001-2026-11-28_11-30-42.tar.gz"), "w:gz") as tf:
+        data = b"-bootcause_cmdline is Reboot into normal\n"
+        info = tarfile.TarInfo("001-2026-11-28_11-30-42/dump_report.txt")
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+
+    records = collect_problems(str(tmp_path))
+    assert records == []
