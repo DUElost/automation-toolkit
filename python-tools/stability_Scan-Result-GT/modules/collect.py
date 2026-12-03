@@ -1511,8 +1511,6 @@ def _collect_package(package_dir, version, device):
 
     if expclass == "SR" and _is_normal_reboot(package_dir, ev):
         return None
-    if expclass == "SR" and exp_type == "Reboot" and ev and ev.get("reboot_reason"):
-        exp_type = str(ev["reboot_reason"]).strip() or exp_type
 
     detail = _find_file(package_dir, ("detail.txt",))
     detail_lines = _read_lines(detail) if detail else []
@@ -1539,8 +1537,12 @@ def _collect_package(package_dir, version, device):
             (ev or {}).get("appname") or (ev or {}).get("proc") or "")
         cur_process = component or package
     elif expclass in ("Assert", "WCN", "SR"):
-        # 参照 MTK：特殊类型无法确定进程时，CurProcess/Package 直接填 ExpClass
-        package = expclass
+        # 参照 MTK：特殊类型无法确定进程时，CurProcess/Package 直接填 ExpClass；
+        # SR 若有明确的 reboot_reason（如 ap_watchdog_timeout），优先写入 CurProcess/Package。
+        if expclass == "SR" and ev and ev.get("reboot_reason"):
+            package = str(ev["reboot_reason"]).strip() or expclass
+        else:
+            package = expclass
         cur_process = package
         if expclass in ("Assert", "WCN"):
             # 可去重：unievent.message 稳定根因串；不用 event_name，不用随机兜底
