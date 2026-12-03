@@ -261,6 +261,67 @@ class TinnoProjectHistoryDbTest(unittest.TestCase):
             self.assertIn("PFDFAA-999", str(ctx.exception))
             self.assertIn("build_version", str(ctx.exception))
 
+    def test_is_usable_local_build_version_accepts_dailybuild_only_when_sprd_enabled(self) -> None:
+        sprd_version = "P532AA_EVT_16.0_DailyBuild_userdebug_202611090000"
+        self.assertFalse(self.module._is_usable_local_build_version(sprd_version))
+        self.assertTrue(self.module._is_usable_local_build_version(sprd_version, allow_sprd=True))
+        self.assertTrue(self.module._is_usable_local_build_version("MLD-NX2-16-260928V9"))
+        self.assertFalse(self.module._is_usable_local_build_version("12345678", allow_sprd=True))
+        self.assertFalse(self.module._is_usable_local_build_version("recognizeexception", allow_sprd=True))
+        self.assertFalse(self.module._is_usable_local_build_version(""))
+
+    def test_bind_local_build_versions_allows_sprd_only_for_configured_project(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "PFDCAA.db"
+            db = DatabaseManager({"type": "sqlite", "path": str(db_path)})
+            try:
+                db.insert_issue(
+                    {
+                        "jira_key": "PFDCAA-779",
+                        "status": "Open",
+                        "summary": "summary",
+                        "normalized_summary": "summary",
+                        "test_environment": "",
+                        "raw_caused_by": "",
+                        "assignee": "dai.lv",
+                        "bug_severity": "B",
+                        "priority": "Medium",
+                        "description": "desc",
+                        "resolution": "",
+                        "package_name": "pkg",
+                        "exp_class": "Assert",
+                        "exp_type": "",
+                        "cur_process": "",
+                        "version": "P532AA_EVT_16.0_DailyBuild_userdebug_202611090000",
+                        "count": 7,
+                        "device_count": 1,
+                        "source_file": "",
+                        "raw_data": {},
+                        "fix_version": "",
+                        "build_version": "P532AA_EVT_16.0_DailyBuild_userdebug_202611090000",
+                    }
+                )
+                snapshot_rows = [{"jira_key": "PFDCAA-779", "build_version": ""}]
+                bound = self.module.bind_local_build_versions(
+                    snapshot_rows,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                )
+                self.assertEqual(
+                    "P532AA_EVT_16.0_DailyBuild_userdebug_202611090000",
+                    bound[0]["build_version"],
+                )
+                with self.assertRaises(self.module.MissingLocalBuildVersionError):
+                    self.module.bind_local_build_versions(
+                        [{"jira_key": "PFDCAA-779", "build_version": ""}],
+                        db,
+                        project_key="PFDFAA",
+                        sprd_version_project_keys=["PFDCAA"],
+                    )
+            finally:
+                _close_db(db)
+
     def test_bind_local_build_versions_raises_when_local_build_version_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "PFDFAA.db"

@@ -1177,6 +1177,77 @@ class TinnoRegressionEntryTest(unittest.TestCase):
         self.assertEqual({"REGRESSION_PASS_PROGRESS": 1}, payload["action_counts"])
         self.assertEqual({"回归PASS判定": 1}, payload["reason_counts"])
 
+    def test_all_stage1_test_cases_roundtrip_to_stage2_for_mld_and_sprd(self) -> None:
+        import tinno_batch_jira_common as batch_common
+        import tinno_upload_template_common as upload_common
+
+        defaults = json.loads((TOOL_DIR / "config" / "tinno_jira_defaults.json").read_text(encoding="utf-8"))
+        summary_mapping = upload_common.load_test_case_summary(TOOL_DIR / "config" / "稳定性专项汇总.xlsx")
+        self.assertEqual(12, len(summary_mapping))
+
+        versions = [
+            "MLD-NX2-16-261117V108",
+            "P532AA_EVT_16.0_DailyBuild_userdebug_202611090000",
+        ]
+        for version in versions:
+            for test_case in summary_mapping:
+                with self.subTest(version=version, test_case=test_case):
+                    main_df = pd.DataFrame(
+                        [
+                            {
+                                "Version": version,
+                                "Package": "com.android.settings",
+                                "ExpClass": "Java (JE)",
+                                "ExpType": "system_app_crash",
+                                "CurProcess": "com.android.settings",
+                                "Count": 3,
+                                "Detail": "Settings crash detail",
+                                "CausedBy": "java.lang.NullPointerException",
+                                "TestCase": test_case,
+                            }
+                        ]
+                    )
+                    upload_rows = upload_common.build_upload_rows(
+                        main_df=main_df,
+                        defaults=defaults,
+                        package_mapping={},
+                        test_case_summary_mapping=summary_mapping,
+                        source_excel_path="input.xls",
+                    )
+                    self.assertEqual(1, len(upload_rows))
+                    row = upload_rows[0]
+                    summary = row["Summary"]
+
+                    expected_token = self.module.resolve_regression_specialty(test_case, defaults)
+                    self.assertTrue(expected_token)
+                    self.assertEqual(expected_token, self.module.extract_specialty_from_summary(summary))
+                    self.assertEqual(expected_token, batch_common.normalize_specialty_token_from_summary(summary, defaults))
+                    self.assertEqual(expected_token, batch_common.resolve_specialty_label(pd.Series(row), defaults))
+                    self.assertEqual(version, self.module._extract_summary_version(summary))
+                    self.assertEqual(version, self.module._row_version_text({"summary": summary}))
+                    self.assertEqual("Java (JE)", self.module._extract_summary_exp_class(summary))
+
+                    reg_row = self.module.build_regression_row(pd.Series(row), defaults)
+                    history_row = {
+                        "jira_key": "PFDCAA-999",
+                        "summary": summary,
+                        "affect_project": reg_row["affect_project"],
+                        "environment": reg_row["environment"],
+                        "exp_class": reg_row["exp_class"],
+                        "caused_by": reg_row["caused_by"],
+                    }
+                    matched = self.module.find_regression_match(
+                        reg_row,
+                        [history_row],
+                        SimpleNamespace(cause_similarity_threshold=0.9, required_exact_fields=["affect_project", "environment", "exp_class"]),
+                    )
+                    self.assertIsNotNone(matched)
+
+    def test_resolve_regression_specialty_strips_zhuanxiang_suffix_without_mapping(self) -> None:
+        self.assertEqual("待机", self.module.resolve_regression_specialty("待机专项", {}))
+        self.assertEqual("刷机压测", self.module.resolve_regression_specialty("刷机压测专项", {}))
+        self.assertEqual("MonkeyAEE", self.module.resolve_regression_specialty("Monkey专项", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

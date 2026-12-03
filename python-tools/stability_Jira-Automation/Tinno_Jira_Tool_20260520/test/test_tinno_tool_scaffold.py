@@ -72,6 +72,7 @@ class TinnoToolScaffoldTest(unittest.TestCase):
         self.assertTrue(rules["regression"]["enable_duplicate_followups"])
         self.assertTrue(rules["regression"]["write_audit_report"])
         self.assertIn("VFFCA", rules["regression"]["strict_version_project_keys"])
+        self.assertIn("PFDCAA", rules["regression"]["sprd_version_project_keys"])
 
     def test_parse_args_reads_cookie_env_and_mentions_cookie_priority(self) -> None:
         module = load_batch_entry_module()

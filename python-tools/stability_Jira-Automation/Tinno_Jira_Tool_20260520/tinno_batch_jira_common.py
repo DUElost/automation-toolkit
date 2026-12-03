@@ -44,6 +44,7 @@ EXCEL_FIELD_CANDIDATES = {
     "previous_version_status": ["Previous Version Status", "previous_version_status"],
     "previous_version_text": ["Previous Version Text", "previous_version_text"],
     "issue_nature": ["Issue Nature", "问题性质", "issue_nature"],
+    "count": ["Count", "count", "Duplicate Number"],
     "ps": ["PS", "ps"],
 }
 
@@ -75,6 +76,8 @@ DEFAULT_SPECIALTY_TOKENS = [
     "内存泄漏Stress",
     "ADB重启+Monkey",
     "联机UI重启",
+    "待机",
+    "刷机压测",
 ]
 
 
@@ -822,20 +825,56 @@ def _dedupe_labels(values: List[str]) -> List[str]:
     return deduped
 
 
+def parse_summary_tokens(summary: Any) -> List[str]:
+    """Extract bracketed tokens from a Jira summary in order."""
+    return [item.strip() for item in re.findall(r"\[([^\]]+)\]", str(summary or "")) if item.strip()]
+
+
+def is_summary_version_token(token: Any) -> bool:
+    """Match Tinno MLD (261109V1) or SPRD/DailyBuild (202611090000) version tokens."""
+    text = str(token or "").strip()
+    if not text:
+        return False
+    if re.search(r"\d{6}V\d+", text, flags=re.IGNORECASE):
+        return True
+    if re.search(r"(?:^|[^0-9])20\d{6}(?:\d{4})?(?:[^0-9]|$)", text):
+        return True
+    return False
+
+
+def find_summary_version_index(tokens: List[str]) -> int:
+    """Locate the version token index in bracketed summary tokens.
+
+    Prefer explicit MLD/SPRD version tokens; fall back to slot 3 when the summary
+    follows the standard `[prefix][product][Total Number N][version][specialty]...` layout.
+    """
+    for index, token in enumerate(tokens):
+        if is_summary_version_token(token):
+            return index
+    if len(tokens) >= 5 and re.match(r"^Total Number \d+$", tokens[2], flags=re.IGNORECASE):
+        return 3
+    return -1
+
+
+def extract_version_from_summary(summary: Any) -> str:
+    """Extract version token from a Jira summary."""
+    tokens = parse_summary_tokens(summary)
+    version_index = find_summary_version_index(tokens)
+    if 0 <= version_index < len(tokens):
+        return tokens[version_index]
+    return ""
+
+
 def extract_specialty_token_from_summary(summary: Any) -> str:
     """从 Summary 提取专项 token（第一阶段写入的就是专项标签）。
 
-    优先取版本号段后的下一个 token；旧版单号段格式（如 `VVTB35.41-1`、`P2`）不满足
-    版本号正则时，回退按固定结构 `[自动化][产品][Total Number N][版本][专项]...` 取第 5 段。
+    优先取版本号段后的下一个 token；旧版或异形版本号不满足版本号正则时，
+    按固定结构 `[自动化][产品][Total Number N][版本][专项]...` 取第 5 段。
     """
-    tokens = [item.strip() for item in re.findall(r"\[([^\]]+)\]", str(summary or "")) if item.strip()]
-    for index, token in enumerate(tokens):
-        if re.search(r"\d{6}V\d+", token, flags=re.IGNORECASE):
-            if index + 1 < len(tokens):
-                return tokens[index + 1]
-            break
-    if len(tokens) >= 5 and re.match(r"^Total Number \d+$", tokens[2], flags=re.IGNORECASE):
-        return tokens[4]
+    tokens = parse_summary_tokens(summary)
+    version_index = find_summary_version_index(tokens)
+    if version_index >= 0 and version_index + 1 < len(tokens):
+        return tokens[version_index + 1]
     return ""
 
 
@@ -913,11 +952,7 @@ def _version_text_for_model_label(row: Any) -> str:
     version = str(clean_cell_value(find_first_value(row, "versions", "")) or "").strip()
     if version:
         return version
-    summary = str(find_first_value(row, "summary", "") or "")
-    for token in re.findall(r"\[([^\]]+)\]", summary):
-        if re.search(r"\d{6}V\d+", token, flags=re.IGNORECASE):
-            return token.strip()
-    return ""
+    return extract_version_from_summary(find_first_value(row, "summary", ""))
 
 
 def resolve_model_label(row: Any) -> str:

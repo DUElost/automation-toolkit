@@ -62,6 +62,7 @@ Tinno 独立 Jira 工具，不与 Transsion 工具混用。
   - `enable_duplicate_followups=true`
   - `write_audit_report=true`
   - `strict_version_project_keys=["VFFCA"]`
+  - `sprd_version_project_keys=["PFDCAA"]`（532/SPRD DailyBuild 专用校验与比较分支；其余项目走默认规则）
 - `config/regression_comment_config.json`
   结构化 PASS / FAIL 备注模板配置
   - `common`

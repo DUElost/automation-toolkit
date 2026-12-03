@@ -50,11 +50,17 @@ DEFAULT_TEST_CASE_ALIAS_MAPPING = {
     "reboot": "开关机专项",
     "restart": "开关机专项",
     "adbrebootmonkey": "ADB重启+Monkey专项",
+    "uireboot": "联机UI重启专项",
+    "onlineuireboot": "联机UI重启专项",
     "factoryreset": "恢复出厂专项",
     "memleakstress": "内存泄漏Stress专项",
     "memoryleakstress": "内存泄漏Stress专项",
     "ddr": "DDR专项",
     "gpu": "GPU压力专项",
+    "standby": "待机专项",
+    "idle": "待机专项",
+    "flash": "刷机压测专项",
+    "flashstress": "刷机压测专项",
 }
 
 DEFAULT_TEST_CASE_LABEL_MAPPING = {

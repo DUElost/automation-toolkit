@@ -66,6 +66,9 @@
     "write_audit_report": true,
     "strict_version_project_keys": [
       "VFFCA"
+    ],
+    "sprd_version_project_keys": [
+      "PFDCAA"
     ]
   },
   "output": {

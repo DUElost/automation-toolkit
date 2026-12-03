@@ -328,6 +328,56 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
                 self.assertEqual(expected_action, decision.action)
                 self.assertEqual(expected_reason, decision.reason)
 
+    def test_sprd_532_project_compares_by_date_ignoring_middle_tokens(self) -> None:
+        decision = executor.decide_action(
+            current_row={"project": "PFDCAA"},
+            history={
+                "status": "Resolved",
+                "resolution": "Done",
+                "fix_version": "P532AA_EVT_16.0_user_202611200000",
+                "affect_project": "PFDCAA",
+            },
+            current_version="P532AA_EVT_16.0_DailyBuild_userdebug_202611240000",
+            sprd_version_project_keys=["PFDCAA"],
+        )
+        self.assertEqual("MANUAL_REVIEW", decision.action)
+
+        pass_decision = executor.evaluate_regression_pass(
+            pass_count=0,
+            required_versions=2,
+            current_version="P532AA_EVT_16.0_DailyBuild_userdebug_202611240000",
+            fix_version="P532AA_EVT_16.0_user_202611200000",
+            already_verified=[],
+            project_key="PFDCAA",
+            sprd_version_project_keys=["PFDCAA"],
+        )
+        self.assertEqual("REGRESSION_PASS_PROGRESS", pass_decision.action)
+
+        skip_decision = executor.evaluate_regression_pass(
+            pass_count=0,
+            required_versions=2,
+            current_version="P532AA_EVT_16.0_DailyBuild_userdebug_202611190000",
+            fix_version="P532AA_EVT_16.0_user_202611200000",
+            already_verified=[],
+            project_key="PFDCAA",
+            sprd_version_project_keys=["PFDCAA"],
+        )
+        self.assertEqual("REGRESSION_PASS_SKIP", skip_decision.action)
+        self.assertEqual("CURRENT_VERSION_BEFORE_FIX_VERSION", skip_decision.reason)
+
+        # 非 SPRD 项目不走 SPRD 分支，保持原默认规则
+        non_sprd_decision = executor.evaluate_regression_pass(
+            pass_count=0,
+            required_versions=2,
+            current_version="P532AA_EVT_16.0_DailyBuild_userdebug_202611240000",
+            fix_version="P532AA_EVT_16.0_user_202611200000",
+            already_verified=[],
+            project_key="PFDFAA",
+            sprd_version_project_keys=["PFDCAA"],
+        )
+        self.assertEqual("REGRESSION_PASS_SKIP", non_sprd_decision.action)
+        self.assertEqual("CURRENT_VERSION_BEFORE_FIX_VERSION", non_sprd_decision.reason)
+
 
 if __name__ == "__main__":
     unittest.main()

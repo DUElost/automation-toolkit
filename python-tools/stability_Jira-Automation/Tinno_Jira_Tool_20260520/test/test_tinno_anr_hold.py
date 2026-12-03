@@ -105,6 +105,51 @@ class TinnoAnrHoldTest(unittest.TestCase):
         self.assertEqual(6, rules.anr_hold.min_submit_count)
         self.assertEqual(["ANR"], rules.anr_hold.exp_class_keywords)
 
+    def test_resolve_row_occurrence_count_falls_back_to_summary_total_number(self) -> None:
+        import importlib.util
+        import pandas as pd
+
+        module_path = TOOL_DIR / "create_tinno_jira_batch_from_excel.py"
+        spec = importlib.util.spec_from_file_location("tinno_batch_entry_anr_test", module_path)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        row_without_count = pd.Series(
+            {
+                "Summary": "[自动化][P532AA][Total Number 2][P532AA_EVT_16.0_DailyBuild_userdebug_202611240000][开关机][ANR]android.process.media发生ANR",
+            }
+        )
+        self.assertEqual(2, module._resolve_row_occurrence_count(row_without_count))
+
+        row_with_count = pd.Series(
+            {
+                "Count": 4,
+                "Summary": "[自动化][P532AA][Total Number 2]...",
+            }
+        )
+        self.assertEqual(4, module._resolve_row_occurrence_count(row_with_count))
+
+    def test_distinct_caused_by_anr_records_stay_isolated_in_hold_pool(self) -> None:
+        base = {
+            "affect_project": "PFDCAA",
+            "environment": "*Package:* ['android.process.media']\n*ExpClass:* ANR\n*ExpType:* data_app_anr",
+            "exp_class": "ANR",
+        }
+        held = [
+            {**base, "id": 1, "caused_by": "at android.os.BinderProxy.transactNative(Native method)", "count": 2},
+            {**base, "id": 2, "caused_by": "at libcore.io.Linux.access(Native method)", "count": 1},
+        ]
+        decision = anr_hold.evaluate_anr_hold(
+            current_row={**base, "caused_by": "at dalvik.system.DexFile.openDexFileNative(Native method)"},
+            current_count=1,
+            hold_records=held,
+            min_submit_count=6,
+        )
+        self.assertTrue(decision.hold)
+        self.assertEqual(1, decision.cumulative_count)
+        self.assertEqual([], decision.matched_record_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

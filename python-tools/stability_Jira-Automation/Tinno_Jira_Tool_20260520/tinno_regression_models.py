@@ -24,6 +24,7 @@ SECTION_KEYS = {
         "enable_duplicate_followups",
         "write_audit_report",
         "strict_version_project_keys",
+        "sprd_version_project_keys",
     },
     "output": {"sqlite_path", "excel_summary_dir"},
     "anr_hold": {"enabled", "min_submit_count", "exp_class_keywords"},
@@ -60,6 +61,7 @@ class RegressionConfig:
     enable_duplicate_followups: bool = False
     write_audit_report: bool = True
     strict_version_project_keys: List[str] = field(default_factory=list)
+    sprd_version_project_keys: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -249,6 +251,11 @@ def load_regression_rules(path: Union[str, Path]) -> RegressionRules:
         strict_version_project_keys=_coerce_str_list(
             regression_data.get("strict_version_project_keys", []),
             "regression.strict_version_project_keys",
+            allow_empty=True,
+        ),
+        sprd_version_project_keys=_coerce_str_list(
+            regression_data.get("sprd_version_project_keys", []),
+            "regression.sprd_version_project_keys",
             allow_empty=True,
         ),
     )

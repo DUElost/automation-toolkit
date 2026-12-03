@@ -35,15 +35,20 @@ if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
 from tinno_batch_jira_common import (
+    DEFAULT_TEST_CASE_LABEL_MAPPING,
     add_issue_comment,
     build_field_name_lookup,
     build_issue_fields,
     clean_cell_value,
     connect_to_jira,
     extract_allowed_values,
+    extract_specialty_token_from_summary,
+    extract_version_from_summary,
     fetch_issue_snapshot_fields,
     find_first_value,
+    find_summary_version_index,
     get_create_meta_fields,
+    parse_summary_tokens,
     resolve_project_key,
     transition_issue_to_closed,
     update_issue_fields,
@@ -68,7 +73,7 @@ from tinno_anr_hold import (
     is_anr_issue,
     parse_occurrence_count,
 )
-from tinno_regression_executor import decide_action, evaluate_regression_pass
+from tinno_regression_executor import _is_sprd_version_project, decide_action, evaluate_regression_pass
 from tinno_regression_matcher import is_strong_match
 from tinno_regression_models import load_regression_rules
 from tinno_regression_report import write_excel_summary
@@ -412,16 +417,25 @@ class MissingLocalBuildVersionError(ValueError):
     """本地项目库缺少可用的出现版本 build_version。"""
 
 
-def _is_usable_local_build_version(value: Any) -> bool:
+def _is_usable_local_build_version(value: Any, *, allow_sprd: bool = False) -> bool:
     text = str(value or "").strip()
     if not text:
         return False
-    return bool(re.search(r"\d{6}V\d+", text, flags=re.IGNORECASE))
+    # 默认 MLD 风格：261109V1
+    if re.search(r"\d{6}V\d+", text, flags=re.IGNORECASE):
+        return True
+    # 532/SPRD 专属分支：P532AA_EVT_..._202611090000（8位日期或12位时间戳）
+    if allow_sprd and re.search(r"(?:^|[^0-9])20\d{6}(?:\d{4})?(?:[^0-9]|$)", text):
+        return True
+    return False
 
 
 def bind_local_build_versions(
     snapshot_rows: List[Dict[str, Any]],
     project_db: DatabaseManager | None,
+    *,
+    project_key: Any = None,
+    sprd_version_project_keys: Any = None,
 ) -> List[Dict[str, Any]]:
     """用本地项目库出现版本覆盖快照；缺失或非法时直接报错。"""
     if not snapshot_rows:
@@ -436,7 +450,9 @@ def bind_local_build_versions(
             continue
         local_row = get_project_history_issue(project_db, jira_key) or {}
         build_version = str(local_row.get("build_version") or "").strip()
-        if not _is_usable_local_build_version(build_version):
+        row_project = str(project_key or infer_history_project_key(row) or "").strip()
+        allow_sprd = _is_sprd_version_project(row_project, sprd_version_project_keys)
+        if not _is_usable_local_build_version(build_version, allow_sprd=allow_sprd):
             missing_keys.append(jira_key)
             continue
         row["build_version"] = build_version
@@ -700,10 +716,7 @@ def _row_version_text(row: Dict[str, Any]) -> str:
         text = str(row.get(key) or "").strip()
         if text:
             return text
-    for token in re.findall(r"\[([^\]]+)\]", str(row.get("summary") or "")):
-        if re.search(r"\d{6}V\d+", token, flags=re.IGNORECASE):
-            return token.strip()
-    return ""
+    return extract_version_from_summary(row.get("summary"))
 
 
 def _match_current_version_by_board(
@@ -726,26 +739,25 @@ def _match_current_version_by_board(
 
 
 def _parse_summary_tokens(summary: Any) -> List[str]:
-    return [item.strip() for item in re.findall(r"\[([^\]]+)\]", str(summary or "")) if item.strip()]
+    return parse_summary_tokens(summary)
 
 
 def _find_summary_version_index(tokens: List[str]) -> int:
-    for index, token in enumerate(tokens):
-        if re.search(r"\d{6}V\d+", token, flags=re.IGNORECASE):
-            return index
-    return -1
+    return find_summary_version_index(tokens)
 
 
 def _extract_summary_test_case(summary: Any) -> str:
-    tokens = _parse_summary_tokens(summary)
-    version_index = _find_summary_version_index(tokens)
-    if version_index >= 0 and version_index + 2 < len(tokens):
-        return tokens[version_index + 1]
-    return ""
+    return extract_specialty_token_from_summary(summary)
 
 
 def build_test_case_label_mapping(defaults: Dict[str, Any]) -> Dict[str, str]:
     normalized_mapping: Dict[str, str] = {}
+    for raw_label, raw_token in DEFAULT_TEST_CASE_LABEL_MAPPING.items():
+        label = str(raw_label or "").strip()
+        token = str(raw_token or "").strip()
+        if label and token:
+            normalized_mapping[label] = token
+            normalized_mapping[token] = token
     raw_mapping = defaults.get("test_case_label_mapping", {}) or {}
     if isinstance(raw_mapping, dict):
         for raw_label, raw_token in raw_mapping.items():
@@ -763,7 +775,12 @@ def resolve_regression_specialty(specialty: Any, defaults: Dict[str, Any]) -> st
     specialty_text = str(specialty or "").strip()
     if not specialty_text:
         return ""
-    return build_test_case_label_mapping(defaults).get(specialty_text, specialty_text)
+    mapping = build_test_case_label_mapping(defaults)
+    if specialty_text in mapping:
+        return mapping[specialty_text]
+    if specialty_text.endswith("专项") and len(specialty_text) > 2:
+        return specialty_text[:-2]
+    return specialty_text
 
 
 def resolve_regression_specialties(raw_specialties: List[Any], defaults: Dict[str, Any]) -> List[str]:
@@ -837,14 +854,7 @@ def _extract_exp_class_from_environment(environment_text: Any) -> str:
 
 
 def _extract_summary_version(summary: Any) -> str:
-    tokens = _parse_summary_tokens(summary)
-    version_index = _find_summary_version_index(tokens)
-    if version_index >= 0:
-        return tokens[version_index]
-    for token in tokens:
-        if re.search(r"\d{6}V\d+", token, flags=re.IGNORECASE):
-            return token
-    return ""
+    return extract_version_from_summary(summary)
 
 
 def _extract_summary_exp_class(summary: Any) -> str:
@@ -1480,6 +1490,18 @@ def _extract_total_number(summary: Any) -> int:
         return 0
 
 
+def _resolve_row_occurrence_count(row: Any) -> int:
+    """Resolve occurrence count from Count column first, then [Total Number N] in Summary."""
+    raw_count = find_first_value(row, "count", None)
+    if raw_count not in ("", None):
+        return parse_occurrence_count(raw_count)
+    summary = str(find_first_value(row, "summary", "") or "")
+    total_number = _extract_total_number(summary)
+    if total_number > 0:
+        return total_number
+    return 1
+
+
 def _normalize_upload_row(source_row: Any) -> Dict[str, Any]:
     if source_row is None:
         return {}
@@ -2052,6 +2074,7 @@ def process_regression_pass_candidates(
     status_rules = getattr(regression_rules, "status_rules", None)
     required_versions = int(getattr(regression_config, "required_regression_pass_versions", 2) or 2)
     strict_version_project_keys = get_strict_version_project_keys(regression_rules)
+    sprd_version_project_keys = get_sprd_version_project_keys(regression_rules)
     prefixes = list(version_prefixes) if version_prefixes is not None else registered_version_prefixes()
     resolved_statuses = list(getattr(status_rules, "resolved_statuses", []) or [])
     resolved_fixed_resolutions = list(getattr(status_rules, "resolved_fixed_resolutions", []) or [])
@@ -2137,6 +2160,7 @@ def process_regression_pass_candidates(
             build_version=history_row.get("build_version"),
             project_key=project_key,
             strict_version_project_keys=strict_version_project_keys,
+            sprd_version_project_keys=sprd_version_project_keys,
             ignore_version_prefix=ignore_prefix,
         )
         reason = pass_decision.reason or "回归PASS判定"
@@ -2439,12 +2463,20 @@ def is_regression_enabled(regression_rules: Any) -> bool:
     return bool(getattr(regression_config, "enabled", True))
 
 
-def get_strict_version_project_keys(regression_rules: Any) -> List[str]:
+def _get_regression_project_keys(regression_rules: Any, field_name: str) -> List[str]:
     regression_config = getattr(regression_rules, "regression", None)
-    values = getattr(regression_config, "strict_version_project_keys", []) or []
+    values = getattr(regression_config, field_name, []) or []
     if isinstance(values, str):
         return [values] if values.strip() else []
     return [str(item).strip() for item in values if str(item).strip()]
+
+
+def get_strict_version_project_keys(regression_rules: Any) -> List[str]:
+    return _get_regression_project_keys(regression_rules, "strict_version_project_keys")
+
+
+def get_sprd_version_project_keys(regression_rules: Any) -> List[str]:
+    return _get_regression_project_keys(regression_rules, "sprd_version_project_keys")
 
 
 def is_duplicate_followups_enabled(regression_rules: Any) -> bool:
@@ -2704,7 +2736,12 @@ def run_excel_mode(args: argparse.Namespace) -> int:
             )
             snapshot_rows = deduplicate_snapshot_rows_by_jira_key(snapshot_rows)
             try:
-                snapshot_rows = bind_local_build_versions(snapshot_rows, project_db)
+                snapshot_rows = bind_local_build_versions(
+                    snapshot_rows,
+                    project_db,
+                    project_key=batch_project_key,
+                    sprd_version_project_keys=get_sprd_version_project_keys(regression_rules),
+                )
             except MissingLocalBuildVersionError as exc:
                 logger.error("%s", exc)
                 return 1
@@ -2758,10 +2795,11 @@ def run_excel_mode(args: argparse.Namespace) -> int:
                         matched_row or {},
                         current_version=regression_row.get("current_version", ""),
                         strict_version_project_keys=get_strict_version_project_keys(regression_rules),
+                        sprd_version_project_keys=get_sprd_version_project_keys(regression_rules),
                     )
 
                 anr_hold_config = get_anr_hold_config(regression_rules)
-                current_occurrence_count = parse_occurrence_count(find_first_value(row, "count", 1))
+                current_occurrence_count = _resolve_row_occurrence_count(row)
                 if (
                     str(getattr(decision, "action", "") or "") == "CREATE_NEW"
                     and project_db is not None
@@ -3186,7 +3224,12 @@ def run_regression_verify_mode(args: argparse.Namespace) -> int:
         snapshot_rows = all_snapshot_rows
         snapshot_rows = deduplicate_snapshot_rows_by_jira_key(snapshot_rows)
         try:
-            snapshot_rows = bind_local_build_versions(snapshot_rows, project_db)
+            snapshot_rows = bind_local_build_versions(
+                snapshot_rows,
+                project_db,
+                project_key=project_key,
+                sprd_version_project_keys=get_sprd_version_project_keys(regression_rules),
+            )
         except MissingLocalBuildVersionError as exc:
             logger.error("%s", exc)
             return 1

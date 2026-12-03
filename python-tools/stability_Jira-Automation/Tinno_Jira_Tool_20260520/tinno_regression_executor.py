@@ -105,6 +105,35 @@ def _compare_versions_by_date(version_a: str, version_b: str) -> int:
     return 0
 
 
+def _extract_sprd_date_tuple(version: Any) -> tuple[int, int] | None:
+    """Extract (YYYYMMDD, suffix_num) from SPRD/DailyBuild versions for 532 project."""
+    text = _normalize_text(version)
+    if not text:
+        return None
+    sprd_matches = re.findall(r"(?:^|[^0-9])(20\d{6})(\d{4})?(?:[^0-9]|$)", text)
+    if sprd_matches:
+        date_part, time_part = sprd_matches[-1]
+        return int(date_part), int(time_part or "0")
+    v_matches = re.findall(r"(?:^|[^0-9])(\d{6})V(\d+)(?:[^0-9]|$)", text, flags=re.IGNORECASE)
+    if v_matches:
+        date_part, v_part = v_matches[-1]
+        return int(f"20{date_part}"), int(v_part)
+    return None
+
+
+def _compare_sprd_versions(version_a: str, version_b: str) -> int:
+    """Compare SPRD versions by extracted build date/timestamp; fallback to token order."""
+    a_tuple = _extract_sprd_date_tuple(version_a)
+    b_tuple = _extract_sprd_date_tuple(version_b)
+    if a_tuple is not None and b_tuple is not None:
+        if a_tuple < b_tuple:
+            return -1
+        if a_tuple > b_tuple:
+            return 1
+        return 0
+    return _compare_versions(version_a, version_b)
+
+
 def _compare_mld_versions(
     current_version: str,
     fix_version: str,
@@ -177,6 +206,10 @@ def _is_strict_version_project(project_key: str, strict_version_project_keys: An
     return project_key.upper() in _normalize_project_keys(strict_version_project_keys)
 
 
+def _is_sprd_version_project(project_key: str, sprd_version_project_keys: Any = None) -> bool:
+    return project_key.upper() in _normalize_project_keys(sprd_version_project_keys)
+
+
 def _select_fix_version_for_comparison(fix_version: Any) -> str:
     versions = _split_versions(fix_version)
     if not versions:
@@ -229,12 +262,14 @@ def decide_action(
     current_version: Any,
     *,
     strict_version_project_keys: Any = None,
+    sprd_version_project_keys: Any = None,
 ) -> ActionDecision:
     status = _normalize_text(history.get("status"))
     resolution = _normalize_text(history.get("resolution"))
     fix_version = _normalize_text(history.get("fix_version"))
     build_version = _normalize_text(history.get("build_version"))
     project_key = _resolve_project_key(current_row, history)
+    use_sprd_compare = _is_sprd_version_project(project_key, sprd_version_project_keys)
 
     if _is_open_like(status):
         return ActionDecision(
@@ -261,7 +296,12 @@ def decide_action(
                 manual_review=True,
                 comment_required=False,
             )
-        if _compare_versions(current_version_text, build_version) > 0:
+        dup_cmp = (
+            _compare_sprd_versions(current_version_text, build_version)
+            if use_sprd_compare
+            else _compare_versions(current_version_text, build_version)
+        )
+        if dup_cmp > 0:
             return ActionDecision(
                 action="DUPLICATE_COMMENT",
                 update_jira=False,
@@ -329,8 +369,14 @@ def decide_action(
                         manual_review=True,
                         comment_required=False,
                     )
-        # current_version vs fix_version (Jira): ignore LX board on fix.
-        if _compare_versions_by_date(current_version_text, comparison_fix_version) >= 0:
+        # current_version vs fix_version (Jira): SPRD 532 uses dedicated date/timestamp branch;
+        # other projects keep the legacy comparison branch.
+        fix_cmp = (
+            _compare_sprd_versions(current_version_text, comparison_fix_version)
+            if use_sprd_compare
+            else _compare_versions_by_date(current_version_text, comparison_fix_version)
+        )
+        if fix_cmp >= 0:
             return ActionDecision(
                 action="MANUAL_REVIEW",
                 update_jira=False,
@@ -363,6 +409,7 @@ def evaluate_regression_pass(
     build_version: Any = None,
     project_key: Any = None,
     strict_version_project_keys: Any = None,
+    sprd_version_project_keys: Any = None,
     ignore_version_prefix: bool = False,
 ) -> RegressionPassDecision:
     current_version_text = _normalize_text(current_version)
@@ -434,8 +481,14 @@ def evaluate_regression_pass(
                     reason="CURRENT_VERSION_BEFORE_BUILD_VERSION",
                 )
 
-    # current_version vs fix_version (Jira): ignore LX board on fix.
-    if _compare_versions_by_date(current_version_text, comparison_fix_version) < 0:
+    # current_version vs fix_version (Jira): SPRD 532 uses dedicated date/timestamp branch;
+    # other projects keep the legacy comparison branch.
+    fix_cmp = (
+        _compare_sprd_versions(current_version_text, comparison_fix_version)
+        if _is_sprd_version_project(normalized_project_key, sprd_version_project_keys)
+        else _compare_versions_by_date(current_version_text, comparison_fix_version)
+    )
+    if fix_cmp < 0:
         return RegressionPassDecision(
             action="REGRESSION_PASS_SKIP",
             record_pass=False,
