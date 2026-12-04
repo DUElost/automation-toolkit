@@ -470,3 +470,27 @@ def test_uniview_reboot_dup_key_and_normal_filter(tmp_path):
     assert not os.path.isdir(os.path.join(str(tmp_path), "SN1", "Reboot_2026-11-28-113042"))
     assert not os.path.isdir(os.path.join(
         str(tmp_path), "sn1", "data-app-crash_2026-08-13-011405"))
+
+
+def test_uniview_reboot_without_tar_gz_skips_unknow_reboot(tmp_path):
+    """Reboot.103000002 目录未生成 .tar.gz 时（如 unknow_reboot），不建包也不算有效异常。"""
+    cfg = _fake_config()
+
+    class NoTarRebootAdb:
+        def run_command(self, cmd):
+            if "cat " in cmd:
+                return [
+                    '{"kick_datetime":"2026-11-18_14:35:11.562","event_time":1794983711,'
+                    '"reboot_reason":"unknow_reboot",'
+                    '"pmic_info":"pwroff_reason = &write-pwroff,reboot_reason = Charger connected"}',
+                ]
+            if "ls " in cmd:
+                return ["unievent_info"]
+            return []
+
+    ps = PlatformSources("SN1", str(tmp_path), "sprd", cfg, adb=NoTarRebootAdb())
+    src_cfg = {"dest_folder": "uniview"}
+    evs = ps._handle_uniview(src_cfg, "/data/ylog/uniview_exception/Reboot.103000002")
+    assert evs == []
+    assert src_cfg["_uniview_seen"] == 1
+    assert not os.path.isdir(os.path.join(str(tmp_path), "SN1", "Reboot_2026-11-18-143511"))

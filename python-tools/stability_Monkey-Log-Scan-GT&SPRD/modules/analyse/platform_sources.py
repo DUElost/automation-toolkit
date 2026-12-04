@@ -396,6 +396,12 @@ class PlatformSources:
             f'adb -s {self.device} shell "ls {type_dir}"')
         tar_names = sorted(t for t in (x.strip() for x in tars)
                            if t.endswith(".tar.gz"))
+        # Reboot / Boot Category 目录未生成 .tar.gz 转储包时（如仅记录 unknow_reboot），
+        # 不算有效异常重启事件，直接推进 seen 并跳过建包与 ylog 补采
+        type_dir_base = os.path.basename(type_dir.rstrip("/")).split(".")[0].lower()
+        if type_dir_base in ("reboot", "boot category") and not tar_names:
+            src_cfg["_uniview_seen"] = len(events)
+            return []
         # seen 逐事件推进：仅 tar 成功拉取（ok）或确认设备无对应包（none）才推进；
         # 设备有 tar 但匹配失败（nomatch）不推进，下次重试（避免永久漏导）
         processed = seen
