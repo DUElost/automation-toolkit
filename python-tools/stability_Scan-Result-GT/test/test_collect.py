@@ -852,3 +852,76 @@ def test_reboot_normal_dump_report_filtered(tmp_path):
 
     records = collect_problems(str(tmp_path))
     assert records == []
+
+
+def test_sr_kernel_crash_dump_report_dedup_and_distinguish(tmp_path):
+    """SR kernel_crash：从 dump_report.txt 提取稳定 panic 指纹去重，不同原因不误并。"""
+    import io
+    import json as _json
+    import tarfile
+    from modules.dedup import dedup
+
+    samples = (
+        (
+            "DEV1",
+            "2026-12-04-161222",
+            "sysrq triggered crash",
+            "[<ffffffd07ba05de4>] sysdump_panic_event+0x208/0x710 [sysdump]",
+            "[<ffffffd07ba04234>] get_exception_stack_info+0x11c/0x2d0 [sysdump]\n"
+            "[<ffffffd08057a850>] notifier_call_chain+0x90/0x174\n",
+        ),
+        (
+            "DEV2",
+            "2026-12-04-124103",
+            "sysrq triggered crash",
+            "[<ffffffd07e555de4>] sysdump_panic_event+0x208/0x710 [sysdump]",
+            "[<ffffffd07e554234>] get_exception_stack_info+0x11c/0x2d0 [sysdump]\n"
+            "[<ffffffd080282850>] notifier_call_chain+0x90/0x174\n",
+        ),
+        (
+            "DEV3",
+            "2026-12-04-191236",
+            "Unable to handle kernel NULL pointer dereference at virtual address 00000018",
+            "[<ffffffd080112234>] foo_driver_probe+0x44/0x120 [foo]",
+            "[<ffffffd080112234>] foo_driver_probe+0x44/0x120 [foo]\n"
+            "[<ffffffd080334455>] platform_probe+0x68/0xc0\n",
+        ),
+    )
+
+    for dev, ts, panic_reason, pc_sym, stack in samples:
+        pkg = os.path.join(str(tmp_path), "VER1", dev, f"Reboot_{ts}")
+        os.makedirs(pkg, exist_ok=True)
+        with open(os.path.join(pkg, "summary.txt"), "w", encoding="utf-8") as f:
+            f.write("类型: Reboot  场景: SR\n")
+        with open(os.path.join(pkg, "unievent_info.json"), "w", encoding="utf-8") as f:
+            _json.dump({
+                "kick_datetime": ts.replace("-", "_", 2).replace("-", ":"),
+                "reboot_reason": " kernel_crash",
+            }, f)
+        dump_txt = (
+            "-reason is kernel_crash\n"
+            "-bootcause_cmdline is Reboot into panic\n"
+            "-exception_reboot_reason: kernel_crash\n"
+            f"-exception_panic_reason:{panic_reason}\n"
+            f"-exception_pc_symbol:{pc_sym}\n"
+            f"-exception_stack_info:{stack}"
+        ).encode("utf-8")
+        with tarfile.open(os.path.join(pkg, f"001-{ts}.tar.gz"), "w:gz") as tf:
+            info = tarfile.TarInfo(f"001-{ts}/dump_report.txt")
+            info.size = len(dump_txt)
+            tf.addfile(info, io.BytesIO(dump_txt))
+
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 3
+    for r in records:
+        assert r["ExpClass"] == "SR"
+        assert r["Package"] == "kernel_crash"
+        assert r["CurProcess"] == "kernel_crash"
+        assert r["CausedBy"].startswith("exception_panic_reason:")
+
+    _before, after = dedup(records)
+    assert len(after) == 2
+    by_reason = {r["CausedBy"].splitlines()[0]: r for r in after}
+    sysrq_row = by_reason["exception_panic_reason: sysrq triggered crash"]
+    assert sysrq_row["sum"] == 2
+    assert sysrq_row["DeviceCount"] == 2

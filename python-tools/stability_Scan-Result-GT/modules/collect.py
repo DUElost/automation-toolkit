@@ -1511,6 +1511,53 @@ def _extract_sr_reboot_reason(package_dir, ev=None):
     return ev_reason
 
 
+_ADDR_BRACKET_RE = re.compile(r"\[<[0-9a-fA-Fx]+>\]\s*")
+_SR_PANIC_CAUSED_BY_PREFIXES = ("exception_panic_reason:", "exception_pc_symbol:")
+
+
+def _extract_sr_kernel_crash_caused_by(package_dir):
+    """从 dump_report.txt 提取 kernel_crash / panic 稳定指纹作为 CausedBy，供同类内核崩溃去重合并。"""
+    dump = _read_pkg_file(package_dir, "dump_report.txt")
+    if not dump:
+        return ""
+    panic_reason = ""
+    pc_symbol = ""
+    stack_frames = []
+    in_stack = False
+    for raw in dump[:120]:
+        s = raw.strip()
+        if not s:
+            in_stack = False
+            continue
+        if s.lower().startswith("-exception_panic_reason:"):
+            panic_reason = s.split(":", 1)[1].strip()
+            in_stack = False
+        elif s.lower().startswith("-exception_pc_symbol:"):
+            pc_symbol = _ADDR_BRACKET_RE.sub("", s.split(":", 1)[1]).strip()
+            in_stack = False
+        elif s.lower().startswith("-exception_stack_info:"):
+            first = _ADDR_BRACKET_RE.sub("", s.split(":", 1)[1]).strip()
+            if first:
+                stack_frames.append(first)
+            in_stack = True
+        elif in_stack:
+            if s.startswith("-"):
+                in_stack = False
+            elif len(stack_frames) < 4:
+                cleaned = _ADDR_BRACKET_RE.sub("", s).strip()
+                if cleaned:
+                    stack_frames.append(cleaned)
+    if not panic_reason and not pc_symbol:
+        return ""
+    parts = []
+    if panic_reason:
+        parts.append("exception_panic_reason: %s" % panic_reason)
+    if pc_symbol:
+        parts.append("exception_pc_symbol: %s" % pc_symbol)
+    parts.extend(stack_frames[:4])
+    return "\n".join(parts)
+
+
 def _collect_package(package_dir, version, device):
     type_dash, ts = _parse_package_name(package_dir)
     exp_type = type_dash
@@ -1569,8 +1616,11 @@ def _collect_package(package_dir, version, device):
                 caused_by = assert_cb
     else:
         cur_process = package
-    if expclass == "SR" or not caused_by:
-        # MTK 兜底：SR（严重重启）每个问题单独看待；其他类型无根因时防误合并
+    if expclass == "SR":
+        sr_cb = _extract_sr_kernel_crash_caused_by(package_dir)
+        caused_by = sr_cb or _fallback_caused_by(expclass, package)
+    elif not caused_by:
+        # 其他类型无根因时防误合并
         caused_by = _fallback_caused_by(expclass, package)
 
     summary = _find_summary(package_dir)
@@ -1625,9 +1675,10 @@ def _apply_ylog_enrich(records, save_root, config=None):
                 enrich_record(rec, pkg_dir, save_root, config)
             except Exception as exc:
                 TEST_LOGGER.warn("ylog enrich 失败: %s (%s)" % (label, exc))
-        # SR 等 enrich 后若误补 CausedBy，SR 仍强制兜底
+        # SR 若已有来自 dump_report.txt 的稳定 panic 根因，保留不被随机兜底覆盖
         if rec.get("ExpClass") == "SR":
-            rec["CausedBy"] = _fallback_caused_by(rec["ExpClass"], rec.get("Package", ""))
+            if not str(rec.get("CausedBy") or "").startswith(_SR_PANIC_CAUSED_BY_PREFIXES):
+                rec["CausedBy"] = _fallback_caused_by(rec["ExpClass"], rec.get("Package", ""))
         elif not rec.get("CausedBy"):
             rec["CausedBy"] = _fallback_caused_by(
                 rec.get("ExpClass", ""), rec.get("Package", ""))
