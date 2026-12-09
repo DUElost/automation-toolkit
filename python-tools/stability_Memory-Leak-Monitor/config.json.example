@@ -38,5 +38,17 @@
         "_note": "压力由平台专项（Monkey 长跑）提供，本工具默认只观测不施压",
         "monkey_enabled_env": "MEMLEAK_MONKEY",
         "monkey_default_enabled": false
+    },
+
+    "layer_monitor": {
+        "_note": "v13：SurfaceFlinger 图层泄露监测（主机侧只读采样 + 超阈值全量快照）",
+        "enabled_env": "MEMLEAK_LAYER_MONITOR",
+        "default_enabled": true,
+        "threshold": 3500,
+        "threshold_env": "MEMLEAK_LAYER_THRESHOLD",
+        "cooldown_seconds": 300,
+        "repeat_min_gain": 200,
+        "repeat_min_gain_env": "MEMLEAK_LAYER_REPEAT_GAIN",
+        "series_filename": "surfaceflinger_layers.txt"
     }
 }

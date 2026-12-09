@@ -8,6 +8,10 @@
 # v12（2026-11-19）：同一 (设备, 进程) 当日「早期信号补抓」需堆占比再涨 DUMP_REPEAT_MIN_PCT_GAIN 个百分点，
 #                   否则只记 INFO 跳过（现场：11-18/11-19 一台 launcher3 各 30/23 份、7–9GB，堆已进平台期）。
 #                   上穿档位（L1/L2）不受该门槛约束，只负责抬高当日峰值；RSS 触发两者都不参与。
+# v13（2026-12-08）：合入 SurfaceFlinger 图层泄露监测（源自 monkey_layer_tool_v5/ml_sampler.sh）：
+#                   每轮轻量记录图层数/窗口数到 surfaceflinger_layers.txt，达到阈值（默认 3500）
+#                   且满足冷却与当日增幅门槛时，在主机侧抓取 SF/window/meminfo 快照并走本地+15.4 双写。
+#                   不向设备推送常驻脚本，不替代既有 am dumpheap / logcat 逻辑，异常完全隔离。
 import sys
 
 import time
@@ -143,6 +147,31 @@ la_heap_level = {}               # v7: launcher3 堆档位状态
 app_heap_level = {}              # v8: (device, pkg) 堆档位状态（systemui/settings）
 device_log_path_map = {}         # device -> 产物目录（供加密轮询复用）
 MEMINFO_RSS_PATTERN = re.compile(r"^\s*([\d,]+)K:\s*([\w.-]+)") # 用于解析meminfo中进程内存的正则表达式
+
+# ── v13：SurfaceFlinger 图层泄露监测（主机侧只读采样 + 超阈值全量快照）──
+LAYER_MONITOR_ENABLED = os.environ.get("MEMLEAK_LAYER_MONITOR", "1") != "0"
+LAYER_SERIES_FILENAME = "surfaceflinger_layers.txt"
+LAYER_SERIES_MIN_INTERVAL = 30
+LAYER_SNAP_THRESHOLD = int(os.environ.get("MEMLEAK_LAYER_THRESHOLD", "3500"))
+LAYER_SNAP_COOLDOWN_SECONDS = int(os.environ.get("MEMLEAK_LAYER_SNAP_COOLDOWN", "300"))
+LAYER_SNAP_REPEAT_MIN_GAIN = int(os.environ.get("MEMLEAK_LAYER_REPEAT_GAIN", "200"))
+LAYER_CMD_TIMEOUT = 30
+LAYER_SNAP_TIMEOUT = 60
+LAYER_SNAP_SPECS = (
+    ("sflist.txt", "dumpsys SurfaceFlinger --list"),
+    ("sf_full.txt", "dumpsys SurfaceFlinger"),
+    ("windows.txt", "dumpsys window windows"),
+    ("meminfo_proc.txt", "cat /proc/meminfo"),
+    ("df_data.txt", "df -k /data"),
+    ("meminfo_system.txt", "dumpsys meminfo system"),
+    ("meminfo_com.android.launcher3.txt", "dumpsys meminfo com.android.launcher3"),
+    ("meminfo_com.android.systemui.txt", "dumpsys meminfo com.android.systemui"),
+    ("meminfo_com.android.settings.txt", "dumpsys meminfo com.android.settings"),
+    ("logcat_tail.txt", "logcat -d -b main,system,events,crash -v threadtime -t 500"),
+)
+layer_series_last_write = {}
+last_layer_snap_times = {}
+last_layer_snap_count_by_day = {}
 last_hprof_dump_times = {} # 【新增】记录每个设备上次dump hprof的时间
 last_dump_pct_by_day = {}  # v12: (设备, 进程, 当日日期) -> 当日已 dump 的最高堆占比（百分点）
 
@@ -1132,6 +1161,180 @@ def _adb_shell_quiet(device_id, cmd, timeout=30):
         return 1, ""
 
 
+def _adb_shell_raw(device_id, cmd, timeout=LAYER_CMD_TIMEOUT):
+    """执行设备 shell 并保留原始行缩进，返回 (rc, stdout)；不抛异常。"""
+    try:
+        result = subprocess.run(["adb", "-s", device_id, "shell", cmd],
+                                capture_output=True, text=True, timeout=timeout,
+                                encoding="utf-8", errors="replace")
+        return result.returncode, (result.stdout or "")
+    except subprocess.TimeoutExpired:
+        TEST_LOGGER.warning(f"设备 {device_id}: 命令超时 ({timeout}s): {cmd}")
+        return 124, ""
+    except Exception as e:
+        TEST_LOGGER.error(f"设备 {device_id}: adb shell 执行失败 ({cmd}): {e}")
+        return 1, ""
+
+
+def _read_surfaceflinger_layer_count(device_id):
+    """统计 dumpsys SurfaceFlinger --list 的图层总数；失败返回 None。"""
+    rc, out = _adb_shell_raw(device_id, "dumpsys SurfaceFlinger --list", timeout=LAYER_CMD_TIMEOUT)
+    if rc != 0:
+        TEST_LOGGER.debug(f"设备 {device_id}: 读取 SurfaceFlinger 图层列表失败 (rc={rc})")
+        return None
+    return sum(1 for ln in out.splitlines() if ln.strip())
+
+
+def _read_window_count(device_id):
+    """统计窗口数量（优先 dumpsys window windows，为空回退 dumpsys window）。"""
+    for cmd in ("dumpsys window windows", "dumpsys window"):
+        rc, out = _adb_shell_raw(device_id, cmd, timeout=LAYER_CMD_TIMEOUT)
+        if rc == 0 and out:
+            cnt = sum(1 for ln in out.splitlines() if re.match(r"^\s+Window\b", ln))
+            if cnt > 0:
+                return cnt
+    return 0
+
+
+def _append_layer_series(device_id, log_path, layer_count, window_count):
+    """落一行图层时序（主机时钟）：时间 | layers=... | windows=...。"""
+    now = time.time()
+    if now - layer_series_last_write.get(device_id, 0) < LAYER_SERIES_MIN_INTERVAL:
+        return
+    layer_series_last_write[device_id] = now
+    try:
+        os.makedirs(log_path, exist_ok=True)
+        line = "%s | layers=%d | windows=%d" % (
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            layer_count,
+            window_count,
+        )
+        with open(os.path.join(log_path, LAYER_SERIES_FILENAME), "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError as e:
+        TEST_LOGGER.error(f"设备 {device_id}: 写入 {LAYER_SERIES_FILENAME} 失败: {e}")
+
+
+def _trigger_layer_snapshot(device_id, log_path, layer_count, window_count):
+    """图层超阈值时在主机侧抓取 SF/window/meminfo 快照，先写本地暂存再镜像 15.4。"""
+    current_time = time.time()
+    last_ts = last_layer_snap_times.get(device_id, 0)
+    if (current_time - last_ts) < LAYER_SNAP_COOLDOWN_SECONDS:
+        TEST_LOGGER.info(
+            f"设备 {device_id}: 处于图层快照冷却期，跳过本次触发（距上次 {int(current_time - last_ts)}s，"
+            f"当前 layers={layer_count}）。"
+        )
+        return
+
+    day_key = f"{device_id}_{datetime.now().strftime('%Y-%m-%d')}"
+    prev_count = last_layer_snap_count_by_day.get(day_key)
+    if (LAYER_SNAP_REPEAT_MIN_GAIN > 0 and prev_count is not None
+            and (layer_count - prev_count) < LAYER_SNAP_REPEAT_MIN_GAIN):
+        TEST_LOGGER.info(
+            f"设备 {device_id}: 当日 {prev_count} 层时已抓过图层快照，本次 {layer_count} 层"
+            f"未再上涨 {LAYER_SNAP_REPEAT_MIN_GAIN} 层，跳过重复抓取。"
+        )
+        return
+
+    base_folder = os.path.basename(os.path.dirname(log_path.rstrip("/\"/"))) or "unknown_build"
+    snap_name = f"layer_snap_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    staging_snap_dir = os.path.join(LOCAL_HPROF_STAGING_ROOT, base_folder, device_id, snap_name)
+    share_snap_dir = os.path.join(log_path, snap_name)
+
+    try:
+        os.makedirs(staging_snap_dir, exist_ok=True)
+        os.makedirs(log_path, exist_ok=True)
+        local_free_gb = shutil.disk_usage(staging_snap_dir).free / (1024 ** 3)
+        share_free_gb = shutil.disk_usage(log_path).free / (1024 ** 3)
+    except OSError as e:
+        TEST_LOGGER.error(f"设备 {device_id}: 无法准备图层快照目录({e})，跳过快照。")
+        return
+
+    if local_free_gb < LOCAL_MIN_FREE_GB:
+        TEST_LOGGER.error(
+            f"设备 {device_id}: LAYER_SNAP_SKIPPED_DISK 本地剩余 {local_free_gb:.1f}GB < {LOCAL_MIN_FREE_GB}GB，"
+            f"跳过图层快照（layers={layer_count}）。"
+        )
+        return
+
+    if share_free_gb < MIRROR_MIN_FREE_GB:
+        TEST_LOGGER.warning(
+            f"设备 {device_id}: LAYER_SHARE_LOW_SKIP_COPY 15.4 剩余 {share_free_gb:.1f}GB < {MIRROR_MIN_FREE_GB}GB，"
+            f"本次图层快照仅保留本地镜像。"
+        )
+
+    TEST_LOGGER.warning(
+        f"设备 {device_id}: 图层数超阈值触发快照 layers={layer_count} (>= {LAYER_SNAP_THRESHOLD})，"
+        f"windows={window_count}"
+    )
+
+    saved_files = []
+    sf_captured = False
+    for fname, cmd in LAYER_SNAP_SPECS:
+        rc, out = _adb_shell_raw(device_id, cmd, timeout=LAYER_SNAP_TIMEOUT)
+        if fname == "windows.txt" and (rc != 0 or not out.strip()):
+            rc, out = _adb_shell_raw(device_id, "dumpsys window", timeout=LAYER_SNAP_TIMEOUT)
+        if rc == 0 and out.strip():
+            dst_local = os.path.join(staging_snap_dir, fname)
+            try:
+                with open(dst_local, "w", encoding="utf-8") as fh:
+                    fh.write(out)
+                saved_files.append(fname)
+                if fname in ("sflist.txt", "sf_full.txt"):
+                    sf_captured = True
+            except OSError as e:
+                TEST_LOGGER.error(f"设备 {device_id}: 写入快照文件 {dst_local} 失败: {e}")
+
+    meta_path = os.path.join(staging_snap_dir, "meta.txt")
+    try:
+        with open(meta_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                f"device={device_id}\n"
+                f"captured_at={datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"layers={layer_count}\n"
+                f"windows={window_count}\n"
+                f"threshold={LAYER_SNAP_THRESHOLD}\n"
+            )
+        saved_files.append("meta.txt")
+    except OSError as e:
+        TEST_LOGGER.error(f"设备 {device_id}: 写入图层快照 meta.txt 失败: {e}")
+
+    last_layer_snap_times[device_id] = current_time
+    if sf_captured:
+        last_layer_snap_count_by_day[day_key] = max(prev_count or 0, layer_count)
+
+    if share_free_gb < MIRROR_MIN_FREE_GB:
+        TEST_LOGGER.warning(f"设备 {device_id}: 已跳过 15.4 拷贝，图层快照仅存本地: {staging_snap_dir}")
+        return
+
+    try:
+        os.makedirs(share_snap_dir, exist_ok=True)
+        for fname in saved_files:
+            src_f = os.path.join(staging_snap_dir, fname)
+            dst_f = os.path.join(share_snap_dir, fname)
+            shutil.copyfile(src_f, dst_f)
+            try:
+                shutil.copystat(src_f, dst_f)
+            except OSError:
+                pass
+        TEST_LOGGER.info(f"设备 {device_id}: 图层快照已镜像到 15.4 ({len(saved_files)} 个文件): {share_snap_dir}")
+    except (OSError, shutil.Error) as e:
+        TEST_LOGGER.error(f"设备 {device_id}: 图层快照拷贝到 15.4 失败: {e}；本地留存 {staging_snap_dir}")
+
+
+def check_surfaceflinger_layers(device_id, log_path):
+    """v13：每轮采样 SurfaceFlinger 图层数与窗口数；超阈值抓主机侧全量快照。"""
+    if not LAYER_MONITOR_ENABLED:
+        return
+    layer_count = _read_surfaceflinger_layer_count(device_id)
+    if layer_count is None:
+        return
+    window_count = _read_window_count(device_id)
+    _append_layer_series(device_id, log_path, layer_count, window_count)
+    if layer_count >= LAYER_SNAP_THRESHOLD:
+        _trigger_layer_snapshot(device_id, log_path, layer_count, window_count)
+
+
 def _monkey_ps_state(device_id):
     """返回 (monkey_alive, watchdog_alive)。watchdog 的 cmdline 也含 monkey，需排除。"""
     rc, out = _adb_shell_quiet(device_id,
@@ -1350,6 +1553,10 @@ def collect_device_logs(device_id, final_log_path_for_this_device): # MODIFIED S
             # --- 特殊逻辑处理区 ---
             if batch_name == "batch_leak_check":
                 check_for_memory_leaks(device_id, device_log_dir)
+                try:
+                    check_surfaceflinger_layers(device_id, device_log_dir)
+                except Exception as e_layer:
+                    TEST_LOGGER.error(f"设备 {device_id}: 图层泄露监测异常（不影响内存泄漏监控）: {e_layer}")
 
             if batch_name == "batch_monkey":
                 _monkey_patrol(device_id, device_log_dir)
