@@ -3,8 +3,9 @@
 
 版本锚点
 --------
-主脚本 memleak_monitor_2d.py：sha256 前缀 c873d067，1544 行，为 v12。
-前一版 v11（8a6c1541，1516 行）已移入 archive/memleak_monitor_2d_261119_v11.py。
+主脚本 memleak_monitor_2d.py：sha256 前缀 cea2d1e1，1751 行，为 v13。
+前一版 v12（c873d067，1544 行）已移入 archive/memleak_monitor_2d_261119_v12.py。
+再前一版 v11（8a6c1541，1516 行）在 archive/memleak_monitor_2d_261119_v11.py；
 再前一版 v10（307f43b6，1495 行）在 archive/memleak_monitor_2d_261116_v10.py；
 v8（4bf9136e，1471 行）在 archive/memleak_monitor_2d_261102_v8.py。
 在跑版本不等于本文件，且必须逐台 sha 回读才算数（现态经 2026-11-19 20:06 逐台复测）：
@@ -81,8 +82,10 @@ Monkey 长跑专项中，system_server 的堆会缓慢爬坡直到打满（实�
     且取值为全限定包名；单进程文件（meminfo_heap.txt / meminfo_heap_launcher.txt）
     行内不带 proc=，与 v9 起的历史曲线保持同一解析口径。
     meminfo_rss_top.txt         "system=…; launcher=…; settings=…; systemui=…" 四目标 RSS
+    surfaceflinger_layers.txt   v13 新增：SurfaceFlinger 图层数与窗口数时序（主机时钟）
 触发样本：
     leak_<pkg>_<时间戳>.hprof  → 先 pull 到主机本地暂存，再镜像中心共享盘，两边做字节校验
+    layer_snap_<时间戳>/       → v13 新增：图层数 ≥3500 时主机侧抓取 SF/window/meminfo/logcat 尾部快照（先写本地暂存再镜像 15.4）
 目录命名由设备属性派生：<ro.product.name>_<段2>_<buildtoken>_<YYMMDD>_Systeminfo
 （generate_device_log_folder_name_components 负责解析两种 display id 形态，见 test/）
 
@@ -109,7 +112,9 @@ MonkeyTest.sh                  设备侧压测启动器；本工具默认不调�
     bash stop_2d.sh                    # 需要提前收口时
 
 环境变量：MEMLEAK_MONKEY（默认 0）、MEMLEAK_STAGING、MEMLEAK_HOT_FILE、
-          MEMLEAK_SERIAL_PREFIXES（默认取 535 族六个前缀）。
+          MEMLEAK_SERIAL_PREFIXES（默认取 535 族六个前缀）、
+          MEMLEAK_LAYER_MONITOR（默认 1，设 0 关闭图层监测）、
+          MEMLEAK_LAYER_THRESHOLD（默认 3500）、MEMLEAK_LAYER_REPEAT_GAIN（默认 200）。
 
 压力来源约定
 ------------
@@ -138,6 +143,14 @@ MEMLEAK_MONKEY 默认为 0：本工具只观测，Monkey 压力由测试平台�
 
 变更记录
 --------
+v13 2026-12-08  合入 SurfaceFlinger 图层泄露监测（源自 monkey_layer_tool_v5/ml_sampler.sh，全主机侧适配）。
+                · 时序采样：在 batch_leak_check（270s）中采集 `dumpsys SurfaceFlinger --list` 图层数
+                  与 `dumpsys window windows` 窗口数，以主机时钟追加 `surfaceflinger_layers.txt`。
+                · 超阈值快照：图层数 >= LAYER_SNAP_THRESHOLD（默认 3500，冷却 300s，当日重复增量门槛
+                  LAYER_SNAP_REPEAT_MIN_GAIN = 200）时在主机侧采集 sflist/sf_full/windows/meminfo/df/logcat 尾部，
+                  走与 hprof 一致的本地暂存（10GB 门槛）+ 15.4 镜像（20GB 门槛），不在手机落大文件或常驻进程。
+                · 兼容性：剥离原 ml_sampler.sh 的 try_dumpheap 与常驻 logcat -f，不与现有堆占比/RSS/OOM 判据冲突；
+                  异常完全隔离，不影响 30s 堆加密轮询。可通过 MEMLEAK_LAYER_MONITOR=0 一键关闭。
 v12 2026-11-19  当日重复 dump 门槛（唯一判据变更，只减产物、不减覆盖）。
                 · 范围收敛（Owner 选 C）：初版把四个带堆占比的触发点全部纳入门槛，自查发现
                   会连带挡掉「同日第二次发作」——堆跌破 35% 复位后重新爬上 L1 时，本次占比
