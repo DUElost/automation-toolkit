@@ -6,17 +6,23 @@
 
 ## 必须按序
 
-1. **刷机**：`python3 flash_runner.py --queue`（先 `--canary 1`，通过后再全队）。
-2. **等台账齐**：`flashed_ledger.json` / `state.jsonl` 全 `flashed_ok`（目录见 `STP_OFFLINE_FLASH_OUT`，默认 `/home/android/stp-offline-flash`）。
-3. **开机**：刷后常掉到 `0e8d:2046`（OOBE 静置关机）。现场开机后确认 `adb devices -l`。
-4. **跳过 OOBE（必做）**：`python3 oobe_runner.py --once`  
-   刷机内嵌的 `provision_after_flash` **不够**；关机再开机后仍须跑本步。
-5. **回读抽检**：`adb -t <tid> shell getprop ro.build.version.incremental`。
+1. 部署本目录脚本到 Agent host 的 `/home/android/stp-offline-flash/`（`android` 用户可写）。
+2. 执行 `python3 flash_runner.py --list`，确认 `eligible` 台数。
+3. 执行 `python3 flash_runner.py --canary 1`，核对 `flashed_ok` 与目标 incremental。
+4. 金丝雀通过后执行 `python3 flash_runner.py --queue --with-oobe`（或先 `--queue` 再第 6 步）。
+5. 等待 `flashed_ledger.json` / `state.jsonl` 全为 `flashed_ok`。
+6. **跳过 OOBE（必做）**：刷后设备常落在 `0e8d:2046`。现场开机后执行  
+   `bash finish_oobe.sh --once`  
+   （同串号走 `oobe_runner.py`；唯一串号走同目录 `OOBE.sh`，步骤对齐 `/data/apk-repo/incoming/OOBE.sh`）。  
+   刷机内嵌的 `provision_after_flash` **不够**；关机再开机后仍须跑本步。  
+   若第 4 步已带 `--with-oobe`，则 `oobe_runner --watch` 已在等开机，现场只需开机。
+7. 回读抽检：`adb -t <tid> shell getprop ro.build.version.incremental`，并确认 `user_setup_complete=1`。
 
 ## 禁止
 
-- 不得对同串号机群只用 `adb -s <serial>` 或平台 `oobe_skip` 默认路径。
-- 不得在邻机仍 `2046`/未开机时宣称「OOBE 已全员完成」。
+- 操作者不得对同串号机群只用 `adb -s <serial>` 或平台 `oobe_skip` 默认路径。
+- 操作者不得在邻机仍 `2046`/未开机时宣称「OOBE 已全员完成」。
+- 操作者不得跳过第 6 步结束战役。
 
 ## 战役参数
 

@@ -84,8 +84,6 @@ HELD_PRODUCTS = {
 }
 REQUIRE_LX2_IN_MODEL = os.environ.get("STP_FLASH_REQUIRE_LX2_MODEL", "0") != "0"
 
-LOCK_PATH = "/tmp/stp-flash-firmware.lock"
-GATE_STATE_PATH = "/tmp/stp-flash-firmware.gated.json"
 SYSFS = "/sys/bus/usb/devices"
 MTK_VENDOR = "0e8d"
 FLASH_STAGE_PIDS = {"0003", "2000", "2001", "201c", "2026", "3000"}
@@ -99,6 +97,9 @@ FAIL_TOKENS = ("S_DA_HANDSHAKE_FAILED", "S_FT_DOWNLOAD_FAIL",
 
 OUT_DIR = os.environ.get("STP552_OUT", os.environ.get(
     "STP_OFFLINE_FLASH_OUT", "/home/android/stp-offline-flash"))
+# Keep locks out of sticky /tmp: fs.protected_regular blocks cross-uid open there.
+LOCK_PATH = os.path.join(OUT_DIR, "stp-flash-firmware.lock")
+GATE_STATE_PATH = os.path.join(OUT_DIR, "stp-flash-firmware.gated.json")
 STATE = os.path.join(OUT_DIR, "state.jsonl")
 LOG_DIR = os.path.join(OUT_DIR, "logs")
 
@@ -656,7 +657,7 @@ def main():
     global TOOL_DIR, FW_DIR, DA_FILE, SCATTER_FILE
     global TARGET_INCREMENTAL, TARGET_DISPLAY_PREFIX
     global ALLOWED_PRODUCTS, HELD_PRODUCTS, REQUIRE_LX2_IN_MODEL
-    global OUT_DIR, STATE, LOG_DIR
+    global OUT_DIR, STATE, LOG_DIR, LOCK_PATH, GATE_STATE_PATH
 
     ap = argparse.ArgumentParser(
         description="Same-serial MTK V5 offline flash runner (adb -t + USB port identity)")
@@ -680,6 +681,10 @@ def main():
     ap.add_argument("--require-lx2-model", action="store_true",
                     help="require LX2 in ro.product.model (default: off)")
     ap.add_argument("--out-dir", help="host-local output dir for state/logs/ledger")
+    ap.add_argument("--with-oobe", action="store_true",
+                    help="after queue/canary, start oobe_runner --watch (required final step)")
+    ap.add_argument("--oobe-idle-rounds", type=int, default=120,
+                    help="idle rounds for oobe_runner --watch (default 120)")
     args = ap.parse_args()
 
     if args.tool_dir:
@@ -702,6 +707,8 @@ def main():
         REQUIRE_LX2_IN_MODEL = True
     if args.out_dir:
         OUT_DIR = args.out_dir
+        LOCK_PATH = os.path.join(OUT_DIR, "stp-flash-firmware.lock")
+        GATE_STATE_PATH = os.path.join(OUT_DIR, "stp-flash-firmware.gated.json")
         STATE = os.path.join(OUT_DIR, "state.jsonl")
         LOG_DIR = os.path.join(OUT_DIR, "logs")
 
@@ -910,12 +917,33 @@ def main():
             log("canary done; stopping queue for review")
             break
     record({"event": "queue_finished", "flashed": flashed})
-    # 刷后设备常因 OOBE 静置掉到 0e8d:2046；开机后必须再跑 oobe_runner
-    # （刷机内嵌 provision_after_flash 不能替代这一步）。清单见同目录
-    # OFFLINE_FLASH_CHECKLIST.md。
-    log("NEXT: after devices are powered on / ADB back, run: "
-        "python3 oobe_runner.py --once   # required; do not skip")
+    # 刷后设备常因 OOBE 静置掉到 0e8d:2046；开机后必须再跳 OOBE
+    # （刷机内嵌 provision_after_flash 不能替代这一步）。
+    if args.with_oobe:
+        start_oobe_watch(idle_rounds=args.oobe_idle_rounds)
+    else:
+        log("NEXT (required): after devices are powered on / ADB back, run: "
+            "bash finish_oobe.sh --watch   # or: python3 oobe_runner.py --once")
     return 0
+
+
+def start_oobe_watch(idle_rounds: int = 120) -> None:
+    """Spawn same-serial OOBE watcher; devices may still be 0e8d:2046 until powered on."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    oobe_py = os.path.join(here, "oobe_runner.py")
+    logf = os.path.join(OUT_DIR, "oobe_watch.log")
+    cmd = [sys.executable, "-u", oobe_py, "--watch",
+           "--idle-rounds", str(idle_rounds), "--interval", "20",
+           "--target-incremental", TARGET_INCREMENTAL,
+           "--out-dir", OUT_DIR]
+    with open(logf, "ab", buffering=0) as lf:
+        proc = subprocess.Popen(
+            cmd, cwd=here, stdout=lf, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+            env={**os.environ, "STP_OFFLINE_FLASH_OUT": OUT_DIR})
+    log(f"OOBE watch started pid={proc.pid} log={logf} "
+        f"(power on devices still on 0e8d:2046; do not skip this step)")
+    record({"event": "oobe_watch_started", "pid": proc.pid, "log": logf})
 
 
 if __name__ == "__main__":

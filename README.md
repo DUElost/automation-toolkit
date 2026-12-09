@@ -54,7 +54,8 @@ automation-toolkit/
 | [stability_FTPserver-Check](python-tools/stability_FTPserver-Check/) | FTP 日志检查 |
 | [stability_Memory-Leak-Monitor](python-tools/stability_Memory-Leak-Monitor/) | Android 主机侧内存泄漏监测：按堆占比 85%/95% 分档在崩溃前抓 hprof，四路目标，只观测不施压 |
 | [stability_Reboot-Sleep-Reset](python-tools/stability_Reboot-Sleep-Reset/) | 重启/睡眠/重置测试 |
-| [stability_Offline-Flash](python-tools/stability_Offline-Flash/) | 同串号 MTK 线下刷机（`adb -t` + USB 口身份，V5 SP Flash Tool） |
+| [stability_Offline-Flash](python-tools/stability_Offline-Flash/) | 同串号 MTK 线下刷机（`adb -t` + USB 口身份，V5 SP Flash Tool；强制 `finish_oobe.sh` 收尾） |
+| [mtk-offline-flash skill](python-tools/stability_Offline-Flash/.cursor/skills/mtk-offline-flash/) | 上述线下刷机战役 SOP（金丝雀 → 放量 → OOBE） |
 | [system_MemoryFusion](python-tools/system_MemoryFusion/) | 内存融合工具 |
 | [universal_Automation-Create-Task](python-tools/universal_Automation-Create-Task/) | ITMS 批量创建测试任务 |
 | [universal_Auto-Create-TestReport](python-tools/universal_Auto-Create-TestReport/) | 自动生成测试报告 |
