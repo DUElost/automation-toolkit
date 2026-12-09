@@ -11,6 +11,7 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-09 | 新增 python-tools/stability_Offline-Flash：同串号 MTK 线下刷机（adb -t），由 ~/stp552-lx2-v143 归化 |
 | 2026-11-05 | stability_Start-Log-Scan V2.1.1：解压失败 dbg 的 DeviceId 只取已证明的串号目录，不再把项目目录当作设备号 |
 | 2026-11-04 | stability_Start-Log-Scan V2.1.0：去重规则抽为 `modules/dedup/aee_rule.py`；新增成员关系 `*_members.json`（stp.scan_membership 1.0）与 `-match_issues`，供 STP 平台读取问题归并；恢复 `-merge_files_list`；发布按 tag `start-log-scan/vX.Y.Z` |
 | 2026-10-21 | 新增 windows-tools/system_mouse_without_borders：基于 PowerToys MWB，修单向剪切板、传速缓冲、文件上限 1GB |
@@ -99,6 +100,7 @@ graph TD
 | [python-tools/stability_Start-Log-Scan](../python-tools/stability_Start-Log-Scan/) | Python | 稳定性测试日志扫描分析工具（AEE/TNE/KE） | 活跃 |
 | [python-tools/stability_FTPserver-Check](../python-tools/stability_FTPserver-Check/) | Python | FTP 服务器日志检查与未解析 dbg 报告工具 | 活跃 |
 | [python-tools/stability_Memory-Leak-Monitor](../python-tools/stability_Memory-Leak-Monitor/) | Python | Android agent 主机侧内存泄漏监测（system_server/launcher3/systemui/settings，堆占比 85%/95% 分档、崩溃前抓 hprof） | 活跃 |
+| [python-tools/stability_Offline-Flash](../python-tools/stability_Offline-Flash/) | Python | 同串号 MTK 线下刷机（`adb -t` + USB 口身份，V5 SP Flash Tool + OOBE） | 活跃 |
 | [python-tools/universal_Automation-Create-Task](../python-tools/universal_Automation-Create-Task/) | Python | ITMS 自动化批量创建测试任务工具 | 活跃 |
 | [python-tools/stability_Jira-Automation](../python-tools/stability_Jira-Automation/CLAUDE.md) | Python | 稳定性测试 Jira 批量提单（Transsion / Tinno / Moto 三套工具） | 活跃 |
 | [shared/python-utils](../shared/python-utils/CLAUDE.md) | Python | 共享 Python 工具库 | 初始 |
