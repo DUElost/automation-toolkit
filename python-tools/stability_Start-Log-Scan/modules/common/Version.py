@@ -60,5 +60,7 @@ VERSION = "V2.0.11_20261028"
 VERSION = "V2.1.0_20261104"
 # V2.1.1：failed-dbg 兜底结果的设备号只取扫描根下已证明的串号目录（STP 布局 <项目目录>/<串号>）
 VERSION = "V2.1.1_20261105"
+# V2.1.2：解压安全加固（stderr 记录、ENOSPC 熔断与磁盘预检、目录防双开锁、--extract-workers / --clean-dec / --work-dir、Fallback 去重加速与离线 blacklist 零截断修复）
+VERSION = "V2.1.2_20261214"
 
 # okay decompiling extracted_pyz_modules\modules\common\Version.pyc

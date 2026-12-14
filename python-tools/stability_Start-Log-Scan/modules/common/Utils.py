@@ -55,21 +55,70 @@ def unzip(zip_file, extract_dir):
         return False
 
 
-def aee_extract(aee_extract_tool, dbg_file, timeout=300):
-    """使用 aee_extract 工具解压 dbg 文件"""
+def _truncate_cmd_output(raw, limit=400):
+    if not raw:
+        return ""
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", errors="ignore")
+    else:
+        text = str(raw)
+    text = text.strip()
+    if len(text) > limit:
+        return text[:limit] + "...(truncated)"
+    return text
+
+
+def _is_enospc_text(text):
+    lower = (text or "").lower()
+    return ("no space left on device" in lower) or ("enospc" in lower)
+
+
+def aee_extract(aee_extract_tool, dbg_file, timeout=300, cwd=None):
+    """使用 aee_extract 工具解压 dbg 文件。
+
+    捕获并记录截断后的 stderr/stdout；识别磁盘空间不足（ENOSPC）时返回
+    ``reason_code='extract_enospc'`` 供上层快速熔断。
+    """
     try:
-        extract_dir = os.path.dirname(dbg_file)
+        extract_dir = cwd if cwd else os.path.dirname(dbg_file)
         cmd = [aee_extract_tool, dbg_file]
         result = subprocess.run(cmd, cwd=extract_dir, capture_output=True, timeout=timeout)
         if result.returncode == 0:
             return None
-        else:
-            TEST_LOGGER.error(f"aee_extract 解压: {dbg_file}, returncode: {result.returncode}")
-            return {"dbg_file": dbg_file, "reason_code": "extract_returncode_nonzero", "detail": f"returncode={result.returncode}"}
+        stderr_text = _truncate_cmd_output(result.stderr)
+        stdout_text = _truncate_cmd_output(result.stdout)
+        combined = f"{stderr_text} {stdout_text}".strip()
+        if _is_enospc_text(combined):
+            TEST_LOGGER.error(
+                f"aee_extract 解压磁盘空间不足 (ENOSPC): {dbg_file}, returncode: {result.returncode}, "
+                f"stderr: {stderr_text!r}, stdout: {stdout_text!r}"
+            )
+            return {
+                "dbg_file": dbg_file,
+                "reason_code": "extract_enospc",
+                "detail": f"returncode={result.returncode}; stderr={stderr_text}",
+            }
+        TEST_LOGGER.error(
+            f"aee_extract 解压: {dbg_file}, returncode: {result.returncode}, "
+            f"stderr: {stderr_text!r}, stdout: {stdout_text!r}"
+        )
+        detail = f"returncode={result.returncode}"
+        if stderr_text:
+            detail = f"{detail}; stderr={stderr_text}"
+        return {"dbg_file": dbg_file, "reason_code": "extract_returncode_nonzero", "detail": detail}
     except subprocess.TimeoutExpired:
         TEST_LOGGER.error(f"aee_extract 解压超时: {dbg_file}")
         return {"dbg_file": dbg_file, "reason_code": "extract_timeout"}
+    except OSError as e:
+        if getattr(e, "errno", None) == 28 or _is_enospc_text(str(e)):
+            TEST_LOGGER.error(f"aee_extract 解压磁盘空间不足 (ENOSPC): {dbg_file}, 错误: {e}")
+            return {"dbg_file": dbg_file, "reason_code": "extract_enospc", "detail": str(e)}
+        TEST_LOGGER.error(f"aee_extract 解压异常: {dbg_file}, 错误: {e}")
+        return {"dbg_file": dbg_file, "reason_code": "extract_exception", "detail": str(e)}
     except Exception as e:
+        if _is_enospc_text(str(e)):
+            TEST_LOGGER.error(f"aee_extract 解压磁盘空间不足 (ENOSPC): {dbg_file}, 错误: {e}")
+            return {"dbg_file": dbg_file, "reason_code": "extract_enospc", "detail": str(e)}
         TEST_LOGGER.error(f"aee_extract 解压异常: {dbg_file}, 错误: {e}")
         return {"dbg_file": dbg_file, "reason_code": "extract_exception", "detail": str(e)}
 
