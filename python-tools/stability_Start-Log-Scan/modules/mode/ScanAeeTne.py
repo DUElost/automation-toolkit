@@ -3,14 +3,21 @@
 ScanAeeTne - AEE/TNE 日志扫描模块
 基于 BaseScan 实现的完整扫描功能
 """
+import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
 import time
 import traceback
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 from modules.common.Logger import TEST_LOGGER
 from modules.common.GlobalAttrs import *
+from modules.common.Path import PathManager
 from modules.common.Utils import get_str_similar
 from modules.mode.BaseScan import ScanBase
 from modules.dedup.membership import compose_incremental_trace, members_path_for
@@ -43,7 +50,9 @@ class ScanAeeTne(ScanBase):
     def __init__(self, scan_mode, scan_place, days_before, scan_root_dir, cur_tool_dir,
                  skip_extract, skip_unzip, nas_address=None, task_tag=None,
                  special_build_prefix=None, delete_logs=False, limit_dbg_count=0,
-                 incremental=False, ignore_pkglist=False):
+                 incremental=False, ignore_pkglist=False,
+                 extract_workers=5, clean_dec=False, extract_work_dir=None,
+                 min_free_gb=2.0, no_lock=False):
         TEST_LOGGER.info("初始化 ScanAeeTne，传入的参数列表：")
         TEST_LOGGER.info("scan_mode：{}".format(scan_mode))
         TEST_LOGGER.info("scan_place：{}".format(scan_place))
@@ -59,16 +68,76 @@ class ScanAeeTne(ScanBase):
         TEST_LOGGER.info("limit_dbg_count：{}".format(limit_dbg_count))
         TEST_LOGGER.info("incremental：{}".format(incremental))
         TEST_LOGGER.info("no_whitelist：{}".format(ignore_pkglist))
+        TEST_LOGGER.info("extract_workers：{}".format(extract_workers))
+        TEST_LOGGER.info("clean_dec：{}".format(clean_dec))
+        TEST_LOGGER.info("extract_work_dir：{}".format(extract_work_dir))
+        TEST_LOGGER.info("min_free_gb：{}".format(min_free_gb))
+        TEST_LOGGER.info("no_lock：{}".format(no_lock))
         super(ScanAeeTne, self).__init__(scan_mode, scan_place, days_before,
                                           scan_root_dir, cur_tool_dir, skip_extract,
                                           skip_unzip, task_tag, delete_logs,
                                           limit_dbg_count=limit_dbg_count,
-                                          ignore_pkglist=ignore_pkglist)
+                                          ignore_pkglist=ignore_pkglist,
+                                          extract_workers=extract_workers,
+                                          clean_dec=clean_dec,
+                                          extract_work_dir=extract_work_dir,
+                                          min_free_gb=min_free_gb,
+                                          no_lock=no_lock)
         self._nas_address = nas_address
         self._special_build_prefix = special_build_prefix
         self._incremental = bool(incremental)
         self._extract_failed_dbg_set = set()
         self._zero_size_dbg_set = set()
+
+    @contextlib.contextmanager
+    def _acquire_scan_dir_lock(self):
+        """对 -d 目标目录加进程级非阻塞 flock，防止同一目录双开并发踩踏。"""
+        if self._no_lock or fcntl is None or not self._scan_root_dir:
+            yield
+            return
+        real_dir = os.path.realpath(self._scan_root_dir)
+        lock_key = hashlib.sha256(real_dir.encode("utf-8", errors="ignore")).hexdigest()[:24]
+        lock_root = PathManager.tmp_folder or os.path.dirname(real_dir)
+        try:
+            os.makedirs(lock_root, exist_ok=True)
+        except OSError:
+            lock_root = os.path.dirname(real_dir)
+        lock_path = os.path.join(lock_root, f".scan_dir_{lock_key}.lock")
+        fd = None
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                holder = ""
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    holder = os.read(fd, 256).decode("utf-8", errors="ignore").strip()
+                except OSError:
+                    pass
+                TEST_LOGGER.critical(
+                    "检测到另一扫描实例正在占用同一目录，拒绝双开：dir={}，lock={}，holder={}".format(
+                        real_dir, lock_path, holder or "unknown"
+                    )
+                )
+                raise SystemExit(EXIT_CODE_LOCK_CONFLICT)
+            try:
+                os.ftruncate(fd, 0)
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, f"pid={os.getpid()} dir={real_dir}\n".encode("utf-8"))
+            except OSError:
+                pass
+            yield
+        finally:
+            if fd is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
     def _get_scan_dir_failed(self, error_msg):
         """扫描目录获取失败处理"""
@@ -94,10 +163,16 @@ class ScanAeeTne(ScanBase):
             TEST_LOGGER.error(f"扫描目录不存在: {self._scan_root_dir}")
             return
 
+        with self._acquire_scan_dir_lock():
+            self._scan_locked()
+
+    def _scan_locked(self):
         try:
             unexpected_dbg_count = False
             discard_dbg_info_list = None
             extract_failed_dbg_list = []
+            streamed_aee_results = []
+            streamed_exp_main_norm_set = set()
             db_file_map_exception_zip_count = 0
             db_file_map_discard_count = 0
             dbg_count = 0
@@ -113,6 +188,8 @@ class ScanAeeTne(ScanBase):
             physical_dbg_file_list = self.__get_physical_dbg_file_list()
             dbg_count = len(physical_dbg_file_list)
             self._zero_size_dbg_set = self.__get_zero_size_dbg_set(physical_dbg_file_list)
+            use_bi_hash = self._scan_mode == SCAN_MODE_TRANSSION
+            use_stream_mode = bool(self._clean_dec or self._extract_work_dir)
 
             # 解压和预处理
             if not self._skip_extract:
@@ -146,7 +223,19 @@ class ScanAeeTne(ScanBase):
                         else:
                             dbg_file_list = [zz.dbg_path for zz in zz_list_to_be_analysed]
                             if dbg_file_list:
-                                extract_failed_dbg_list = self._extract_dbg(dbg_file_list)
+                                if use_stream_mode:
+                                    streamed_aee_results, extract_failed_dbg_list = self._stream_extract_and_analyse(
+                                        dbg_file_list,
+                                        self._to_recognize_except,
+                                        self._extra_jira_tag,
+                                        use_bi_hash=use_bi_hash,
+                                    )
+                                    streamed_exp_main_norm_set = {
+                                        os.path.normpath(os.path.join(self._get_dbg_dec_dir(p), "__exp_main.txt"))
+                                        for p in dbg_file_list
+                                    }
+                                else:
+                                    extract_failed_dbg_list = self._extract_dbg(dbg_file_list)
                                 self._extract_failed_dbg_set = set(extract_failed_dbg_list)
                             else:
                                 TEST_LOGGER.info("预过滤后，dbg文件列表为空")
@@ -159,15 +248,22 @@ class ScanAeeTne(ScanBase):
                 aee_result_list = []
             else:
                 exp_main_file_list = self.__scan_exp_main_list()
-                exp_main_file_count = len(exp_main_file_list) if exp_main_file_list else 0
+                if streamed_exp_main_norm_set:
+                    exp_main_file_list = [
+                        p for p in exp_main_file_list
+                        if os.path.normpath(p) not in streamed_exp_main_norm_set
+                    ]
+                exp_main_file_count = (len(exp_main_file_list) if exp_main_file_list else 0) + len(streamed_aee_results)
                 if exp_main_file_list:
                     TEST_LOGGER.info(f"找到 {len(exp_main_file_list)} 个 exp_main 文件")
-                    use_bi_hash = self._scan_mode == SCAN_MODE_TRANSSION
                     aee_result_list = self._analyse_aee(
                         exp_main_file_list, self._to_recognize_except, self._extra_jira_tag, use_bi_hash=use_bi_hash)
                 else:
-                    TEST_LOGGER.info("未找到 exp_main 文件")
+                    if not streamed_aee_results:
+                        TEST_LOGGER.info("未找到 exp_main 文件")
                     aee_result_list = []
+                if streamed_aee_results:
+                    aee_result_list.extend(streamed_aee_results)
                 fallback_aee_result_list = self._build_extract_failed_aee_result_list(extract_failed_dbg_list)
                 fallback_aee_result_count = len(fallback_aee_result_list)
                 if fallback_aee_result_list:

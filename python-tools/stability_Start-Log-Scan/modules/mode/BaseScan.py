@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 反编译后清理的文件
 
-import os, re, shutil, sys, json, datetime, platform, socket, traceback
+import os, re, shutil, sys, json, datetime, platform, socket, tempfile, threading, traceback
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from modules.analyse.aee.AnalyseAee import analyse_aee
@@ -17,7 +17,12 @@ from modules.common.Logger import TEST_LOGGER
 from modules.common.GlobalAttrs import *
 from modules.common.Utils import unzip, aee_extract, decompress_tne, get_report_history_online, get_package_white_list_online, get_monkey_blacklist_online, get_jira_project_online, post_report_history, sendMail, is_network_connected, extract_expdb, send_msg_by_feishu_robot, get_mixed_md5, walk_with_max_depth, get_str_similar, send_monkey_rlt_by_feishu_robot, get_freeze_version_from_feishu, get_top_app_list_from_feishu, get_tne_tag_info_from_feishu, random_str
 from modules.common.Version import VERSION
-from modules.dedup.aee_rule import find_first_match, is_singleton
+from modules.dedup.aee_rule import (
+    find_first_match,
+    is_singleton,
+    normalize_caused_by,
+    str_similar_pre_normalized,
+)
 from modules.common.ToolCheck import REASON_MISSING, check_executables
 from modules.dedup import membership
 from modules.dedup.membership import AeeMembershipTrace
@@ -53,7 +58,7 @@ class FallbackAeeResult(object):
 class ScanBase(ABC):
     __doc__ = "\n    配置文件读取优先级： 平台传入tag值 value > hostname对应 value > default value\n    扫描目录优先级：传入扫描目录参数 > 配置参数配置 > 扫描工具本地目录\n    "
 
-    def __init__(self, scan_mode, scan_place, days_before, scan_root_dir, cur_tool_dir, skip_extract, skip_unzip, task_tag=None, delete_logs=False, limit_dbg_count=0, ignore_pkglist=False):
+    def __init__(self, scan_mode, scan_place, days_before, scan_root_dir, cur_tool_dir, skip_extract, skip_unzip, task_tag=None, delete_logs=False, limit_dbg_count=0, ignore_pkglist=False, extract_workers=5, clean_dec=False, extract_work_dir=None, min_free_gb=2.0, no_lock=False):
         super(ScanBase, self).__init__()
         self._scan_mode = scan_mode
         self._scan_place = scan_place
@@ -66,6 +71,13 @@ class ScanBase(ABC):
         self._delete_logs = delete_logs
         self._limit_dbg_count = limit_dbg_count
         self._cli_ignore_pkglist = bool(ignore_pkglist)
+        self._extract_workers = max(1, int(extract_workers or 5))
+        self._clean_dec = bool(clean_dec)
+        self._extract_work_dir = os.path.abspath(extract_work_dir) if extract_work_dir else None
+        self._min_free_gb = float(min_free_gb) if min_free_gb is not None else 2.0
+        self._no_lock = bool(no_lock)
+        self._archive_address = None
+        self._replace_index = None
         self._build_version = None
         self._scan_site = "UnknownSite"
         TEST_LOGGER.info("初始化 ScanBase，传入的参数列表：")
@@ -703,6 +715,8 @@ class ScanBase(ABC):
         # 成员关系记录：只旁路记录，不影响 org/final 输出（见 modules/dedup/membership.py）
         trace = AeeMembershipTrace(self._ratio_std_aee)
         self._last_aee_membership = trace
+        # 按 (ExpClass, Package) 分桶并缓存预规范化字符串，与 aee_rule.find_first_match 语义等价，避免 O(N^2) 正则开销
+        reps_by_key = {}
         if aee_result_list:
             if self._scan_mode in [SCAN_MODE_HWASAN, SCAN_MODE_HWASAN_PLATFORM]:
                 top_apk_list = self._get_top_apk_list()
@@ -881,7 +895,11 @@ class ScanBase(ABC):
                 # fatal 问题特殊处理
                 if is_singleton(attrs_path, attrs_caused_by):
                     aee_rlt_list_final.append(self._build_aee_final_attrs(aee_result_attrs))
-                    trace.new_group(org_index, len(aee_rlt_list_final) - 1, "singleton")
+                    new_idx = len(aee_rlt_list_final) - 1
+                    reps_by_key.setdefault((attrs_exp_class, attrs_package), []).append(
+                        (new_idx, attrs_caused_by, normalize_caused_by(attrs_caused_by))
+                    )
+                    trace.new_group(org_index, new_idx, "singleton")
                     continue
                 # FUZZ 模式过滤
                 if self._scan_mode in [SCAN_MODE_FUZZ, SCAN_MODE_FUZZ_PLATFORM]:
@@ -899,14 +917,31 @@ class ScanBase(ABC):
                         to_be_deleted_file_list.append(to_be_deleted_file_path)
                         trace.filtered(org_index, "fuzz")
                         continue
+                # 解压失败兜底项带有 200 位随机防去重串，直接单独成组，避免大批失败触发 O(N^2) 相似度空转
+                if isinstance(aee_result, FallbackAeeResult):
+                    aee_rlt_list_final.append(self._build_aee_final_attrs(aee_result_attrs))
+                    trace.new_group(org_index, len(aee_rlt_list_final) - 1, "similarity")
+                    continue
                 # 去重逻辑
                 # 注意：原始代码使用 pass 而不是 continue，意味着即使条件不满足也会继续执行相似度计算
                 # 这里保持与原始 exe 一致的行为
                 # 规则实现见 modules/dedup/aee_rule.py：ExpClass、Package 完全相等，
                 # CausedBy 相似度 >= 阈值，按去重列表顺序取首个命中。
-                match_index, ratio, compare_errors = find_first_match(
-                    ((final_attrs[3], final_attrs[6], final_attrs[8]) for final_attrs in aee_rlt_list_final),
-                    attrs_exp_class, attrs_package, attrs_caused_by, self._ratio_std_aee)
+                bucket_key = (attrs_exp_class, attrs_package)
+                bucket = reps_by_key.get(bucket_key, ())
+                cur_norm = normalize_caused_by(attrs_caused_by)
+                match_index = None
+                ratio = None
+                compare_errors = 0
+                for rep_idx, rep_raw, rep_norm in bucket:
+                    try:
+                        cand_ratio = str_similar_pre_normalized(rep_raw, rep_norm, attrs_caused_by, cur_norm)
+                        if cand_ratio >= self._ratio_std_aee:
+                            match_index = rep_idx
+                            ratio = cand_ratio
+                            break
+                    except Exception:
+                        compare_errors += 1
                 trace.compare_errors += compare_errors
                 if match_index is not None:
                     aee_rlt_list_final[match_index][10] = aee_rlt_list_final[match_index][10] + 1
@@ -916,7 +951,9 @@ class ScanBase(ABC):
                     trace.join_group(org_index, match_index, ratio)
                 else:
                     aee_rlt_list_final.append(self._build_aee_final_attrs(aee_result_attrs))
-                    trace.new_group(org_index, len(aee_rlt_list_final) - 1, "similarity")
+                    new_idx = len(aee_rlt_list_final) - 1
+                    reps_by_key.setdefault(bucket_key, []).append((new_idx, attrs_caused_by, cur_norm))
+                    trace.new_group(org_index, new_idx, "similarity")
 
             if len(self._new_app_info_list) > 0:
                 try:
@@ -1683,6 +1720,67 @@ class ScanBase(ABC):
         zz_internal = ZZ_internal(zz_internal_file_path, dbg_file, self._convert_path_to_win(dbg_file))
         return {"source": "ZZ_INTERNAL", "exp_time": zz_internal.exp_time, "exp_class": zz_internal.exp_class, "exp_type": zz_internal.exp_type, "cur_process": zz_internal.cur_process, "package": zz_internal.cur_process}
 
+    def _get_dec_missing_critical_files_for_dir(self, dec_dir):
+        critical_file_list = ["__exp_main.txt", "ZZ_INTERNAL", "SYS_PROPERTIES"]
+        if not os.path.isdir(dec_dir):
+            return list(critical_file_list)
+        missing_file_list = []
+        for critical_file in critical_file_list:
+            if not os.path.isfile(os.path.join(dec_dir, critical_file)):
+                missing_file_list.append(critical_file)
+        return missing_file_list
+
+    def _check_extract_disk_space(self, dbg_file_list, target_dir=None):
+        """解压前检查目标磁盘可用空间，空间明显不足时立即 fail-fast 退出。"""
+        if self._min_free_gb <= 0 or not dbg_file_list:
+            return
+        check_dir = target_dir if (target_dir and os.path.isdir(target_dir)) else (self._scan_root_dir or ".")
+        if not os.path.isdir(check_dir):
+            check_dir = os.path.dirname(os.path.abspath(check_dir)) or "."
+        try:
+            usage = shutil.disk_usage(check_dir)
+        except OSError:
+            return
+        total_dbg_bytes = 0
+        max_dbg_bytes = 0
+        for p in dbg_file_list:
+            try:
+                sz = os.path.getsize(p)
+            except OSError:
+                sz = 0
+            total_dbg_bytes += sz
+            if sz > max_dbg_bytes:
+                max_dbg_bytes = sz
+        reserve_bytes = int(self._min_free_gb * (1024 ** 3))
+        if self._clean_dec:
+            # 流式解析后即删 .DEC，峰值仅受并发数与最大单文件限制
+            estimated_bytes = max_dbg_bytes * 10 * self._extract_workers
+        else:
+            # 实测 MTK .dbg 解压后 .DEC 膨胀约 7.3x，按 8x 预估
+            estimated_bytes = total_dbg_bytes * 8
+        if usage.free < reserve_bytes or (usage.free - estimated_bytes) < reserve_bytes:
+            free_gb = usage.free / (1024 ** 3)
+            est_gb = estimated_bytes / (1024 ** 3)
+            TEST_LOGGER.critical(
+                "目标磁盘可用空间不足，拒绝启动批量解压：目录={}，当前可用={:.2f} GB，"
+                "预估需要={:.2f} GB（保留水位={:.2f} GB，clean_dec={}）。"
+                "建议开启 --clean-dec 或使用 --work-dir 指向独立大盘。".format(
+                    check_dir, free_gb, est_gb, self._min_free_gb, self._clean_dec
+                )
+            )
+            raise SystemExit(EXIT_CODE_DISK_FULL)
+
+    def _is_disk_critically_low(self, target_dir):
+        if self._min_free_gb <= 0:
+            return False
+        check_dir = target_dir if (target_dir and os.path.isdir(target_dir)) else (self._scan_root_dir or ".")
+        try:
+            free_bytes = shutil.disk_usage(check_dir).free
+        except OSError:
+            return False
+        floor_bytes = max(128 * 1024 * 1024, int(min(self._min_free_gb, 0.5) * (1024 ** 3)))
+        return free_bytes < floor_bytes
+
     def _extract_dbg(self, dbg_file_list):
         """
         解压dbg文件
@@ -1692,14 +1790,28 @@ class ScanBase(ABC):
         TEST_LOGGER.info("******************** 开始解压dbg文件 ********************")
         extract_failed_dbg_list = []
         if dbg_file_list:
+            self._check_extract_disk_space(dbg_file_list, target_dir=self._scan_root_dir)
             done_count = 1
             all_count = len(dbg_file_list)
-            with ThreadPoolExecutor(max_workers=5, thread_name_prefix="aee_extract_thread") as executor:
-                extract_dbg_thread = [executor.submit(aee_extract, self._aee_extract, aee_file_path, self._extract_dbg_time_out) for aee_file_path in dbg_file_list]
+            stop_event = threading.Event()
+            enospc_hit = [False]
+
+            def _run_one(aee_file_path):
+                if stop_event.is_set():
+                    return None
+                res = aee_extract(self._aee_extract, aee_file_path, self._extract_dbg_time_out)
+                if isinstance(res, dict) and res.get("reason_code") == "extract_enospc":
+                    stop_event.set()
+                return res
+
+            with ThreadPoolExecutor(max_workers=self._extract_workers, thread_name_prefix="aee_extract_thread") as executor:
+                extract_dbg_thread = [executor.submit(_run_one, aee_file_path) for aee_file_path in dbg_file_list]
                 for future in as_completed(extract_dbg_thread):
+                    failed_dbg_result = future.result()
+                    if stop_event.is_set() and failed_dbg_result is None:
+                        continue
                     TEST_LOGGER.info(f"已完成解压dbg文件个数：{done_count}/{all_count} 占比：{done_count * 100 / all_count:.2f}")
                     done_count += 1
-                    failed_dbg_result = future.result()
                     if failed_dbg_result:
                         if isinstance(failed_dbg_result, dict):
                             failed_dbg_file_path = failed_dbg_result.get("dbg_file")
@@ -1712,6 +1824,20 @@ class ScanBase(ABC):
                         if failed_dbg_file_path:
                             extract_failed_dbg_list.append(failed_dbg_file_path)
                             self._add_extract_failed_dbg_reason(failed_dbg_file_path, reason_code, detail)
+                            if reason_code == "extract_enospc" or (
+                                self._get_dbg_dec_missing_critical_files(failed_dbg_file_path)
+                                and self._is_disk_critically_low(os.path.dirname(failed_dbg_file_path))
+                            ):
+                                enospc_hit[0] = True
+                                stop_event.set()
+                                for pending in extract_dbg_thread:
+                                    pending.cancel()
+                                TEST_LOGGER.critical(
+                                    "检测到磁盘空间耗尽 (ENOSPC)，立即熔断后续解压：{}".format(failed_dbg_file_path)
+                                )
+                                break
+            if enospc_hit[0]:
+                raise SystemExit(EXIT_CODE_DISK_FULL)
 
             for dbg_file in dbg_file_list:
                 missing_file_list = self._get_dbg_dec_missing_critical_files(dbg_file)
@@ -1728,6 +1854,118 @@ class ScanBase(ABC):
             TEST_LOGGER.warn("未发现dbg文件，不执行dbg解压")
         TEST_LOGGER.info("******************** 解压dbg文件已完成 ********************\n")
         return extract_failed_dbg_list
+
+    def _stream_extract_and_analyse(self, dbg_file_list, to_recognize_except=True, extra_jira_tag=None, use_bi_hash=False):
+        """流式解压并立即解析单个 dbg，解析完即清理临时 .DEC（支持 --clean-dec 与 --work-dir）。"""
+        TEST_LOGGER.info(
+            "******************** 开始流式解压与解析dbg文件 (workers={}, clean_dec={}, work_dir={}) ********************".format(
+                self._extract_workers, self._clean_dec, self._extract_work_dir
+            )
+        )
+        aee_result_list = []
+        extract_failed_dbg_list = []
+        if not dbg_file_list:
+            TEST_LOGGER.warn("未发现dbg文件，不执行流式解压")
+            return (aee_result_list, extract_failed_dbg_list)
+
+        if self._extract_work_dir:
+            os.makedirs(self._extract_work_dir, exist_ok=True)
+        self._check_extract_disk_space(dbg_file_list, target_dir=self._extract_work_dir or self._scan_root_dir)
+
+        stop_event = threading.Event()
+        enospc_hit = [False]
+        state_lock = threading.Lock()
+        all_count = len(dbg_file_list)
+        done_count = [0]
+
+        def _process_one(dbg_file):
+            if stop_event.is_set():
+                return (None, None, False)
+            base_dir = self._extract_work_dir if self._extract_work_dir else os.path.dirname(dbg_file)
+            try:
+                tmp_dir = tempfile.mkdtemp(prefix=".sls_dec_", dir=base_dir)
+            except OSError as exc:
+                if getattr(exc, "errno", None) == 28 or self._is_disk_critically_low(base_dir):
+                    return (None, {"dbg_file": dbg_file, "reason_code": "extract_enospc", "detail": str(exc)}, True)
+                return (None, {"dbg_file": dbg_file, "reason_code": "extract_exception", "detail": str(exc)}, False)
+
+            try:
+                staged_dbg = os.path.join(tmp_dir, os.path.basename(dbg_file))
+                try:
+                    os.link(dbg_file, staged_dbg)
+                except OSError:
+                    shutil.copyfile(dbg_file, staged_dbg)
+
+                failed = aee_extract(self._aee_extract, staged_dbg, self._extract_dbg_time_out, cwd=tmp_dir)
+                tmp_dec = staged_dbg + ".DEC"
+                missing = self._get_dec_missing_critical_files_for_dir(tmp_dec)
+                if failed and failed.get("reason_code") == "extract_enospc":
+                    stop_event.set()
+                    return (None, {"dbg_file": dbg_file, "reason_code": "extract_enospc", "detail": failed.get("detail")}, True)
+                if missing:
+                    if self._is_disk_critically_low(tmp_dir):
+                        stop_event.set()
+                        return (None, {"dbg_file": dbg_file, "reason_code": "extract_enospc", "detail": "disk_free_below_floor"}, True)
+                    reason_code = failed.get("reason_code") if isinstance(failed, dict) else "dec_missing_critical"
+                    detail = failed.get("detail") if isinstance(failed, dict) else None
+                    return (None, {"dbg_file": dbg_file, "reason_code": reason_code, "detail": detail, "missing": missing}, False)
+
+                exp_main_tmp = os.path.join(tmp_dec, "__exp_main.txt")
+                _rlt, _path, aee, _err_type, _err_detail = analyse_aee(
+                    exp_main_tmp, to_recognize_except, extra_jira_tag, use_bi_hash=use_bi_hash
+                )
+                if aee is not None:
+                    logical_exp_main = os.path.join(self._get_dbg_dec_dir(dbg_file), "__exp_main.txt")
+                    aee._Aee__exp_main_path = logical_exp_main
+
+                if not self._clean_dec:
+                    dest_dec = self._get_dbg_dec_dir(dbg_file)
+                    if not os.path.isdir(dest_dec):
+                        shutil.copytree(tmp_dec, dest_dec)
+                return (aee, None, False)
+            except OSError as exc:
+                is_enospc = getattr(exc, "errno", None) == 28 or self._is_disk_critically_low(base_dir)
+                rc_code = "extract_enospc" if is_enospc else "extract_exception"
+                return (None, {"dbg_file": dbg_file, "reason_code": rc_code, "detail": str(exc)}, is_enospc)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        with ThreadPoolExecutor(max_workers=self._extract_workers, thread_name_prefix="aee_stream_thread") as executor:
+            futures = [executor.submit(_process_one, dbg_file) for dbg_file in dbg_file_list]
+            for future in as_completed(futures):
+                aee_obj, fail_info, is_enospc = future.result()
+                if stop_event.is_set() and aee_obj is None and fail_info is None:
+                    continue
+                with state_lock:
+                    done_count[0] += 1
+                    cur = done_count[0]
+                TEST_LOGGER.info(f"已完成流式解压解析dbg文件个数：{cur}/{all_count} 占比：{cur * 100 / all_count:.2f}")
+                if is_enospc:
+                    enospc_hit[0] = True
+                    stop_event.set()
+                    for pending in futures:
+                        pending.cancel()
+                    TEST_LOGGER.critical(
+                        "流式解压检测到磁盘空间耗尽 (ENOSPC)，立即熔断：{}".format(
+                            fail_info.get("dbg_file") if isinstance(fail_info, dict) else ""
+                        )
+                    )
+                    break
+                if aee_obj is not None:
+                    aee_result_list.append(aee_obj)
+                elif isinstance(fail_info, dict) and fail_info.get("dbg_file"):
+                    f_dbg = fail_info["dbg_file"]
+                    extract_failed_dbg_list.append(f_dbg)
+                    self._add_extract_failed_dbg_reason(f_dbg, fail_info.get("reason_code"), fail_info.get("detail"))
+                    if fail_info.get("missing"):
+                        self._record_extract_failed_dbg_dec_reasons(f_dbg, fail_info["missing"])
+
+        if enospc_hit[0]:
+            raise SystemExit(EXIT_CODE_DISK_FULL)
+
+        extract_failed_dbg_list = list(dict.fromkeys(extract_failed_dbg_list))
+        TEST_LOGGER.info("******************** 流式解压与解析dbg文件已完成 ********************\n")
+        return (aee_result_list, extract_failed_dbg_list)
 
     def _get_extract_failed_dbg_pkglist_candidates(self, exp_class, cur_process):
         candidate_list = []
@@ -2005,8 +2243,8 @@ class ScanBase(ABC):
         rlt, blacklist = False, []
         if self._is_network_connected:
             rlt, blacklist = get_monkey_blacklist_online()
-        if rlt:
-            blacklist or TEST_LOGGER.warn("在线获取黑名单列表返回异常，尝试读取本地文件：{}".format(blacklist_file_path))
+        if not rlt or not blacklist:
+            TEST_LOGGER.warn("在线获取黑名单列表返回异常，尝试读取本地文件：{}".format(blacklist_file_path))
             if os.path.isfile(blacklist_file_path):
                 with open(blacklist_file_path, "r", encoding="utf-8", errors="ignore") as f:
                     for line in f.readlines():
@@ -2026,7 +2264,7 @@ class ScanBase(ABC):
             except:
                 TEST_LOGGER.warn("更新本地黑名单文件：{} 时，发生异常：\n{}".format(blacklist_file_path, traceback.format_exc()))
 
-            return blacklist
+        return blacklist
 
     def _get_jira_project(self, project_name, jira_project_file_path=None, mp_block_file_path=None):
         TEST_LOGGER.info("开始获取项目：{} 的Jira映射数据".format(project_name))
