@@ -11,6 +11,8 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-15 | 沉淀项目 Skill：`.cursor/skills/jira-stability-batch`（稳定性 Jira 两阶段 dry-run/真实提单） |
+| 2026-12-15 | Tinno 定级：`Reboot` / `kernel_crash` 等同 `Kernel (KE)`（`>0`→S），并写入定级表显式行 |
 | 2026-12-09 | stability_Offline-Flash：强制 OOBE 收尾（finish_oobe.sh / OOBE.sh）、锁改产物目录；新增模块内 skill `mtk-offline-flash` |
 | 2026-12-09 | 新增 python-tools/stability_Offline-Flash：同串号 MTK 线下刷机（adb -t），由 ~/stp552-lx2-v143 归化 |
 | 2026-11-05 | stability_Start-Log-Scan V2.1.1：解压失败 dbg 的 DeviceId 只取已证明的串号目录，不再把项目目录当作设备号 |

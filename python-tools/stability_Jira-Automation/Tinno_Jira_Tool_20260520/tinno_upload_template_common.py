@@ -440,9 +440,11 @@ def _match_count_requirement(actual_count: int, operator: str, threshold: int) -
 
 # Unisoc 等源表常用短名 JE/NE，定级表写的是 Java (JE) / Native (NE)。
 # Assert 与 JE 同级：可命中定级表 Java (JE) 规则，也可使用表中 Assert 行。
+# Reboot / kernel_crash 与 KE 同级：可命中定级表 Kernel (KE) 规则，也可使用表中 Reboot、kernel_crash 行。
 _SEVERITY_CLASS_ALIAS_GROUPS = (
     frozenset({"je", "java(je)", "java (je)", "assert"}),
     frozenset({"ne", "native(ne)", "native (ne)"}),
+    frozenset({"ke", "kernel(ke)", "kernel (ke)", "reboot", "kernelcrash", "kernel_crash"}),
 )
 
 
@@ -461,7 +463,7 @@ def _severity_alias_group(token: str) -> Optional[frozenset]:
 
 
 def _severity_keyword_matches(keyword: str, search_text: str, class_tokens: List[str]) -> bool:
-    """关键字既支持原文子串，也支持 JE↔Java (JE)、NE↔Native (NE) 整类名等价。"""
+    """关键字既支持原文子串，也支持 JE↔Java (JE)、NE↔Native (NE)、Reboot/kernel_crash↔Kernel (KE) 整类名等价。"""
     keyword_text = str(keyword or "").strip().lower()
     if not keyword_text:
         return False

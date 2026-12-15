@@ -582,6 +582,61 @@ class TinnoUploadTemplateCommonTest(unittest.TestCase):
         )
         self.assertEqual(["B", "A"], [row["Bug Severity"] for row in aliased])
 
+    def test_reboot_and_kernel_crash_follow_ke_severity(self) -> None:
+        severity_rules = upload_common.load_severity_rules(
+            Path(__file__).resolve().parents[1] / "config" / "问题等级定级表.xls"
+        )
+        main_df = pd.DataFrame(
+            [
+                {
+                    "Package": "kernel_crash",
+                    "Version": "P532AA_EVT_16.0_DailyBuild_userdebug_202612080000",
+                    "Exp Class": "Reboot",
+                    "Exp Type": "Reboot",
+                    "Count": 1,
+                    "DeviceCount": 1,
+                },
+                {
+                    "Package": "kernel_crash",
+                    "Version": "P532AA_EVT_16.0_DailyBuild_userdebug_202612080000",
+                    "Exp Class": "kernel_crash",
+                    "Exp Type": "kernel_crash",
+                    "Count": 1,
+                    "DeviceCount": 1,
+                },
+            ]
+        )
+        defaults = {
+            "project_key": "PFDCAA",
+            "issue_type": "Bug",
+            "default_reporter": "dai.lv",
+            "default_assignee": "autotest",
+            "default_bug_severity": "B",
+            "default_test_case": "开关机专项",
+            "default_module_fallback": "System Stability",
+        }
+        rows = upload_common.build_upload_rows(
+            main_df=main_df,
+            defaults=defaults,
+            package_mapping={},
+            severity_rules=severity_rules,
+            default_test_case="开关机专项",
+        )
+        self.assertEqual(["S", "S"], [row["Bug Severity"] for row in rows])
+
+        # Reboot / kernel_crash 仅靠 KE 别名也能命中定级表 Kernel (KE) 行。
+        ke_only_rules = [
+            {"level": "S", "keyword": "Kernel (KE)", "operator": ">", "threshold": 0},
+        ]
+        aliased = upload_common.build_upload_rows(
+            main_df=main_df,
+            defaults=defaults,
+            package_mapping={},
+            severity_rules=ke_only_rules,
+            default_test_case="开关机专项",
+        )
+        self.assertEqual(["S", "S"], [row["Bug Severity"] for row in aliased])
+
     def test_jank_severity_rules_match_anr_thresholds(self) -> None:
         severity_rules = upload_common.load_severity_rules(
             Path(__file__).resolve().parents[1] / "config" / "问题等级定级表.xls"

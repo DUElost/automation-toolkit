@@ -210,6 +210,7 @@ python ".\create_tinno_jira_batch_from_excel.py" `
   - 按 `config/问题等级定级表.xls` 匹配；报错类型同时对照异常类型、异常子类和包名
   - `JE` 与 `Java (JE)`、`NE` 与 `Native (NE)` 在异常类型/子类上等价（Unisoc 短名兼容）；`Fatal JE` 仍只走 Fatal 规则
   - `Assert` 跟随 `Java (JE)`：定级表含 Assert 行（`>=3`→A，`<3`→B），且与 `JE`/`Java (JE)` 别名等价
+  - `Reboot` / `kernel_crash` 跟随 `Kernel (KE)`：定级表含 `Reboot`、`kernel_crash` 行（`>0`→S），且与 `KE`/`Kernel (KE)` 别名等价
   - 多条规则同时命中时，用更长的报错类型
   - 有定级表但一条都对不上时：默认硬中断——不生成上传模板，WARNING 列出明细，
     写入 `result/tinno_upload_severity_skipped_*.json`，退出码 2；加
