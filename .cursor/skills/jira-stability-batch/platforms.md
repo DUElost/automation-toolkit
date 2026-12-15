@@ -67,6 +67,20 @@ cd python-tools/stability_Jira-Automation/Tinno_Jira_Tool_20260520
 
 .\venv38\Scripts\python.exe create_tinno_jira_batch_from_excel.py `
   --add-excel-file ".\result\JIRA_Upload_List_Tinno_xxx.xlsx"
+
+# 纯回归验证（无 Excel；与 --add-excel-file 互斥）
+.\venv38\Scripts\python.exe create_tinno_jira_batch_from_excel.py `
+  --regression-project "PFDFAA" `
+  --current-version "MLD-NX2-16-261204V142" `
+  --regression-specialty "MTBF专项" `
+  --history-reporter "dai.lv" `
+  --dry-run
+
+.\venv38\Scripts\python.exe create_tinno_jira_batch_from_excel.py `
+  --regression-project "PFDFAA" `
+  --current-version "MLD-NX2-16-261208V150" `
+  --regression-specialty "MTBF专项" `
+  --history-reporter "dai.lv"
 ```
 
 要点：
@@ -74,6 +88,7 @@ cd python-tools/stability_Jira-Automation/Tinno_Jira_Tool_20260520
 - 别名：`JE`↔`Java (JE)`，`NE`↔`Native (NE)`，`Assert`↔JE，`Reboot`/`kernel_crash`↔`Kernel (KE)`（`>0`→S）。
 - 真实执行默认追加 PS 评论；`--no-add-comments` 关闭。
 - `ANR_HOLD`：dry-run 只预演；真实才写/清本地留存。
+- 回归验证：默认需 **2** 个不同 `current-version` 才 `REGRESSION_PASS_CLOSE`；首版多为 `*_PROGRESS`。
 - 新项目初始化：`init_tinno_project.py`（可先 `--workspace` 试跑）。
 
 ---

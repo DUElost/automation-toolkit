@@ -3,8 +3,10 @@ name: jira-stability-batch
 description: >-
   Run stability Jira two-stage batch filing for all three vendors — Transsion,
   Tinno, and Moto (edart/EKLAMUC): Result_*.xls → upload template → dry-run →
-  real create/regression. Use when the user asks for Jira 提单, dry-run,
-  真实建单/真实执行, 第一/二阶段, MonkeyAEE/开关机/Reboot Result Excel,
+  real create/regression. Also covers Tinno/Transsion pure regression-verify
+  close (no Excel): MTBF/MonkeyAEE PASS remark + multi-version CLOSE. Use when
+  the user asks for Jira 提单, dry-run, 真实建单/真实执行, 第一/二阶段,
+  MonkeyAEE/开关机/Reboot/MTBF Result Excel, 无复现关单, 回归PASS,
   Transsion/Tinno/Moto/edart/EKLAMUC Jira batch, or regression PASS.
 ---
 
@@ -52,7 +54,27 @@ Monkey 专项：Transsion/Tinno 若 mapping 有 `monkey_project` 且专项为 Mo
 | `MonkeyAEE` / Monkey | `Monkey专项`（或 `0`） | 默认 `Monkey`（脚本默认值） |
 | `PowerCycle` / 开关机 | `开关机专项`（或 `3`） | 按用户/表约定 |
 | `Reboot` | 对应专项名 | `--set-test-case Reboot` 常见 |
+| `MTBF` | `MTBF专项` | 按用户/表约定 |
 | 有 `TestCase` 列 | 优先用列值 | 优先用列值 |
+
+## 纯回归验证关单（无 Result Excel）
+
+用户说「确认无复现 / 备注并关单 / 用 MTBF（或某专项）回归 PASS」且**不给新 Result 表**时：走 `--regression-project` 模式（与 Excel 模式互斥），不要硬套一阶段生成模板。
+
+```
+- [ ] 1. 确认平台 + 项目 Key + 专项（如 MTBF专项）+ history-reporter
+- [ ] 2. 选 ≥2 个晚于 fix/build 的 current-version（同板前缀，如 NX2）
+- [ ] 3. 版本 A：dry-run → 期望 REGRESSION_PASS_PROGRESS（无命中复现）
+- [ ] 4. 用户已授权真实执行 → 版本 A 真实执行（写 PASS 备注、pass_count+1）
+- [ ] 5. 版本 B：重跑 dry-run → 期望 REGRESSION_PASS_CLOSE
+- [ ] 6. 版本 B 真实执行关单 → 汇报 verified_versions / 本地状态
+```
+
+要点：
+- Tinno 默认 `required_regression_pass_versions=2`：首版只有 `*_PROGRESS`，**不能**指望单版本直接 CLOSE。
+- dry-run 不累计 PASS；真实执行才写备注/计数/关单。
+- 若 dry-run 是 `REGRESSION_PASS_SKIP`（版本早于 fix、已验证过、前缀不匹配等）：换版本或查 reason，禁止强关。
+- 同根因兄弟单若已在 Excel 批次里 CLOSE，不代表本单已计数；本单仍按专项过滤独立走 PASS。
 
 ## 标准流程（三套共用）
 
@@ -89,7 +111,9 @@ Monkey 专项：Transsion/Tinno 若 mapping 有 `monkey_project` 且专项为 Mo
 |--------|------|------|
 | `CREATE_NEW` | 共有概念 | 新建 |
 | `OPEN_LIKE_UPDATE` | Transsion / Tinno | 命中未关闭历史单 → 更新 |
-| `REGRESSION_PASS` / `*_PROGRESS` | Transsion / Tinno | 已修复未复现 → PASS 备注/计数 |
+| `REGRESSION_PASS_PROGRESS` | Transsion / Tinno | 未复现，记一版 PASS（未达关单阈值） |
+| `REGRESSION_PASS_CLOSE` | Transsion / Tinno | 未复现且达标 → PASS 备注并关单 |
+| `REGRESSION_PASS_SKIP` | Transsion / Tinno | 版本/已验证等原因跳过，不写备注 |
 | `ANR_HOLD` | Tinno | ANR 未达本地阈值 → 不建单 |
 | 字段/版本校验失败 | Moto 等 | dry-run 暴露；未知版本可能回退 `n/a` |
 
