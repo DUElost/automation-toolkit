@@ -28,9 +28,10 @@ SUMMARY_FILENAME = "summary.txt"
 _TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{6})$")
 _SIGNAL_RE = re.compile(r"signal\s+\d+\s*\(([^)]*)\)")
 _JANK_RE = re.compile(r"Jank|focus timeout|102200004", re.IGNORECASE)
-_ASSERT_RE = re.compile(r"Assert|109000001", re.IGNORECASE)
+_ASSERT_RE = re.compile(r"Assert|109000001|110000001", re.IGNORECASE)
 _WCN_RE = re.compile(r"WCN|109000003", re.IGNORECASE)
-_PACKAGE_RE = re.compile(r"^(.+)[_-](\d{4}-\d{2}-\d{2}-\d{6})$")
+_PACKAGE_RE = re.compile(r"^(.+)[_-](\d{4}-\d{2}-\d{2}-\d{6})(?:_s\d+)?$")
+_UNIVIEW_EVENT_ID_SUFFIX_RE = re.compile(r"\.\d{6,}$")
 
 # uniview 通用 message/event_name 不作弱兜底：event_name 过粗（SWT/Assert 会误并）。
 # Assert/WCN 已有专用指纹（unievent.message）；Jank 已有 event_name + 包名。
@@ -1560,7 +1561,7 @@ def _extract_sr_kernel_crash_caused_by(package_dir):
 
 def _collect_package(package_dir, version, device):
     type_dash, ts = _parse_package_name(package_dir)
-    exp_type = type_dash
+    exp_type = _UNIVIEW_EVENT_ID_SUFFIX_RE.sub("", type_dash)
     ev = _uniview_info(package_dir)
     exp_type = _resolve_uniview_exp_type(package_dir, exp_type, ev)
     expclass = classify(exp_type)
@@ -1746,15 +1747,16 @@ def _load_device_rom_ram(root):
     return rom_ram, internal_versions
 
 
-def collect_problems(root, config=None):
-    """扫描问题包目录，返回记录列表（12 列 dict，多设备支持）。"""
+def collect_problems_with_stats(root, config=None):
+    """扫描问题包目录，返回 (记录列表, 统计 dict)。"""
     root = os.path.abspath(root)
     set_active_rules(config)
     TEST_LOGGER.info("扫描根目录: %s" % root)
     packages = _find_problem_dirs(root)
+    stats = {"scanned_packages": len(packages), "filtered_normal_reboots": 0}
     if not packages:
         TEST_LOGGER.warn("未发现问题包目录")
-        return []
+        return [], stats
     TEST_LOGGER.info("发现问题包: %d" % len(packages))
     device_rom_ram, device_internal_versions = _load_device_rom_ram(root)
     records = []
@@ -1769,6 +1771,7 @@ def collect_problems(root, config=None):
         TEST_LOGGER.info("采集 [%d/%d] %s/%s %s" % (idx, total, version, device, pkg_name))
         rec = _collect_package(pkg, version, device)
         if rec is None:
+            stats["filtered_normal_reboots"] += 1
             TEST_LOGGER.info("  -> 跳过正常重启")
             continue
         if device in device_rom_ram:
@@ -1779,4 +1782,10 @@ def collect_problems(root, config=None):
     records = _apply_ylog_enrich(records, root, config)
     records.sort(key=lambda r: (r["ExpClass"], r["Package"], r["ExpTime"]))
     TEST_LOGGER.info("采集完成，共 %d 条记录" % len(records))
+    return records, stats
+
+
+def collect_problems(root, config=None):
+    """扫描问题包目录，返回记录列表（12 列 dict，多设备支持）。"""
+    records, _ = collect_problems_with_stats(root, config)
     return records

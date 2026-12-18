@@ -1,20 +1,41 @@
 # -*- coding: utf-8 -*-
-"""去重：同根因归并（参照反编译 compare_Similarity_all_data 语义 + MTK 思路）。
+"""去重：同根因归并（唯一实现，供 -d / -merge_files_list / -match_issues 共用）。
 
-分组规则：
-1. 前置条件：ExpClass + Package 相同（不同类/不同包不比较）
-2. 指纹优先：NE 类 CausedBy 提取 pc 地址指纹（pc 0000...），同 pc 才合并——
-   不同 pc 的 backtrace 首帧因公共前后缀占比高，SequenceMatcher 会误并（实测 0.947>=0.9）
-3. 无指纹（JE 异常行/SWT Blocked in/SR 等）：SequenceMatcher ratio（>= 阈值入组）
-4. 组保留 ExpTime 最早的代表条目，sum = 组内条数；DeviceCount = 组内不同设备数。
+只依赖标准库，控制面可在无 xlrd/xlwt 环境下直接调用 -match_issues。
+
+分组规则（rule id = unisoc-ylog-dedup，version 见 RULE_VERSION）：
+1. 前置条件：ExpClass + Package 相同（不同类/不同包不比较）。
+2. 无 CausedBy：不参与相似度归并；仅在扫描内同秒（uniview + dropbox 双写）合并，
+   -match_issues 中按 singleton 独立成组。
+3. 指纹优先：NE / FATAL.NE 类 CausedBy 提取 pc 地址指纹（pc 0000...），同 pc 才合并——
+   不同 pc 的 backtrace 首帧因公共前后缀占比高，SequenceMatcher 会误并。
+4. 无指纹（JE 异常行 / SWT Blocked in / Assert / WCN / Jank / SR 等）：
+   清洗（去除 0x 地址 / @ 符号 / 数字）后用 SequenceMatcher.ratio() >= threshold 入组。
+5. 组保留 ExpTime 最早的代表条目，sum = 组内条数；DeviceCount = 组内不同设备数。
+
+改动任何语义都必须提升 RULE_VERSION。
 """
 
+import hashlib
+import json
 import re
 from difflib import SequenceMatcher
 
 from modules.classify import expclass_family
 
+RULE_ID = "unisoc-ylog-dedup"
+RULE_VERSION = "1"
+DEFAULT_THRESHOLD = 0.9
+CAUSED_BY_TRUNCATE = 10000
+
+BRANCH_SIMILARITY = "similarity"
+BRANCH_SINGLETON = "singleton"
+BRANCH_FILTERED = "filtered"
+
 _PC_RE = re.compile(r"pc\s+[0-9a-fA-F]{6,}")
+_RE_HEX = re.compile(r"0x[a-zA-Z0-9]+")
+_RE_AT = re.compile(r"@[a-zA-Z0-9]+")
+_RE_DIGIT = re.compile(r"\d")
 
 
 def _clean_for_compare(text):
@@ -23,18 +44,31 @@ def _clean_for_compare(text):
     用于 SequenceMatcher 比较前——141439（for 365s）与 141606（for 31s）
     仅阻塞秒数不同，清洗后一致才可归为同类。
     """
-    text = re.sub(r"0x[a-zA-Z0-9]+", "", text)
-    text = re.sub(r"@[a-zA-Z0-9]+", "", text)
-    return re.sub(r"\d", "", text)
+    text = _RE_HEX.sub("", text or "")
+    text = _RE_AT.sub("", text)
+    return _RE_DIGIT.sub("", text)
 
 
-def _fingerprint(rec):
-    """去重指纹：NE 类取 backtrace 首帧 pc 地址（同崩溃点硬匹配）；其余无指纹走相似度。"""
-    caused = rec.get("CausedBy", "") or ""
-    if expclass_family(rec.get("ExpClass")) == "NE":
+def normalize_caused_by(text):
+    """比较前的归一化文本（与 _clean_for_compare 同源）。"""
+    return _clean_for_compare(str(text or ""))
+
+
+def sha256_text(text):
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+
+
+def _fingerprint_fields(exp_class, caused_by):
+    """去重指纹：NE 族取 backtrace 首帧 pc 地址（同崩溃点硬匹配）；其余无指纹走相似度。"""
+    caused = caused_by or ""
+    if expclass_family(exp_class) == "NE":
         m = _PC_RE.search(caused)
         return ("pc", m.group(0).lower()) if m else ("raw", caused)
     return ("raw", caused)
+
+
+def _fingerprint(rec):
+    return _fingerprint_fields(rec.get("ExpClass"), rec.get("CausedBy", ""))
 
 
 def _safe_int(val, default=1):
@@ -43,9 +77,93 @@ def _safe_int(val, default=1):
     return int(val)
 
 
-def dedup(records, config=None):
-    """records: 12 列 dict 列表 -> (before, after)。"""
-    threshold = 0.9
+def rule_params(threshold=DEFAULT_THRESHOLD):
+    return {
+        "key_fields": ["exp_class", "package"],
+        "ne_family_pc_fingerprint": True,
+        "similarity": "difflib.ratio",
+        "normalize": ["strip:0x[0-9a-zA-Z]+", "strip:@[0-9a-zA-Z]+", "strip:digits"],
+        "threshold": threshold,
+        "caused_by_truncate": CAUSED_BY_TRUNCATE,
+        "match": "first_hit_in_order",
+        "empty_caused_by": "same_second_only_in_scan_else_singleton",
+    }
+
+
+def rule_descriptor(threshold=DEFAULT_THRESHOLD):
+    params = rule_params(threshold)
+    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return {
+        "id": RULE_ID,
+        "version": RULE_VERSION,
+        "params": params,
+        "params_sha256": sha256_text(canonical),
+    }
+
+
+def match_pair(
+    rep_exp_class,
+    rep_package,
+    rep_caused_by,
+    rec_exp_class,
+    rec_package,
+    rec_caused_by,
+    threshold=DEFAULT_THRESHOLD,
+    *,
+    rep_exp_time="",
+    rec_exp_time="",
+):
+    """判定待比较行是否归并到已有代表。
+
+    返回 ``(matched: bool, ratio: float | None)``。
+    """
+    if (rep_exp_class, rep_package) != (rec_exp_class, rec_package):
+        return False, None
+
+    rep_caused = rep_caused_by or ""
+    rec_caused = rec_caused_by or ""
+    if not rec_caused or not rep_caused:
+        # 均无关键行：仅同秒视为同一事件（uniview 包 + dropbox 包同秒双写）
+        if rec_caused == rep_caused and rec_exp_time and rec_exp_time == rep_exp_time:
+            return True, 1.0
+        return False, None
+
+    fp_kind, fp_val = _fingerprint_fields(rec_exp_class, rec_caused)
+    rfp_kind, rfp_val = _fingerprint_fields(rep_exp_class, rep_caused)
+    if fp_kind == "pc" and rfp_kind == "pc":
+        # NE 族：pc 地址相同才合并（不同崩溃点不并）
+        if fp_val == rfp_val:
+            return True, 1.0
+        return False, None
+
+    # 非 NE（或无 pc 指纹）：清洗（去数字/0x/@）后比较，阻塞秒数等动态值不干扰
+    c1 = _clean_for_compare(rep_caused)
+    c2 = _clean_for_compare(rec_caused)
+    if c1 and c2:
+        ratio = SequenceMatcher(None, c1, c2).ratio()
+        if ratio >= threshold:
+            return True, ratio
+    else:
+        ratio = SequenceMatcher(None, rep_caused, rec_caused).ratio()
+        if ratio >= threshold:
+            return True, ratio
+    return False, None
+
+
+class UnisocMembershipTrace(object):
+    """dedup_with_trace 一次调用内每个 org 行的去向。下标均为 0 起。"""
+
+    def __init__(self, threshold):
+        self.threshold = threshold
+        self.rows = {}          # org_index -> dict
+        self.group_rows = {}    # final_index -> [org_index, ...]
+        self.group_rep = {}     # final_index -> best org_index
+        self.compare_errors = 0
+
+
+def dedup_with_trace(records, config=None):
+    """records: 12 列 dict 列表 -> (before, after, trace)。"""
+    threshold = DEFAULT_THRESHOLD
     if config:
         threshold = config.get("dedup", {}).get("similarity_threshold", threshold)
 
@@ -58,50 +176,47 @@ def dedup(records, config=None):
         for r in records
     ]
 
-    groups = []  # [(代表 rec, [成员 rec])]
-    for rec in records:
-        key = (rec.get("ExpClass"), rec.get("Package"))
-        caused = rec.get("CausedBy", "")
-        fp_kind, fp_val = _fingerprint(rec)
-        matched = None
-        for g in groups:
+    trace = UnisocMembershipTrace(threshold)
+    raw_groups = []  # [(anchor_rec, [(org_index, rec, ratio)])]
+    for org_index, rec in enumerate(records):
+        matched_group = None
+        matched_ratio = None
+        for g in raw_groups:
             rep = g[0]
-            if (rep.get("ExpClass"), rep.get("Package")) != key:
-                continue
-            if not caused or not rep.get("CausedBy"):
-                # 均无关键行：同秒视为同一事件（uniview 包 + dropbox 包同秒双写）
-                if (caused == rep.get("CausedBy")
-                        and rec.get("ExpTime") and rec.get("ExpTime") == rep.get("ExpTime")):
-                    matched = g
-                continue
-            rfp_kind, rfp_val = _fingerprint(rep)
-            if fp_kind == "pc" and rfp_kind == "pc":
-                # NE：pc 地址相同才合并（不同崩溃点不并）
-                if fp_val == rfp_val:
-                    matched = g
-                continue
-            # 非 NE：MTK 清洗（去数字/0x/@）后比较，阻塞秒数等动态值不干扰
-            c1 = _clean_for_compare(rep.get("CausedBy", ""))
-            c2 = _clean_for_compare(caused)
-            if c1 and c2:
-                ratio = SequenceMatcher(None, c1, c2).ratio()
-                if ratio >= threshold:
-                    matched = g
-                    break
-            elif SequenceMatcher(None, rep.get("CausedBy", ""), caused).ratio() >= threshold:
-                matched = g
+            try:
+                ok, ratio = match_pair(
+                    rep.get("ExpClass"),
+                    rep.get("Package"),
+                    rep.get("CausedBy", ""),
+                    rec.get("ExpClass"),
+                    rec.get("Package"),
+                    rec.get("CausedBy", ""),
+                    threshold,
+                    rep_exp_time=rep.get("ExpTime", ""),
+                    rec_exp_time=rec.get("ExpTime", ""),
+                )
+            except Exception:
+                trace.compare_errors += 1
+                ok, ratio = False, None
+            if ok:
+                matched_group = g
+                matched_ratio = ratio
+                # 保持原逻辑：无关键行/NE pc 路径遍历不中断与首命中一致（同键互斥），
+                # 相似度命中即 break；此处统一取首个命中。
                 break
-        if matched is None:
-            groups.append((rec, [rec]))
+        if matched_group is None:
+            raw_groups.append((rec, [(org_index, rec, None)]))
         else:
-            matched[1].append(rec)
+            matched_group[1].append((org_index, rec, matched_ratio))
 
-    after = []
-    for rep, members in groups:
-        best = rep
-        for m in members:
-            if m["ExpTime"] and (not best["ExpTime"] or m["ExpTime"] < best["ExpTime"]):
+    summarized = []  # [(out_dict, best_org_index, member_entries)]
+    for rep, member_entries in raw_groups:
+        best_org_index, best, _ = member_entries[0]
+        for org_index, m, _ in member_entries:
+            if m.get("ExpTime") and (not best.get("ExpTime") or m["ExpTime"] < best["ExpTime"]):
                 best = m
+                best_org_index = org_index
+        members = [m for _, m, _ in member_entries]
         out = dict(best)
         out["sum"] = sum(_safe_int(m.get("sum"), 1) for m in members)
         # DeviceCount：有 snNum 按唯一设备计数；无 snNum 才累加成员 DeviceCount。
@@ -123,12 +238,120 @@ def dedup(records, config=None):
                 rr_set.append(rr)
         if rr_set:
             out["Rom_Ram"] = "/".join(rr_set)
-        after.append(out)
-    after.sort(
-        key=lambda r: (
-            r.get("ExpClass") or "",
-            r.get("Package") or "",
-            r.get("ExpTime") or "",
+        summarized.append((out, best_org_index, member_entries))
+
+    summarized.sort(
+        key=lambda item: (
+            item[0].get("ExpClass") or "",
+            item[0].get("Package") or "",
+            item[0].get("ExpTime") or "",
         )
     )
+
+    after = []
+    for final_index, (out, best_org_index, member_entries) in enumerate(summarized):
+        after.append(out)
+        trace.group_rows[final_index] = sorted(idx for idx, _, _ in member_entries)
+        trace.group_rep[final_index] = best_org_index
+        for org_index, rec, ratio in member_entries:
+            caused = rec.get("CausedBy", "") or ""
+            if ratio is not None:
+                branch = BRANCH_SIMILARITY
+                sim_val = round(float(ratio), 4)
+            else:
+                branch = BRANCH_SINGLETON if not caused else BRANCH_SIMILARITY
+                sim_val = None
+            trace.rows[org_index] = {
+                "path_raw": rec.get("Path", ""),
+                "branch": branch,
+                "filter_reason": None,
+                "final_index": final_index,
+                "is_representative": org_index == best_org_index,
+                "similarity": sim_val,
+            }
+
+    return before, after, trace
+
+
+def dedup(records, config=None):
+    """records: 12 列 dict 列表 -> (before, after)。"""
+    before, after, _ = dedup_with_trace(records, config)
     return before, after
+
+
+def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
+    """把待匹配行对已有问题代表做归并（stp.issue_match_request → results）。
+
+    :param existing: [{"issue_id", "exp_class", "package", "caused_by"}]，按比较顺序
+    :param rows: [{"ref", "exp_class", "package", "caused_by", "path"?}]，按处理顺序
+    :return: (results, compare_errors)
+    """
+    reps = [
+        (e["exp_class"], e["package"], str(e["caused_by"])[:CAUSED_BY_TRUNCATE])
+        for e in existing
+    ]
+    owners = [("issue", e["issue_id"]) for e in existing]
+    results = []
+    errors = 0
+    new_count = 0
+
+    for row in rows:
+        exp_class = row["exp_class"]
+        package = row["package"]
+        caused_by = str(row["caused_by"])[:CAUSED_BY_TRUNCATE]
+
+        if not caused_by:
+            new_count += 1
+            new_id = "n{}".format(new_count)
+            reps.append((exp_class, package, caused_by))
+            owners.append(("new", new_id))
+            results.append({
+                "ref": row["ref"],
+                "branch": BRANCH_SINGLETON,
+                "matched_issue_id": None,
+                "similarity": None,
+                "new_group": new_id,
+            })
+            continue
+
+        matched_index = None
+        matched_ratio = None
+        for index, (rep_class, rep_pkg, rep_caused) in enumerate(reps):
+            try:
+                ok, ratio = match_pair(
+                    rep_class, rep_pkg, rep_caused,
+                    exp_class, package, caused_by,
+                    threshold,
+                )
+            except Exception:
+                errors += 1
+                ok, ratio = False, None
+            if ok:
+                matched_index = index
+                matched_ratio = ratio
+                break
+
+        if matched_index is not None:
+            kind, ident = owners[matched_index]
+            results.append({
+                "ref": row["ref"],
+                "branch": BRANCH_SIMILARITY,
+                "matched_issue_id": ident if kind == "issue" else None,
+                "similarity": round(float(matched_ratio), 4) if matched_ratio is not None else None,
+                "new_group": ident if kind == "new" else None,
+            })
+            continue
+
+        new_count += 1
+        new_id = "n{}".format(new_count)
+        reps.append((exp_class, package, caused_by))
+        owners.append(("new", new_id))
+        results.append({
+            "ref": row["ref"],
+            "branch": BRANCH_SIMILARITY,
+            "matched_issue_id": None,
+            "similarity": None,
+            "new_group": new_id,
+        })
+
+    return results, errors
