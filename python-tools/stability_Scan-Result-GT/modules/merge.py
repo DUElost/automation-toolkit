@@ -6,12 +6,21 @@ import os
 import re
 from datetime import datetime
 
-from modules.dedup import dedup
+from modules.dedup import DEFAULT_THRESHOLD, dedup_with_trace
 from modules.export import export_xls
 from modules.logger import TEST_LOGGER
+from modules.membership import (
+    build_meta,
+    build_sidecar,
+    members_path_for,
+    now_iso,
+    report_entry,
+    write_sidecar,
+)
 
-_PACKAGE_DIR_RE = re.compile(r"^(.+)[_-](\d{4}-\d{2}-\d{2}-\d{6})$")
+_PACKAGE_DIR_RE = re.compile(r"^(.+)[_-](\d{4}-\d{2}-\d{2}-\d{6})(?:_s\d+)?$")
 _DEVICE_ID_RE = re.compile(r"(?im)^\s*Device_id\s*:\s*([^\s\r\n]+)")
+_INVALID_DEVICE_IDS = frozenset({"none", "undefined", "unknown_device_id", "discard_device_id"})
 _CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.json")
 
 _STRING_COLUMNS = (
@@ -160,6 +169,8 @@ def read_org_xls(xls_path):
         raw_count = _cell_text(ws, r, count_idx) if count_idx is not None else ""
         dev_idx = col_map.get("devicecount")
         raw_dev_count = _cell_text(ws, r, dev_idx) if dev_idx is not None else ""
+        dev_id_idx = col_map.get("deviceid")
+        raw_dev_id = _cell_text(ws, r, dev_id_idx).strip() if dev_id_idx is not None else ""
 
         if not non_empty and not raw_count.strip() and not raw_dev_count.strip():
             continue
@@ -168,7 +179,10 @@ def read_org_xls(xls_path):
         rec["DeviceCount"] = _parse_int_cell(
             raw_dev_count, "DeviceCount", xls_path, r, default=1
         )
-        rec["snNum"] = _extract_sn(rec["Detail"], rec["Path"], rec["Version"])
+        if raw_dev_id and raw_dev_id.lower() not in _INVALID_DEVICE_IDS:
+            rec["snNum"] = raw_dev_id
+        else:
+            rec["snNum"] = _extract_sn(rec["Detail"], rec["Path"], rec["Version"])
         records.append(rec)
     return records
 
@@ -212,11 +226,30 @@ def merge_org_files(list_path, output_dir=None, config=None):
         records.extend(rows)
 
     TEST_LOGGER.info("开始去重（%d 条）" % len(records))
-    _, after = dedup(records, config)
+    before, after, trace = dedup_with_trace(records, config)
     TEST_LOGGER.info("去重完成: %d -> %d" % (len(records), len(after)))
 
     out_dir = _resolve_output_dir(output_dir)
     out_path = os.path.join(out_dir, MERGE_OUTPUT_FILENAME)
     TEST_LOGGER.info("导出 Excel（去重后）: %s" % out_path)
     export_xls(after, out_path, config)
+
+    threshold = config.get("dedup", {}).get("similarity_threshold", DEFAULT_THRESHOLD)
+    meta = build_meta(
+        threshold,
+        config={"similarity_threshold": threshold},
+        run={
+            "mode": "merge_files_list",
+            "input_files": len(xls_paths),
+            "finished_at": now_iso(),
+        },
+        reports={
+            "org_xls": None,
+            "final_xls": report_entry(out_path, len(after)),
+        },
+    )
+    sidecar = build_sidecar(before, after, trace, meta, final_written=True)
+    sidecar_path = members_path_for(out_path)
+    write_sidecar(sidecar_path, sidecar)
+    TEST_LOGGER.info("导出成员关系: %s" % sidecar_path)
     return len(records), len(after), out_path
