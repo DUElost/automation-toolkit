@@ -11,6 +11,8 @@
 
 import os
 import re
+import struct
+import zlib
 from datetime import datetime, timedelta
 
 from modules.caused_by_rules import sysinfo_patterns, ylog_patterns_for
@@ -33,6 +35,31 @@ _YLOG_NOISE_RE = re.compile(
     r"UnisocWatchdog:\s*UNISOCWATCHDOG_MESSAGE",
     re.IGNORECASE)
 _FALLBACK_MARK = "未获取到详细信息格式"
+
+# 展锐专有 YLOG-ZIP 二进制容器结构（与设备 /data/ylog/ap/analyzer.py 完全对齐）：
+# FileHeader = ('m', c_int), ('r', c_char*64), ('v', c_int), ('re', c_char*24) => 96 bytes
+# BlockHeader = ('m', c_int), ('seq', c_uint), ('l', c_int), ('z', c_int), ('t', c_char) + 3 pad => 20 bytes
+# FileTail = ('m', c_int), ('seq', c_uint), ('l', c_int), ('v', c_int), ('r', c_char*64), ('re', c_char*24) => 104 bytes
+_YLOG_ZIP_MARKER = b"YLOG-ZIP:"
+_YLOG_FILE_HDR_SIZE = 96
+_YLOG_BLK_HDR_FMT = "<iIiic3x"
+_YLOG_BLK_HDR_SIZE = struct.calcsize(_YLOG_BLK_HDR_FMT)
+_YLOG_TAIL_SIZE = 104
+_YLOG_MAX_BLOCK_LEN = 64 * 1024 * 1024
+_YLOG_ANDROID_CHANNEL_TARGETS = {
+    "JE": ("android.log",),
+    "Jank": ("android.log",),
+    "ANR": ("android.log",),
+    "NE": ("android.log",),
+    "FATAL.NE": ("android.log",),
+    "SWT": ("android.log",),
+    "Assert": ("android.log",),
+    "WCN": ("android.log",),
+    "MSP": ("android.log",),
+    "SSP": ("android.log",),
+    "KE": ("kernel.log", "android.log"),
+    "SR": ("kernel.log", "android.log"),
+}
 
 
 def _parse_exp_time(exp_time):
@@ -167,9 +194,151 @@ def _iter_ylog_sources(ylog_root, package_dir, anchor_dt):
     return sources
 
 
-def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes):
-    """从文本或二进制 ylog 中按模式+时间窗提取命中行。"""
+def _is_ylog_zip(path):
+    """快速探测文件头是否属于展锐 YLOG-ZIP 压缩容器。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(_YLOG_FILE_HDR_SIZE)
+    except OSError:
+        return False
+    return len(head) >= _YLOG_FILE_HDR_SIZE and _YLOG_ZIP_MARKER in head
+
+
+def _iter_ylog_zip_lines(path, target_channels=("android.log",), android_prefixes=None):
+    """流式解压展锐 YLOG-ZIP，仅解压目标通道（如 android.log），常数内存支持 256MB+ 分段。
+
+    ``android_prefixes`` 非空时（如 ``(b"C",)``），仅输出对应 Android log buffer 令牌的行
+    或含 ``AndroidRuntime:`` 的行，跳过无关 main/radio 噪音以大幅提速。
+    """
+    target_set = set(target_channels or ("android.log",))
+    try:
+        f = open(path, "rb")
+    except OSError:
+        return
+    with f:
+        hdr = f.read(_YLOG_FILE_HDR_SIZE)
+        if len(hdr) < _YLOG_FILE_HDR_SIZE:
+            return
+        tag_bytes = set()
+        android_tag = None
+        tags_parsed = False
+        seeking = False
+        while True:
+            b = f.read(_YLOG_BLK_HDR_SIZE)
+            if len(b) < _YLOG_BLK_HDR_SIZE:
+                break
+            magic, seq, length, zflag, tag_b = struct.unpack(_YLOG_BLK_HDR_FMT, b)
+            if magic != 0x5A5A:
+                if magic == 0xB5B5:
+                    f.seek(_YLOG_TAIL_SIZE - _YLOG_BLK_HDR_SIZE, 1)
+                elif magic == 0x2E2E:
+                    f.seek(_YLOG_FILE_HDR_SIZE - _YLOG_BLK_HDR_SIZE, 1)
+                else:
+                    f.seek(1 - _YLOG_BLK_HDR_SIZE, 1)
+                    seeking = True
+                continue
+            if seeking:
+                if seq > 0 and length > 0 and zflag in (0, 1):
+                    seeking = False
+                else:
+                    continue
+            if length < 0 or length > _YLOG_MAX_BLOCK_LEN:
+                break
+            if not tags_parsed:
+                raw = f.read(length)
+                if zflag == 1:
+                    try:
+                        raw = zlib.decompress(raw)
+                    except zlib.error:
+                        raw = b""
+                tags_parsed = True
+                txt = raw.decode("utf-8", errors="ignore")
+                idx = txt.find("TAGS:")
+                if idx != -1:
+                    seg = txt[idx + 5:idx + 261]
+                    for entry in seg.split(";"):
+                        if ":" in entry:
+                            k, v = entry.split(":", 1)
+                            v_clean = v.strip()
+                            if k and v_clean in target_set:
+                                kb = k.encode("latin1")[:1]
+                                tag_bytes.add(kb)
+                                if v_clean == "android.log":
+                                    android_tag = kb
+                continue
+            if tag_bytes and tag_b not in tag_bytes:
+                f.seek(length, 1)
+                continue
+            raw = f.read(length)
+            if zflag == 1:
+                try:
+                    raw = zlib.decompress(raw)
+                except zlib.error:
+                    continue
+            is_android = (android_tag is not None and tag_b == android_tag)
+            for line_b in raw.splitlines():
+                if not line_b:
+                    continue
+                if is_android and android_prefixes:
+                    if (
+                        line_b[:1] not in android_prefixes
+                        and b"AndroidRuntime:" not in line_b
+                    ):
+                        continue
+                yield line_b.decode("utf-8", errors="replace")
+
+
+def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
+               expclass="", target_proc=""):
+    """从文本或展锐 YLOG-ZIP 中按模式+时间窗提取命中行。
+
+    YLOG-ZIP 采用按通道流式解压，不受 40MB 文本整读上限限制（可直扫 256MB 分段）；
+    JE 仅扫描 crash 通道 + AndroidRuntime 异常行，保证毫秒~亚秒级解析与高精准度。
+    """
     hits = []
+    is_zip = _is_ylog_zip(path)
+    if is_zip:
+        channels = _YLOG_ANDROID_CHANNEL_TARGETS.get(expclass, ("android.log",))
+        android_prefixes = (b"C",) if expclass == "JE" else None
+        line_iter = _iter_ylog_zip_lines(
+            path, target_channels=channels, android_prefixes=android_prefixes,
+        )
+        # JE 异常行（如 `android.app.ForegroundServiceStartNotAllowedException:`）常不带 `Caused by:`，
+        # 对 crash 通道额外放行带 `AndroidRuntime:` 的同时间窗行以还原完整异常签名。
+        effective_patterns = list(patterns)
+        if expclass == "JE" and "AndroidRuntime:" not in effective_patterns:
+            effective_patterns.append("AndroidRuntime:")
+        proc_narrow = (expclass == "JE" and bool(target_proc))
+        block_lines = []
+        for line in line_iter:
+            if _is_ylog_noise(line):
+                continue
+            if not any(p in line for p in effective_patterns):
+                continue
+            if not _line_in_window(line, anchor_dt, window_sec):
+                continue
+            s = line.strip()
+            if s:
+                block_lines.append(s)
+            if len(block_lines) >= max_hits * 8:
+                break
+        if proc_narrow and block_lines:
+            # 优先挑选命中目标进程 PID/包名的崩溃段落，防止 ±window 内其他进程崩溃串扰
+            matched_pids = set()
+            for s in block_lines:
+                if target_proc in s:
+                    m_pid = re.search(r"\bPID:\s*(\d+)\b", s)
+                    if m_pid:
+                        matched_pids.add(m_pid.group(1))
+            if matched_pids:
+                filtered = [
+                    s for s in block_lines
+                    if any(re.search(r"\b%s\b" % re.escape(pid), s) for pid in matched_pids)
+                ]
+                if filtered:
+                    block_lines = filtered
+        return block_lines[:max_hits]
+
     try:
         size = os.path.getsize(path)
         if size > max_bytes:
@@ -232,13 +401,15 @@ def enrich_record(rec, package_dir, save_root, config=None):
         version = rec.get("Version", "")
         device = rec.get("snNum", "")
     ylog_root = os.path.join(save_root, version, device, "ylog")
-    if not os.path.isdir(ylog_root):
+    pkg_ylog_ap = os.path.join(package_dir, "ylog_ap") if package_dir else ""
+    if not os.path.isdir(ylog_root) and not (pkg_ylog_ap and os.path.isdir(pkg_ylog_ap)):
         return rec
 
     window = int(cfg.get("window_seconds", 120))
     max_hits = int(cfg.get("max_hits_per_file", 8))
     max_bytes = int(cfg.get("max_file_bytes", 40 * 1024 * 1024))
     expclass = rec.get("ExpClass", "")
+    target_proc = (rec.get("Package") or rec.get("CurProcess") or "").strip()
 
     patterns = list(ylog_patterns_for(expclass))
     for _kind, pat, _log in sysinfo_patterns():
@@ -248,7 +419,10 @@ def enrich_record(rec, package_dir, save_root, config=None):
     detail_blocks = []
     all_hits = []
     for label, path in _iter_ylog_sources(ylog_root, package_dir, anchor):
-        hits = _read_hits(path, patterns, anchor, window, max_hits, max_bytes)
+        hits = _read_hits(
+            path, patterns, anchor, window, max_hits, max_bytes,
+            expclass=expclass, target_proc=target_proc,
+        )
         if hits:
             detail_blocks.append("[%s]" % label)
             detail_blocks.extend(hits[:max_hits])

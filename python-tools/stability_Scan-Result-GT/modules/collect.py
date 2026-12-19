@@ -1056,17 +1056,48 @@ def _je_caused_by_from_am_crash_lines(lines):
     return ""
 
 
+_ANDROID_RUNTIME_PREFIX_RE = re.compile(r"AndroidRuntime\s*:\s*(.*)$")
+_JAVA_EXC_CLASS_RE = re.compile(
+    r"^\s*(?:[a-zA-Z0-9_.$]+)?(?:Exception|Error)(?::|\s|$)"
+)
+
+
+def _strip_logcat_android_runtime(line):
+    """剥离 logcat / ylog 行前缀（如 ``C135C9B 12-16 22:04:51.120 21826 21826 E AndroidRuntime: ...``）。"""
+    m = _ANDROID_RUNTIME_PREFIX_RE.search(line)
+    if m:
+        return m.group(1).strip()
+    return line.strip()
+
+
 def _je_caused_by_from_lines(lines):
-    """JE CausedBy：Caused by / FATAL EXCEPTION / Java 异常行 / am_crash 异常类。"""
-    for line in lines:
-        if "Caused by:" in line:
-            return line.strip()[:200]
-    for line in lines:
-        if "FATAL EXCEPTION" in line:
-            return line.strip()[:200]
-    for line in lines:
-        if re.match(r"^\s*(android\.|java\.|com\.|dalvik\.)\S*(Exception|Error)\b", line):
-            return line.strip()[:200]
+    """JE CausedBy：Caused by / Java 异常行 / FATAL EXCEPTION / am_crash 异常类。
+
+    兼容纯 dropbox 文本（无 logcat 前缀）以及 logcat / crash_logcat / ylog
+    （带 ``E AndroidRuntime: `` 前缀）：优先取具体 ``Caused by:`` 或异常类名行，
+    避免被 ``E AndroidRuntime: FATAL EXCEPTION: main`` 抢先匹配而丢失真正异常类。
+    """
+    caused_by_lines = []
+    exc_lines = []
+    fatal_lines = []
+    for raw in lines:
+        s = _strip_logcat_android_runtime(raw)
+        if not s:
+            continue
+        if s.startswith("Caused by:"):
+            caused_by_lines.append(s)
+        elif "Caused by:" in s:
+            caused_by_lines.append(s[s.index("Caused by:"):].strip())
+        elif re.match(r"^(android\.|java\.|javax\.|kotlin\.|com\.|org\.|dalvik\.|androidx\.)\S*(Exception|Error)\b", s):
+            exc_lines.append(s)
+        elif s.startswith("FATAL EXCEPTION"):
+            fatal_lines.append(s)
+    if caused_by_lines:
+        return caused_by_lines[-1][:200]
+    if exc_lines:
+        return exc_lines[0][:200]
+    if fatal_lines:
+        return fatal_lines[0][:200]
     return _je_caused_by_from_am_crash_lines(lines)
 
 
@@ -1122,12 +1153,23 @@ def _anr_main_stack_top(tr):
     return ""
 
 
+def _read_supplemental_sidecar_lines(package_dir, names, max_lines=4000):
+    """读取发生目录内采集期侧车文件（dropbox_detail.txt / crash_logcat.txt / anr_trace.txt 等）。"""
+    out = []
+    for name in names:
+        p = _find_file(package_dir, (name,))
+        if p:
+            out.extend(_read_lines(p, max_lines))
+    return out
+
+
 def extract_caused_by(expclass, package_dir, extra_lines=None):
     """按 ExpClass 提取 CausedBy 关键行。
 
     extra_lines: 无 detail.txt 时兜底内容（uniview 包用 tar 内 exp_detail 行）。
+    支持采集期侧车 ``dropbox_detail.txt`` / ``crash_logcat.txt``（应对 uniview 节流无 tar.gz 场景）。
     """
-    detail = _find_file(package_dir, ("detail.txt",))
+    detail = _find_file(package_dir, ("detail.txt", "dropbox_detail.txt"))
     if detail is None:
         lines = list(extra_lines or [])
     else:
@@ -1135,16 +1177,20 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
     if expclass == "ANR":
         # 特征：main 线程栈顶帧（at 行）；进程/Subject/dumping pid 为 half ANR 通用
         # 格式文本（每次 pid 变化），在 SequenceMatcher 去重中是噪音，不作为 CausedBy
-        trace = _find_file(package_dir, ("anr_trace.txt",))
-        if trace:
-            tr = _read_lines(trace)
-            top = _anr_main_stack_top(tr)
-            if top:
-                return top
+        for candidate in ("anr_trace.txt", "dropbox_detail.txt"):
+            trace = _find_file(package_dir, (candidate,))
+            if trace:
+                tr = _read_lines(trace)
+                top = _anr_main_stack_top(tr)
+                if top:
+                    return top
         for tr in _read_anr_traces_from_pkg(package_dir):
             top = _anr_main_stack_top(tr)
             if top:
                 return top
+        top = _anr_main_stack_top(lines)
+        if top:
+            return top
         subj = ""
         for line in lines:
             if "Subject:" in line:
@@ -1218,6 +1264,13 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
             return caused
         if extra_lines and lines is not extra_lines:
             caused = _je_caused_by_from_lines(extra_lines)
+            if caused:
+                return caused
+        sidecar = _read_supplemental_sidecar_lines(
+            package_dir, ("dropbox_detail.txt", "crash_logcat.txt"),
+        )
+        if sidecar:
+            caused = _je_caused_by_from_lines(sidecar)
             if caused:
                 return caused
         alog = _read_uniview_basename(package_dir, "SYS_ANDROID_LOG", max_lines=80000)
@@ -1576,7 +1629,7 @@ def _collect_package(package_dir, version, device):
     if expclass == "SR" and _is_normal_reboot(package_dir, ev):
         return None
 
-    detail = _find_file(package_dir, ("detail.txt",))
+    detail = _find_file(package_dir, ("detail.txt", "dropbox_detail.txt", "crash_logcat.txt"))
     detail_lines = _read_lines(detail) if detail else []
     package = _extract_package(detail_lines, package_dir)
     # exp_detail 先取（uniview 包 CausedBy/Detail 兜底，流式解包）
