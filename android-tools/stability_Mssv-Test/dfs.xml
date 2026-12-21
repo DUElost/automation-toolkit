@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="time" value="12" />
+    <boolean name="state" value="false" />
+    <string name="path">/data/system/mssv/dfs/dfs-sprd.sh</string>
+</map>

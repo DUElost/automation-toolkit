@@ -12,6 +12,7 @@ Android 测试相关工具集。
 | 测试执行 | [stability_MTBF-Test](stability_MTBF-Test/) | MTBF 离线老化执行包 |
 | 测试执行 | [stability_PowerCycle-Test](stability_PowerCycle-Test/) | 开关机专项执行包 |
 | 测试执行 | [stability_Sleep-Test](stability_Sleep-Test/) | 休眠唤醒专项执行包 |
+| 测试执行 | [stability_Mssv-Test](stability_Mssv-Test/) | 展锐 A16 MSSV（Memory / Sleep Reboot / DFS） |
 
 ## 目录结构
 
@@ -24,7 +25,8 @@ android-tools/
 │   └── SleepTestManager/
 ├── stability_MTBF-Test/       # MTBF 执行包
 ├── stability_PowerCycle-Test/ # 开关机执行包
-└── stability_Sleep-Test/      # 休眠唤醒执行包
+├── stability_Sleep-Test/      # 休眠唤醒执行包
+└── stability_Mssv-Test/       # 展锐 A16 MSSV 执行包
 ```
 
 ## 快速开始

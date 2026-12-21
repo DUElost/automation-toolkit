@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="test_count" value="1000" />
+    <int name="test_thread" value="3" />
+    <int name="refresh_time" value="30" />
+    <int name="memory_size" value="2" />
+    <string name="physics_address"></string>
+    <string name="path">/sdcard/Movies/test.mp4</string>
+    <int name="test_time" value="24" />
+    <int name="test_mode" value="1" />
+    <int name="memory_size_unit" value="2" />
+    <int name="time_mode" value="1" />
+    <boolean name="state" value="false" />
+    <int name="refresh_size" value="1536" />
+    <string name="device"></string>
+</map>

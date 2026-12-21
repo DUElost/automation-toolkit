@@ -33,7 +33,8 @@ automation-toolkit/
 │   │   ├── OfflineScriptManager/          # MTBF 离线调度器自编译
 │   │   └── PowerCycleManager/             # 开关机 APK 构建
 │   ├── stability_MTBF-Test/               # MTBF 离线老化执行包
-│   └── stability_PowerCycle-Test/         # 开关机专项执行包
+│   ├── stability_PowerCycle-Test/         # 开关机专项执行包
+│   └── stability_Mssv-Test/               # 展锐 A16 MSSV 执行包
 ├── java-platforms/                        # Java 平台（规划中）
 ├── node-scripts/                          # Node.js 脚本（规划中）
 └── shared/                                # 共享资源
@@ -88,6 +89,7 @@ automation-toolkit/
 | [stability_MTBF-Test](android-tools/stability_MTBF-Test/) | MTBF 离线老化执行包（APK + XML + 一键 deploy/run） |
 | [apps/PowerCycleManager](android-tools/apps/PowerCycleManager/) | 开关机测试 APK 构建 |
 | [stability_PowerCycle-Test](android-tools/stability_PowerCycle-Test/) | 开关机专项执行包 |
+| [stability_Mssv-Test](android-tools/stability_Mssv-Test/) | 展锐 A16 MSSV 执行包（Memory / Sleep Reboot / DFS） |
 
 ## 快速开始
 

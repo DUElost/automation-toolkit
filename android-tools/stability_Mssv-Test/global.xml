@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name="is_first" value="true" />
+    <int name="count" value="100" />
+    <boolean name="state" value="false" />
+    <boolean name="dfs_checked" value="true" />
+    <boolean name="memory_checked" value="true" />
+    <boolean name="sleep_reboot_checked" value="true" />
+    <int name="mode" value="1" />
+    <int name="current_count" value="0" />
+</map>

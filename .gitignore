@@ -60,6 +60,7 @@ build/
 !android-tools/stability_MTBF-Test/shared/jar/sevice.jar
 !android-tools/apps/OfflineScriptManager/OfflineScriptManager.apk
 !android-tools/apps/OfflineScriptManager/OfflineScriptManager.apk.original
+!android-tools/stability_Mssv-Test/Mssv_A16V1_250520.apk
 
 # Node.js
 node_modules/
