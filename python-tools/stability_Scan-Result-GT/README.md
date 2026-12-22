@@ -61,7 +61,7 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
 | Version | 优先设备级 `rom_ram.json` 的 `internal_build_version`（`ro.internal.build.version`）；缺省回退目录名（`ro.build.display.id`） |
 | Package | detail `Process:` / anr_trace `Cmd line:` / unievent_info proc·appname / summary，路径型统一 `/` |
 | Detail | MTK 识别报告模板：Device_id / 解析库版本 / 手机版本（同 Version）/ 异常包名（含应用版本）/ 异常进程 / pid / Backtrace（根因行+栈帧）+ 类型附加现场段 |
-| CausedBy | NE：backtrace 首帧 pc；JE：`Caused by:`/异常行；ANR：main 栈顶帧；SWT：`Blocked in`；**Jank：`event_name`（如 focus timeout）**；SR/无根因：MTK 兜底（随机串） |
+| CausedBy | NE：backtrace 首帧 pc；JE：`Caused by:`/异常行；ANR：main 栈顶帧；SWT：`Blocked in`；**Jank：`<event_name> [| id=<event_id>] [| component=<pkg/.Activity>] [| root=<Task根Activity>]`**；SR/无根因：MTK 兜底（随机串） |
 | Rom_Ram | 设备级 `rom_ram.json`（第一阶段采集，SN 对应）优先，聚合包 SYS_* 提取兜底 |
 | DeviceCount | 去重组内不同设备数（跨设备归并） |
 
@@ -73,8 +73,11 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
   `get_str_similar(format_str)`——阻塞秒数/行号等动态值不干扰归并）
 - 空 CausedBy：同秒视为同一事件（uniview + dropbox 双写）
 - SWT 无阻塞详情（仅 Searching 行/压力统计）：CausedBy 走 MTK 兜底（随机串，各自保留不误并）
-- **Jank / focus timeout**：`Package`=unievent `appname` 包名，`CausedBy`=`event_name`（缺省时
-  `Jank \| <component|package>`）；同包同 event_name 跨次/跨设备归并。不再对 Jank 写随机兜底串
+- **Jank / focus timeout**：`Package`=unievent `appname` 包名，`CausedBy` 输出可读且可直接比较的
+  稳定复合串 `<event_name> | id=<event_id> | component=<pkg/.Activity> | root=<Task根Activity>`
+  （缺省段省略；无身份时回退 `Jank | <component|package>`）。`root` 从事件包已有
+  `DUMPSYS_ACTIVITY` 提取（如 SubSettings 所在 Task 的根 Activity），不含 task id 等易变字段；
+  同包同 CausedBy 跨次/跨设备归并，不再对 Jank 写随机兜底串
 - 组内保留 ExpTime 最早的代表条目，`Count` = 组内条数；`DeviceCount` = 组内设备数
 - **跨设备归并**：同根因问题跨设备合并为 1 条（DeviceCount>1），Rom_Ram 组内多配置以 `/` 拼接
   （如 `64GB+4GB/128GB+4GB`）
