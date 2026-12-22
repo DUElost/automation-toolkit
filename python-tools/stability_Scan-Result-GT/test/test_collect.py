@@ -860,6 +860,43 @@ def test_anr_caused_by_reason_from_sys_android_log(tmp_path):
         "android.os.MessageQueue.nativePollOnce(Native method)")
 
 
+def test_anr_input_dispatch_reason_normalized(tmp_path):
+    """InputDispatchTimeout 去掉随机 token/MotionEvent 细节，保留稳定原因与 Activity。"""
+    pkg = _make_package(
+        str(tmp_path), "system-app-anr", "2026-11-11-090000",
+        detail_lines=[
+            "Subject: Input dispatching timed out (cb7bc62 "
+            "com.foo/.Bar is not responding. Waited 5000ms for "
+            "MotionEvent(deviceId=-1, eventTime=367832274000000, "
+            "source=TOUCHSCREEN, displayId=0, action=UP, "
+            "pointers=[0: (567.0, 1268.0)]), policyFlags=0x6b000000).",
+            "Activity: com.foo/.Bar",
+        ],
+        anr_trace='"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "Input dispatching timed out | activity=com.foo/.Bar"
+        " | main=at android.os.MessageQueue.nativePollOnce(Native method)")
+
+
+def test_anr_broadcast_reason_normalized_keeps_action_component(tmp_path):
+    """BroadcastTimeout 只保留稳定 Intent action/component，丢弃随机 flags/extra。"""
+    pkg = _make_package(
+        str(tmp_path), "system-app-anr", "2026-11-11-090001",
+        detail_lines=[
+            "Subject: Broadcast of Intent { "
+            "act=com.foo.action.REFRESH flg=0x10000010 xflg=0x4 "
+            "pkg=com.foo cmp=com.foo/.Receiver (has extras) }",
+        ],
+        anr_trace='"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "Broadcast of Intent (act=com.foo.action.REFRESH, cmp=com.foo/.Receiver)"
+        " | main=at android.os.MessageQueue.nativePollOnce(Native method)")
+
+
 def test_je_caused_by_sys_android_log(tmp_path):
     """JE：无 detail 时从 SYS_ANDROID_LOG 提取 FATAL EXCEPTION。"""
     pkg = os.path.join(str(tmp_path), VERSION, DEVICE, "JE_2026-08-12-091310")

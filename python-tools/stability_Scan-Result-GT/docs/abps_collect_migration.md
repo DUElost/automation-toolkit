@@ -56,7 +56,7 @@
 | VendorInterfaceIncompatible | — | `Vendor interface is incompatible` | JE/NE | extraTag | 未做 | P2 | 未实现 |
 | NativeHang | — | `Native hang monitor trigger` | KE | CausedBy | KE 分支优先于泛 `panic` | P1 | 已实现 |
 
-**已实现（ANR）**：`Subject:` / `Reason:` / `am_anr` 明确原因 → CausedBy（含 `activity=` 与 `main=` 锚点）；无明确原因回退 main 线程 `at` 顶帧 / `Subject:` 兜底。
+**已实现（ANR）**：`Subject:` / `Reason:` / `am_anr` 明确原因规范化（InputDispatch/Broadcast 去动态 token/坐标/flag）→ CausedBy（含 `activity=` 与 `main=` 锚点）；无明确原因回退 main 线程 `at` 顶帧 / `Subject:` 兜底。
 **已实现（SWT）**：`Blocked in` / `WATCHDOG KILLING` / `watchdog: Blocked in` → CausedBy。
 
 ---

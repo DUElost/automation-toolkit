@@ -1266,11 +1266,42 @@ def _is_generic_anr_subject(text):
     return (text or "").strip().startswith("Half ANR dump")
 
 
+_ANR_FOCUS_TIMEOUT_RE = re.compile(r"does not have a focused window", re.I)
+_ANR_INTENT_ACT_RE = re.compile(r"\bact=([^\s}]+)")
+_ANR_INTENT_CMP_RE = re.compile(r"\bcmp=([^\s}]+)")
+
+
+def _normalize_anr_reason(reason):
+    """规范化 ANR Subject/Reason：去动态 token/坐标等噪音，保留稳定根因短语。"""
+    text = " ".join(str(reason or "").split())
+    if not text:
+        return ""
+    low = text.lower()
+    if "input dispatching timed out" in low:
+        if _ANR_FOCUS_TIMEOUT_RE.search(text):
+            return "Input dispatching timed out (Application does not have a focused window)."
+        return "Input dispatching timed out"
+    if "contentprovider not responding" in low or "content provider not responding" in low:
+        return "ContentProvider not responding"
+    if "broadcast of intent" in low:
+        act = _ANR_INTENT_ACT_RE.search(text)
+        cmp_ = _ANR_INTENT_CMP_RE.search(text)
+        details = []
+        if act:
+            details.append("act=%s" % act.group(1))
+        if cmp_:
+            details.append("cmp=%s" % cmp_.group(1))
+        if details:
+            return ("Broadcast of Intent (%s)" % ", ".join(details))[:200]
+        return "Broadcast of Intent"
+    return text[:200]
+
+
 def _anr_reason_from_lines(lines):
     """从已有 ANR 文本提取明确原因：Subject / Reason / am_anr reason。
 
     优先 Subject（exp_detail / dropbox 中的 ANR 原因），其次日志 Reason 行与 am_anr 载荷；
-    忽略 Half ANR dump 这类通用 half 头。
+    忽略 Half ANR dump 这类通用 half 头；多次出现时取最后一条（日志中最新）。
     """
     subject = ""
     reason = ""
@@ -1280,20 +1311,20 @@ def _anr_reason_from_lines(lines):
             continue
         if "Subject:" in s:
             val = s.split("Subject:", 1)[1].strip()
-            if val and not _is_generic_anr_subject(val) and not subject:
+            if val and not _is_generic_anr_subject(val):
                 subject = val
         elif "Reason:" in s:
             val = s.split("Reason:", 1)[1].strip()
-            if val and not _is_generic_anr_subject(val) and not reason:
+            if val and not _is_generic_anr_subject(val):
                 reason = val
         elif "am_anr" in s and "[" in s and "]" in s:
             payload = s[s.index("[") + 1:s.rindex("]")]
             parts = payload.split(",", 4)
             if len(parts) == 5:
                 val = parts[4].strip()
-                if val and not _is_generic_anr_subject(val) and not reason:
+                if val and not _is_generic_anr_subject(val):
                     reason = val
-    return subject or reason
+    return _normalize_anr_reason(subject or reason)
 
 
 def _anr_activity_from_lines(lines):
