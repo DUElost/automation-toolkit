@@ -188,4 +188,6 @@ def test_collect_je_and_anr_from_sidecar_dropbox_and_crash_logcat(tmp_path):
     by_pkg = {os.path.basename(os.path.dirname(r["Path"]) if os.path.isfile(r["Path"]) else r["Path"]): r for r in records}
     assert by_pkg["JE.103000004-2026-12-19-061458"]["CausedBy"].startswith("java.lang.NullPointerException:")
     assert by_pkg["JE.103000004-2026-12-19-061510"]["CausedBy"].startswith("android.app.ForegroundServiceStartNotAllowedException:")
-    assert by_pkg["ANR.103000005-2026-12-18-043218"]["CausedBy"] == "at android.os.MessageQueue.nativePollOnce(Native method)"
+    assert by_pkg["ANR.103000005-2026-12-18-043218"]["CausedBy"] == (
+        "Input dispatching timed out | main=at "
+        "android.os.MessageQueue.nativePollOnce(Native method)")

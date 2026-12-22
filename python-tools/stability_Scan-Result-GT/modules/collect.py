@@ -1261,6 +1261,53 @@ def _anr_main_stack_top(tr):
     return ""
 
 
+def _is_generic_anr_subject(text):
+    """half ANR 的通用 Subject（含 pid/时间）不是根因，不能作为 ANR 指纹。"""
+    return (text or "").strip().startswith("Half ANR dump")
+
+
+def _anr_reason_from_lines(lines):
+    """从已有 ANR 文本提取明确原因：Subject / Reason / am_anr reason。
+
+    优先 Subject（exp_detail / dropbox 中的 ANR 原因），其次日志 Reason 行与 am_anr 载荷；
+    忽略 Half ANR dump 这类通用 half 头。
+    """
+    subject = ""
+    reason = ""
+    for raw in lines or ():
+        s = (raw or "").strip()
+        if not s:
+            continue
+        if "Subject:" in s:
+            val = s.split("Subject:", 1)[1].strip()
+            if val and not _is_generic_anr_subject(val) and not subject:
+                subject = val
+        elif "Reason:" in s:
+            val = s.split("Reason:", 1)[1].strip()
+            if val and not _is_generic_anr_subject(val) and not reason:
+                reason = val
+        elif "am_anr" in s and "[" in s and "]" in s:
+            payload = s[s.index("[") + 1:s.rindex("]")]
+            parts = payload.split(",", 4)
+            if len(parts) == 5:
+                val = parts[4].strip()
+                if val and not _is_generic_anr_subject(val) and not reason:
+                    reason = val
+    return subject or reason
+
+
+def _anr_activity_from_lines(lines):
+    """从已有 ANR 文本提取 Activity 组件（exp_detail 的 Activity 行）。"""
+    for raw in lines or ():
+        s = (raw or "").strip()
+        if "Activity:" not in s:
+            continue
+        val = s.split("Activity:", 1)[1].strip()
+        if val and val.lower() not in ("none", "null", "unknown"):
+            return val
+    return ""
+
+
 def _read_supplemental_sidecar_lines(package_dir, names, max_lines=4000):
     """读取发生目录内采集期侧车文件（dropbox_detail.txt / crash_logcat.txt / anr_trace.txt 等）。"""
     out = []
@@ -1283,26 +1330,51 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
     else:
         lines = _read_lines(detail)
     if expclass == "ANR":
-        # 特征：main 线程栈顶帧（at 行）；进程/Subject/dumping pid 为 half ANR 通用
-        # 格式文本（每次 pid 变化），在 SequenceMatcher 去重中是噪音，不作为 CausedBy
+        # 明确原因（Subject / Reason / am_anr）优先；half ANR（无明确原因）仍回退 main 栈顶帧
+        meta_lines = list(lines)
+        if detail is not None and extra_lines:
+            meta_lines.extend(extra_lines)
+        reason = _anr_reason_from_lines(meta_lines)
+        activity = _anr_activity_from_lines(meta_lines)
+
+        trace_sources = []
         for candidate in ("anr_trace.txt", "dropbox_detail.txt"):
             trace = _find_file(package_dir, (candidate,))
             if trace:
-                tr = _read_lines(trace)
-                top = _anr_main_stack_top(tr)
-                if top:
-                    return top
-        for tr in _read_anr_traces_from_pkg(package_dir):
+                trace_sources.append(_read_lines(trace))
+        trace_sources.extend(_read_anr_traces_from_pkg(package_dir))
+        top = ""
+        for tr in trace_sources:
             top = _anr_main_stack_top(tr)
             if top:
-                return top
-        top = _anr_main_stack_top(lines)
+                break
+        if not top:
+            top = _anr_main_stack_top(lines)
+        if not top and detail is not None and extra_lines:
+            top = _anr_main_stack_top(extra_lines)
+
+        if not reason:
+            for tr in trace_sources:
+                reason = _anr_reason_from_lines(tr)
+                if reason:
+                    break
+        if not reason:
+            alog = _read_uniview_basename(package_dir, "SYS_ANDROID_LOG", max_lines=80000)
+            reason = _anr_reason_from_lines(alog)
+
+        if reason:
+            parts = [reason]
+            if activity:
+                parts.append("activity=%s" % activity)
+            if top:
+                parts.append("main=%s" % top)
+            return " | ".join(parts)[:300]
         if top:
             return top
         subj = ""
-        for line in lines:
+        for line in meta_lines:
             if "Subject:" in line:
-                subj = line.strip()[len("Subject:"):].strip() or subj
+                subj = line.strip().split("Subject:", 1)[1].strip() or subj
         if subj:
             return subj[:200]
         return ""

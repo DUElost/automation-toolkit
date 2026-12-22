@@ -712,6 +712,154 @@ def test_anr_trace_from_data_anr_traces(tmp_path):
     assert caused == "at com.example.Foo.bar(Foo.java:10)"
 
 
+def test_anr_caused_by_reason_activity_and_cross_subtype_split(tmp_path):
+    """ANR 明确原因（Subject/Activity）优先，且不再把 system/data ANR 误并。"""
+    import json as _json
+    import tarfile
+    import io
+    from modules.dedup import dedup
+
+    ts = "2026-11-11-012429"
+    pkg = _make_package(str(tmp_path), "system-app-anr", ts,
+                        summary="类型: ANR\n")
+    with open(os.path.join(pkg, "unievent_info.json"), "w", encoding="utf-8") as f:
+        _json.dump({
+            "kick_datetime": "2026-11-11_01:24:29.638",
+            "pid": "20122",
+            "proc": "com.android.settings",
+            "tag": "system_app_anr",
+        }, f)
+    detail = (
+        "Process: com.android.settings\n"
+        "PID: 20122\n"
+        "Activity: com.android.settings/.Settings\n"
+        "Subject: Input dispatching timed out "
+        "(Application does not have a focused window).\n"
+        '"main" prio=5 tid=1 Native\n'
+        "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+    )
+    trace = (
+        '"main" prio=5 tid=1 Native\n'
+        "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+    )
+    with tarfile.open(os.path.join(pkg, "001-2026-11-11_01-24-29.tar.gz"),
+                      "w:gz") as tf:
+        for name, text in (
+            ("001-2026-11-11_01-24-29/exp_detail.txt", detail),
+            ("001-2026-11-11_01-24-29/DATA_ANR_TRACES/anr_001", trace),
+        ):
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+    pkg2 = _make_package(str(tmp_path), "data-app-anr", "2026-11-11-010456")
+    with open(os.path.join(pkg2, "anr_trace.txt"), "w", encoding="utf-8") as f:
+        f.write("Subject: Half ANR dump----- dumping pid: 11460 at 170637932\n"
+                "Cmd line: com.android.settings\n"
+                '"main" prio=5 tid=1 Native\n'
+                "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 2
+    by_ts = {r["ExpTime"]: r for r in records}
+    system = by_ts["2026-11-11-012429"]
+    data = by_ts["2026-11-11-010456"]
+    assert system["ExpClass"] == "ANR"
+    assert system["Package"] == "com.android.settings"
+    assert system["CausedBy"] == (
+        "Input dispatching timed out (Application does not have a focused window)."
+        " | activity=com.android.settings/.Settings"
+        " | main=at android.os.MessageQueue.nativePollOnce(Native method)")
+    assert data["CausedBy"] == (
+        "at android.os.MessageQueue.nativePollOnce(Native method)")
+    _before, after = dedup(records)
+    assert len(after) == 2
+
+
+def test_anr_caused_by_reason_stable_merge_and_different_reason_split(tmp_path):
+    """同包同 Subject 归并；同包不同 Subject 不再因 main 栈顶相同而误并。"""
+    import json as _json
+    import tarfile
+    import io
+    import collections
+    from modules.dedup import dedup
+
+    def make_pkg(ts, device, subject):
+        pkg = os.path.join(str(tmp_path), VERSION, device,
+                           "system-app-anr_%s" % ts)
+        os.makedirs(pkg, exist_ok=True)
+        with open(os.path.join(pkg, "unievent_info.json"), "w",
+                  encoding="utf-8") as f:
+            _json.dump({
+                "kick_datetime": "2026-11-11_08:20:56.413",
+                "pid": "20655",
+                "proc": "android.process.media",
+                "tag": "system_app_anr",
+            }, f)
+        detail = (
+            "Process: android.process.media\n"
+            "PID: 20655\n"
+            "Subject: %s\n"
+            '"main" prio=5 tid=1 Native\n'
+            "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+            % subject
+        )
+        trace = (
+            '"main" prio=5 tid=1 Native\n'
+            "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+        )
+        with tarfile.open(os.path.join(pkg, "001-%s.tar.gz" % ts), "w:gz") as tf:
+            for name, text in (
+                ("001-%s/exp_detail.txt" % ts, detail),
+                ("001-%s/DATA_ANR_TRACES/anr_001" % ts, trace),
+            ):
+                data = text.encode()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+
+    make_pkg("2026-11-11-082056", "DEV1", "ContentProvider not responding")
+    make_pkg("2026-11-11-063836", "DEV2", "ContentProvider not responding")
+    make_pkg("2026-11-11-090000", "DEV3", "executing service com.foo/.Svc")
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 3
+    counts = collections.Counter(r["CausedBy"] for r in records)
+    assert counts[("ContentProvider not responding | main=at "
+                   "android.os.MessageQueue.nativePollOnce(Native method)")] == 2
+    assert counts[("executing service com.foo/.Svc | main=at "
+                   "android.os.MessageQueue.nativePollOnce(Native method)")] == 1
+    _before, after = dedup(records)
+    assert len(after) == 2
+
+
+def test_anr_caused_by_reason_from_sys_android_log(tmp_path):
+    """exp_detail 缺失时，从 tar 内 SYS_ANDROID_LOG 的 Reason 行补 ANR 原因。"""
+    import tarfile
+    import io
+
+    ts = "2026-11-11-082056"
+    pkg = _make_package(str(tmp_path), "system-app-anr", ts,
+                        summary="类型: ANR\n")
+    with tarfile.open(os.path.join(pkg, "001-2026-11-11_08-20-56.tar.gz"),
+                      "w:gz") as tf:
+        for name, text in (
+            ("001-2026-11-11_08-20-56/SYS_ANDROID_LOG",
+             "E ActivityManager: Reason: ContentProvider not responding\n"),
+            ("001-2026-11-11_08-20-56/DATA_ANR_TRACES/anr_001",
+             '"main" prio=5 tid=1 Native\n'
+             "at android.os.MessageQueue.nativePollOnce(Native method)\n"),
+        ):
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "ContentProvider not responding | main=at "
+        "android.os.MessageQueue.nativePollOnce(Native method)")
+
+
 def test_je_caused_by_sys_android_log(tmp_path):
     """JE：无 detail 时从 SYS_ANDROID_LOG 提取 FATAL EXCEPTION。"""
     pkg = os.path.join(str(tmp_path), VERSION, DEVICE, "JE_2026-08-12-091310")
