@@ -1,4 +1,4 @@
 # -*- coding: utf-8 -*-
 """Scan-Result-GT 版本标识（与 release/make_release.py 标签校验对齐）。"""
 
-VERSION = "V2.1.0_20261219"
+VERSION = "V2.1.1_20261222"
