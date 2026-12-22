@@ -252,7 +252,7 @@ def test_uniview_type_package(tmp_path):
 
 
 def test_jank_focus_timeout_stable_fingerprint(tmp_path):
-    """Jank/focus timeout：Package=真实包名，CausedBy=稳定 event_name（可跨次归并）。"""
+    """Jank/focus timeout：Package=真实包名，CausedBy=稳定复合指纹（无 id/root 时仅 component）。"""
     import json as _json
 
     appname = (
@@ -279,7 +279,8 @@ def test_jank_focus_timeout_stable_fingerprint(tmp_path):
         assert r["ExpClass"] == "Jank"
         assert r["Package"] == "com.android.settings"
         assert r["CurProcess"] == "com.android.settings/.SubSettings"
-        assert r["CausedBy"] == "focus timeout"
+        assert r["CausedBy"] == (
+            "focus timeout | component=com.android.settings/.SubSettings")
         assert not r["CausedBy"].startswith("class:[")
         assert "pid：['20498']" in r["Detail"]
 
@@ -324,7 +325,116 @@ def test_jank_focus_timeout_from_exp_main_jsonl(tmp_path):
     assert len(records) == 1
     r = records[0]
     assert r["Package"] == "com.android.settings"
-    assert r["CausedBy"] == "focus timeout"
+    assert r["CausedBy"] == (
+        "focus timeout | id=102200004 | component=com.android.settings/.SubSettings")
+
+
+def test_jank_task_root_distinguishes_subsettings_and_same_root_merges(tmp_path):
+    """已有 DUMPSYS_ACTIVITY 可提取 Task 根 Activity，区分同组件的不同 Settings 入口；
+    归一化输出不含 task id，同 component+root 跨次仍可合并。"""
+    import json as _json
+    import tarfile
+    import io
+    from modules.dedup import dedup
+
+    def make_event(ts, task_id, root_component, device=DEVICE):
+        pkg = os.path.join(str(tmp_path), VERSION, device,
+                           "Jank_%s" % ts)
+        os.makedirs(pkg, exist_ok=True)
+        with open(os.path.join(pkg, "unievent_info.json"), "w", encoding="utf-8") as f:
+            _json.dump({
+                "kick_datetime": "2026-11-12_03:47:05.822",
+                "appname": (
+                    "ActivityRecord{1 u0 com.android.settings/.SubSettings "
+                    "t%s d0}" % task_id
+                ),
+                "uniview_type_dir": "Jank",
+            }, f)
+        exp_main = (
+            '{"event_id":"102200004","event_type":"FAULT","event_level":"DEBUG",'
+            '"event_name":"focus timeout"}\n'
+        )
+        dumpsys_activity = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "Display #0 (activities from top to bottom):\n"
+            "  * Task{d93183 #%s type=standard A=1000:com.android.settings "
+            "U=0 visible=true visibleRequested=true mode=fullscreen "
+            "translucent=false sz=2}\n"
+            "    topResumedActivity=ActivityRecord{1 u0 "
+            "com.android.settings/.SubSettings t%s d0}\n"
+            "        Hist  #1: ActivityRecord{1 u0 "
+            "com.android.settings/.SubSettings t%s d0}\n"
+            "        Hist  #0: ActivityRecord{2 u0 %s t%s d0}\n"
+            % (task_id, task_id, task_id, root_component, task_id)
+        )
+        with tarfile.open(os.path.join(pkg, "001-%s.tar.gz" % ts), "w:gz") as tf:
+            for name, text in (("exp_main.txt", exp_main),
+                               ("DUMPSYS_ACTIVITY", dumpsys_activity)):
+                data = text.encode()
+                info = tarfile.TarInfo("001-%s/%s" % (ts, name))
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        return pkg
+
+    network = "com.android.settings/.Settings$NetworkProviderSettingsActivity"
+    homepage = "com.android.settings/.homepage.SettingsHomepageActivity"
+    make_event("2026-11-12-034705", "6470", network)
+    make_event("2026-11-12-035235", "6470", network)
+    make_event("2026-11-11-181902", "6947", homepage,
+               device="MSW000003J6AU00029")
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 3
+    cbs = {r["CausedBy"] for r in records}
+    assert cbs == {
+        "focus timeout | id=102200004 | component=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.Settings$NetworkProviderSettingsActivity",
+        "focus timeout | id=102200004 | component=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.homepage.SettingsHomepageActivity",
+    }
+    assert all("t6470" not in cb and "t6947" not in cb for cb in cbs)
+    _before, after = dedup(records)
+    assert len(after) == 2
+    counts = sorted(a["sum"] for a in after)
+    assert counts == [1, 2]
+
+
+def test_jank_caused_by_fallback_component_only_when_root_missing_or_same(tmp_path):
+    """DUMPSYS_ACTIVITY 缺失或根即顶层时省略 root；不伪造区分段。"""
+    import json as _json
+    import tarfile
+    import io
+    from modules.collect import _collect_package
+
+    pkg = _make_package(str(tmp_path), "Jank", "2026-11-12-034705",
+                        summary="类型: Jank\n")
+    with open(os.path.join(pkg, "unievent_info.json"), "w", encoding="utf-8") as f:
+        _json.dump({
+            "kick_datetime": "2026-11-12_03:47:05.822",
+            "appname": "ActivityRecord{1 u0 com.android.settings/.SubSettings t6470 d0}",
+            "event_name": "focus timeout",
+            "event_id": "102200004",
+        }, f)
+    rec = _collect_package(pkg, VERSION, DEVICE)
+    assert rec["CausedBy"] == (
+        "focus timeout | id=102200004 | component=com.android.settings/.SubSettings")
+
+    dumpsys_activity = (
+        "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+        "Display #0 (activities from top to bottom):\n"
+        "  * Task{1 #6470 type=standard A=1000:com.android.settings ... sz=1}\n"
+        "    topResumedActivity=ActivityRecord{1 u0 "
+        "com.android.settings/.SubSettings t6470 d0}\n"
+        "        Hist  #0: ActivityRecord{1 u0 "
+        "com.android.settings/.SubSettings t6470 d0}\n"
+    )
+    with tarfile.open(os.path.join(pkg, "001-2026-11-12-034705.tar.gz"), "w:gz") as tf:
+        data = dumpsys_activity.encode()
+        info = tarfile.TarInfo("001-2026-11-12-034705/DUMPSYS_ACTIVITY")
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    rec = _collect_package(pkg, VERSION, DEVICE)
+    assert rec["CausedBy"] == (
+        "focus timeout | id=102200004 | component=com.android.settings/.SubSettings")
 
 
 def test_jank_different_packages_not_merged(tmp_path):

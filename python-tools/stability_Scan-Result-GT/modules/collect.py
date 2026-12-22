@@ -737,8 +737,10 @@ def _parse_appname_identity(appname):
     return "", ""
 
 
-def _event_name_from_json_lines(lines):
-    """从 exp_main / unievent JSON 行提取首个非空 event_name。"""
+def _event_meta_from_json_lines(lines):
+    """从 exp_main / unievent JSON 行提取 (event_id, event_name)。"""
+    event_id = ""
+    event_name = ""
     for line in lines or []:
         s = (line or "").strip()
         if not s.startswith("{"):
@@ -747,36 +749,68 @@ def _event_name_from_json_lines(lines):
             obj = json.loads(s)
         except (ValueError, json.JSONDecodeError):
             continue
-        if isinstance(obj, dict):
-            name = (obj.get("event_name") or "").strip()
-            if name:
-                return name
-    return ""
+        if not isinstance(obj, dict):
+            continue
+        if not event_id:
+            raw_id = obj.get("event_id")
+            if raw_id not in (None, ""):
+                event_id = str(raw_id).strip()
+        if not event_name:
+            raw_name = obj.get("event_name")
+            if raw_name not in (None, ""):
+                event_name = str(raw_name).strip()
+        if event_id and event_name:
+            break
+    return event_id, event_name
+
+
+def _event_name_from_json_lines(lines):
+    """从 exp_main / unievent JSON 行提取首个非空 event_name。"""
+    return _event_meta_from_json_lines(lines)[1]
+
+
+def _jank_event_meta(package_dir, ev, exp_detail=None):
+    """Jank 事件元信息：unievent → exp_detail → exp_main → summary 关键词。"""
+    event_id = ""
+    event_name = ""
+    if ev:
+        raw_id = ev.get("event_id")
+        if raw_id not in (None, ""):
+            event_id = str(raw_id).strip()
+        raw_name = ev.get("event_name")
+        if raw_name not in (None, ""):
+            event_name = str(raw_name).strip()
+    if not event_id or not event_name:
+        eid, name = _event_meta_from_json_lines(exp_detail)
+        if not event_id:
+            event_id = eid
+        if not event_name:
+            event_name = name
+    if not event_id or not event_name:
+        # 打包在 tar / 展开目录里的 exp_main（Jank 无 crash 信号，_extract_exp_detail 可能跳过）
+        em = _read_pkg_file(package_dir, "exp_main.txt")
+        eid, name = _event_meta_from_json_lines(em)
+        if not event_id:
+            event_id = eid
+        if not event_name:
+            event_name = name
+    if not event_name:
+        summary = _find_summary(package_dir)
+        if summary:
+            for line in _read_lines(summary, 40):
+                low = line.lower()
+                if "focus timeout" in low:
+                    event_name = "focus timeout"
+                    break
+                if "event_name" in low and ":" in line:
+                    event_name = line.split(":", 1)[1].strip()[:80]
+                    break
+    return event_id, event_name
 
 
 def _jank_event_name(package_dir, ev, exp_detail=None):
     """Jank 问题名：unievent event_name → exp_main → summary 关键词。"""
-    if ev:
-        name = (ev.get("event_name") or "").strip()
-        if name:
-            return name
-    name = _event_name_from_json_lines(exp_detail)
-    if name:
-        return name
-    # 打包在 tar / 展开目录里的 exp_main（Jank 无 crash 信号，_extract_exp_detail 可能跳过）
-    em = _read_pkg_file(package_dir, "exp_main.txt")
-    name = _event_name_from_json_lines(em)
-    if name:
-        return name
-    summary = _find_summary(package_dir)
-    if summary:
-        for line in _read_lines(summary, 40):
-            low = line.lower()
-            if "focus timeout" in low:
-                return "focus timeout"
-            if "event_name" in low and ":" in line:
-                return line.split(":", 1)[1].strip()[:80]
-    return ""
+    return _jank_event_meta(package_dir, ev, exp_detail)[1]
 
 
 def _jank_package_name(ev, fallback_package=""):
@@ -791,21 +825,95 @@ def _jank_package_name(ev, fallback_package=""):
     return ""
 
 
-def _extract_caused_by_jank(package_dir, ev=None, exp_detail=None, package=""):
-    """Jank 稳定去重指纹。
+_JANK_TASK_HEADER_RE = re.compile(r"^\s*\* Task\{.*#(\d+)\b")
+_JANK_TASK_HIST_RE = re.compile(r"^\s*Hist\s+#(\d+):\s*ActivityRecord\{(.*)\}")
+_JANK_TASK_TOP_RESUMED_RE = re.compile(r"^\s*topResumedActivity=(ActivityRecord\{.*\})")
+_JANK_APPNAME_TASK_RE = re.compile(r"\bt(\d+)\b")
 
-    优先 ``event_name``（如 focus timeout）；缺省时用 ``Jank | <package|component>``。
-    与 Package 字段组合即可跨设备归并；不再写随机兜底串。
+
+def _extract_jank_task_root(package_dir, component, appname=""):
+    """从已有 ``DUMPSYS_ACTIVITY`` 提取顶层子 Activity（.SubSettings）所在 Task 的根 Activity。
+
+    仅使用事件包内已有 dump；输出归一化 ``pkg/.Activity``，不携带 task id 等运行时字段。
+    """
+    if not component:
+        return ""
+    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
+    if not lines:
+        return ""
+    # dumpsys activity 前置的 Task 层级树也含 * Task{...}，优先只看 ACTIVITY MANAGER 段
+    start = 0
+    for idx, line in enumerate(lines):
+        if "ACTIVITY MANAGER ACTIVITIES" in line:
+            start = idx
+            break
+    tasks = []
+    cur = None
+    for raw in lines[start:]:
+        m = _JANK_TASK_HEADER_RE.match(raw)
+        if m:
+            if cur is not None:
+                tasks.append(cur)
+            cur = {"id": m.group(1), "top": "", "hist": {}}
+            continue
+        if cur is None:
+            continue
+        m = _JANK_TASK_TOP_RESUMED_RE.match(raw)
+        if m and not cur["top"]:
+            _pkg, comp = _parse_appname_identity(m.group(1))
+            if comp:
+                cur["top"] = comp
+            continue
+        m = _JANK_TASK_HIST_RE.match(raw)
+        if m:
+            idx = int(m.group(1))
+            _pkg, comp = _parse_appname_identity(m.group(2))
+            if comp and idx not in cur["hist"]:
+                cur["hist"][idx] = comp
+    if cur is not None:
+        tasks.append(cur)
+
+    target_id = ""
+    tm = _JANK_APPNAME_TASK_RE.search(appname or "")
+    if tm:
+        target_id = tm.group(1)
+    candidates = []
+    if target_id:
+        candidates = [t for t in tasks if t["id"] == target_id]
+    if not candidates:
+        candidates = [t for t in tasks if t["top"] == component]
+    for task in candidates:
+        root = task["hist"].get(0)
+        if root:
+            return root
+    return ""
+
+
+def _extract_caused_by_jank(package_dir, ev=None, exp_detail=None, package=""):
+    """Jank 稳定去重指纹（作为 CausedBy 输出并被 dedup 直接比较）。
+
+    格式：``<event_name>[ | id=<event_id>][ | component=<pkg/.Activity>][ | root=<Task根Activity>]``。
+    ``root`` 取自事件包内 DUMPSYS_ACTIVITY（如 SubSettings 所在 Task 的根 Activity）；
+    不含 task id/pid/时间等易变字段；缺身份时回退旧的 Jank 兜底格式。
     """
     if ev is None:
         ev = _uniview_info(package_dir)
-    event_name = _jank_event_name(package_dir, ev, exp_detail)
-    if event_name:
-        return event_name[:200]
-    pkg = _jank_package_name(ev, package)
-    component = ""
+    event_id, event_name = _jank_event_meta(package_dir, ev, exp_detail)
+    appname = ""
     if ev:
-        _p, component = _parse_appname_identity(ev.get("appname") or ev.get("proc") or "")
+        appname = ev.get("appname") or ev.get("proc") or ""
+    _p, component = _parse_appname_identity(appname)
+    if event_name:
+        parts = [event_name]
+        if event_id:
+            parts.append("id=%s" % event_id)
+        if component:
+            parts.append("component=%s" % component)
+            root = _extract_jank_task_root(package_dir, component, appname)
+            if root and root != component:
+                parts.append("root=%s" % root)
+        return " | ".join(parts)[:200]
+    pkg = _jank_package_name(ev, package)
     if component:
         return ("Jank | %s" % component)[:200]
     if pkg:
@@ -1640,7 +1748,7 @@ def _collect_package(package_dir, version, device):
         if ev:
             caused_by = (ev.get("message") or ev.get("reboot_reason") or "").strip()[:200]
     if expclass == "Jank":
-        # 可去重：真实包名 + 稳定 event_name（focus timeout），不用随机兜底
+        # 可去重：真实包名 + 稳定 event_name/id/component/root（focus timeout），不用随机兜底
         jank_pkg = _jank_package_name(ev, package)
         if jank_pkg:
             package = jank_pkg
