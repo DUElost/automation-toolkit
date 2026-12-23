@@ -26,6 +26,14 @@
 
 **去重前置条件**：`ExpClass + ExpType + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`；缺省 `ExpType` 时兼容仅比 `ExpClass + Package`）。
 
+### 去重键 v2 与旧数据兼容（RULE_VERSION=2）
+
+- **新扫描**：前置键为 `(ExpClass, ExpType, Package)`；同 `ExpClass`/`Package` 但不同 `ExpType` 不再比较/归并。
+- **旧 `*_org.xls`（`-merge_files_list`）**：标准 15 列旧表已含 `ExpType`，按 v2 生效；若旧表缺 `ExpType` 列或值为空，回退旧键 `(ExpClass, Package)` 兼容。旧/新表混用时，缺省一侧按旧键放行，不做强制隔离。
+- **旧 `-match_issues` 请求**：`schema_version: 1.0` 不变；`existing` / `rows` 的 `exp_type` 为可选字段，缺省时保持旧键兼容；新请求携带 `exp_type` 后按 v2 校验。结果新增 `meta.rule.version=2`、`params.key_fields` 含 `exp_type`。
+- **`*_members.json`**：schema 版本保持 `1.0`；`rows[].signature` 与 `groups[].representative_signature` 以 additive 方式新增 `exp_type`，旧消费方应忽略未知字段。
+- **`*_summary.json`**：`meta.rule.version` 为 `2`，`params_sha256` 随规则参数变化；新旧规则计数不可直接对比（此前被跨 `ExpType` 误并的组会拆开）。
+
 **uniview 聚合包内日志文件映射**（ABPS `log_type` → tar 内路径）：
 
 | ABPS log_type | uniview tar 内对应 |
