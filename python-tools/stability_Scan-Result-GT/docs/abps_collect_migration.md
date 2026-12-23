@@ -24,13 +24,14 @@
 | **优先级** | P0=直接影响去重；P1=补全提取成功率；P2=仅丰富 Detail |
 | **状态** | 已实现 / 已实现（Detail）/ 已实现（ylog_enrich）/ 未实现 / 不建议迁入 |
 
-**去重前置条件**：`ExpClass + ExpType + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`；缺省 `ExpType` 时兼容仅比 `ExpClass + Package`）。
+**去重前置条件**：`ExpClass + ExpType + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`；缺省 `ExpType` 视为空子类型，不交叉归并）。
 
-### 去重键 v2 与旧数据兼容（RULE_VERSION=2）
+### 去重键 v2 与版本迁移（RULE_VERSION=2）
 
-- **新扫描**：前置键为 `(ExpClass, ExpType, Package)`；同 `ExpClass`/`Package` 但不同 `ExpType` 不再比较/归并。
-- **旧 `*_org.xls`（`-merge_files_list`）**：标准 15 列旧表已含 `ExpType`，按 v2 生效；若旧表缺 `ExpType` 列或值为空，回退旧键 `(ExpClass, Package)` 兼容。旧/新表混用时，缺省一侧按旧键放行，不做强制隔离。
-- **旧 `-match_issues` 请求**：`schema_version: 1.0` 不变；`existing` / `rows` 的 `exp_type` 为可选字段，缺省时保持旧键兼容；新请求携带 `exp_type` 后按 v2 校验。结果新增 `meta.rule.version=2`、`params.key_fields` 含 `exp_type`。
+- **统一使用当前键**：前置键为 `(ExpClass, ExpType, Package)`；同 `ExpClass`/`Package` 但不同 `ExpType` 不再比较/归并，不做跨 `ExpType` 的兼容放行。
+- **缺省 `ExpType`**：视为空子类型；空子类型之间可比较，但不与带具体 `ExpType` 的行匹配（混用旧/新数据时宁可拆组，不恢复跨类型误并）。
+- **`*_org.xls`（`-merge_files_list`）**：标准 15 列旧表已含 `ExpType`，直接按 v2 生效；缺 `ExpType` 列/值的旧表保留列解析兼容，但只落入空子类型桶。
+- **`-match_issues` 请求**：`schema_version: 1.0` 不变；`existing` / `rows` 的 `exp_type` 为可选字段（旧调用方无需改 schema 即可运行），但建议全部显式携带；缺省值按空子类型参与 v2 严格比较。结果含 `meta.rule.version=2`、`params.key_fields` 含 `exp_type`。
 - **`*_members.json`**：schema 版本保持 `1.0`；`rows[].signature` 与 `groups[].representative_signature` 以 additive 方式新增 `exp_type`，旧消费方应忽略未知字段。
 - **`*_summary.json`**：`meta.rule.version` 为 `2`，`params_sha256` 随规则参数变化；新旧规则计数不可直接对比（此前被跨 `ExpType` 误并的组会拆开）。
 

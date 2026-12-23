@@ -4,7 +4,7 @@
 只依赖标准库，控制面可在无 xlrd/xlwt 环境下直接调用 -match_issues。
 
 分组规则（rule id = unisoc-ylog-dedup，version 见 RULE_VERSION）：
-1. 前置条件：ExpClass + ExpType + Package 相同（不同类/子类型/包不比较；缺省 ExpType 时兼容旧键仅比 ExpClass+Package）。
+1. 前置条件：ExpClass + ExpType + Package 相同（不同类/子类型/包不比较）。
 2. 无 CausedBy：不参与相似度归并；仅在扫描内同秒（uniview + dropbox 双写）合并，
    -match_issues 中按 singleton 独立成组。
 3. 指纹优先：NE / FATAL.NE 类 CausedBy 提取 pc 地址指纹（pc 0000...），同 pc 才合并——
@@ -117,15 +117,13 @@ def match_pair(
 ):
     """判定待比较行是否归并到已有代表。
 
-    基本键：ExpClass + ExpType + Package；旧请求/旧表缺省 ExpType（空串）时
-    保持 ExpClass + Package 兼容判定。
+    基本键：ExpClass + ExpType + Package；缺省 ExpType 视为空子类型，
+    不与带具体 ExpType 的行交叉归并。
     返回 ``(matched: bool, ratio: float | None)``。
     """
-    if (rep_exp_class, rep_package) != (rec_exp_class, rec_package):
-        return False, None
     rep_type = str(rep_exp_type or "").strip()
     rec_type = str(rec_exp_type or "").strip()
-    if rep_type and rec_type and rep_type != rec_type:
+    if (rep_exp_class, rep_type, rep_package) != (rec_exp_class, rec_type, rec_package):
         return False, None
 
     rep_caused = rep_caused_by or ""

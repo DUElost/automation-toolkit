@@ -67,7 +67,7 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
 
 ## 去重规则
 
-- 前置：ExpClass + ExpType + Package 相同（旧数据/旧请求缺省 ExpType 时兼容仅比较 ExpClass + Package）
+- 前置：ExpClass + ExpType + Package 相同（缺省 ExpType 视为空子类型，不与带具体 ExpType 的行交叉归并）
 - **NE**：CausedBy 提取 pc 地址指纹，同 pc 才合并（不同 pc 的 backtrace 首帧相似度高会被误并，实测修复）
 - 其他类型：difflib `SequenceMatcher` 比较 CausedBy（**比较前清洗：去数字/0x 地址/@ 符号**，对齐 MTK
   `get_str_similar(format_str)`——阻塞秒数/行号等动态值不干扰归并）

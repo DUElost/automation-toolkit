@@ -351,8 +351,8 @@ def test_merge_files_list_emits_members_sidecar_and_reads_device_id_column(tmp_p
     assert sidecar["rows"][0]["is_representative"] is False
 
 
-def test_match_issues_exp_type_key_split_and_legacy_compat(tmp_path):
-    """-match_issues：exp_type 参与前置键；缺省时兼容旧 ExpClass+Package 行为。"""
+def test_match_issues_exp_type_key_split_and_missing_type_isolated(tmp_path):
+    """-match_issues：exp_type 参与前置键；缺省空类型不与带具体类型行交叉匹配。"""
     req = {
         "schema": "stp.issue_match_request",
         "schema_version": "1.0",
@@ -388,6 +388,7 @@ def test_match_issues_exp_type_key_split_and_legacy_compat(tmp_path):
     assert by_ref["r3"]["matched_issue_id"] is None
     assert by_ref["r3"]["new_group"] == "n1"
 
+    # 缺省 exp_type 的一方视为空类型：两侧都缺省仍可匹配
     legacy = {
         "schema": "stp.issue_match_request",
         "schema_version": "1.0",
@@ -403,3 +404,22 @@ def test_match_issues_exp_type_key_split_and_legacy_compat(tmp_path):
     assert proc2.returncode == 0, proc2.stderr
     res2 = json.loads(out2.read_text(encoding="utf-8"))
     assert res2["results"][0]["matched_issue_id"] == "301"
+
+    # 旧请求（无 exp_type）不得匹配到已有具体 ExpType 的问题
+    mixed = {
+        "schema": "stp.issue_match_request",
+        "schema_version": "1.0",
+        "existing": [{"issue_id": "302", "exp_class": "JE",
+                      "exp_type": "system_app_crash",
+                      "package": "com.foo", "caused_by": "same"}],
+        "rows": [{"ref": "old", "exp_class": "JE", "package": "com.foo",
+                  "caused_by": "same", "path": "/p/old"}],
+    }
+    inp3 = tmp_path / "req_mixed.json"
+    out3 = tmp_path / "out_mixed.json"
+    inp3.write_text(json.dumps(mixed, ensure_ascii=False), encoding="utf-8")
+    proc3 = _run_cli(["-match_issues", str(inp3), "-o", str(out3)])
+    assert proc3.returncode == 0, proc3.stderr
+    res3 = json.loads(out3.read_text(encoding="utf-8"))
+    assert res3["results"][0]["matched_issue_id"] is None
+    assert res3["results"][0]["new_group"] == "n1"

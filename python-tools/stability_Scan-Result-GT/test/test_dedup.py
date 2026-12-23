@@ -139,11 +139,17 @@ def test_exp_type_is_dedup_key_and_rule_version_bumped():
     assert after[0]["sum"] == 2
 
 
-def test_exp_type_missing_legacy_wildcard_compat():
-    """旧表/旧请求缺省 ExpType 时保持 ExpClass+Package 兼容判定。"""
+def test_exp_type_missing_is_not_cross_merged():
+    """缺省 ExpType 视为空子类型，不得与带具体 ExpType 的行交叉归并。"""
     a = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-110000")
     b = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-120000")
     a["ExpType"] = ""
     b["ExpType"] = "system_app_crash"
     _, after = dedup([a, b])
-    assert len(after) == 1
+    assert len(after) == 2
+
+    # 两侧都缺省时同为空子类型，仍可比较（不额外放行到其他 ExpType）
+    c = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-130000")
+    c["ExpType"] = ""
+    _, after_same = dedup([a, c])
+    assert len(after_same) == 1
