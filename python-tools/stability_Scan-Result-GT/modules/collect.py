@@ -829,17 +829,18 @@ _JANK_TASK_HEADER_RE = re.compile(r"^\s*\* Task\{.*#(\d+)\b")
 _JANK_TASK_HIST_RE = re.compile(r"^\s*Hist\s+#(\d+):\s*ActivityRecord\{(.*)\}")
 _JANK_TASK_TOP_RESUMED_RE = re.compile(r"^\s*topResumedActivity=(ActivityRecord\{.*\})")
 _JANK_APPNAME_TASK_RE = re.compile(r"\bt(\d+)\b")
+_ACTIVITY_TOP_RECORD_RES = (
+    re.compile(r"\btopResumedActivity=\s*(ActivityRecord\{[^}]+\})"),
+    re.compile(r"\bResumedActivity:\s*(ActivityRecord\{[^}]+\})"),
+    re.compile(r"\bmResumedActivity[:=]\s*(ActivityRecord\{[^}]+\})"),
+    re.compile(r"\bmFocusedApp=\s*(ActivityRecord\{[^}]+\})"),
+)
+_ANR_PKG_TS_RE = re.compile(r"[_-](\d{4}-\d{2}-\d{2}-\d{6})$")
 
 
-def _extract_jank_task_root(package_dir, component, appname=""):
-    """从已有 ``DUMPSYS_ACTIVITY`` 提取顶层子 Activity（.SubSettings）所在 Task 的根 Activity。
-
-    仅使用事件包内已有 dump；输出归一化 ``pkg/.Activity``，不携带 task id 等运行时字段。
-    """
-    if not component:
-        return ""
-    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
-    if not lines:
+def _extract_task_root_from_dumpsys_lines(lines, component, appname=""):
+    """从 ACTIVITY MANAGER dump 行提取顶层子 Activity 所在 Task 的根 Activity。"""
+    if not component or not lines:
         return ""
     # dumpsys activity 前置的 Task 层级树也含 * Task{...}，优先只看 ACTIVITY MANAGER 段
     start = 0
@@ -887,6 +888,73 @@ def _extract_jank_task_root(package_dir, component, appname=""):
         if root:
             return root
     return ""
+
+
+def _extract_jank_task_root(package_dir, component, appname=""):
+    """从已有 ``DUMPSYS_ACTIVITY`` 提取顶层子 Activity（.SubSettings）所在 Task 的根 Activity。
+
+    仅使用事件包内已有 dump；输出归一化 ``pkg/.Activity``，不携带 task id 等运行时字段。
+    """
+    if not component:
+        return ""
+    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
+    return _extract_task_root_from_dumpsys_lines(lines, component, appname)
+
+
+def _anr_lifecycle_from_dumpsys_lines(lines):
+    """从 Activity/Task dump 行提取 (顶层 Activity 组件, 所在 Task 根组件)。
+
+    输出归一化 ``pkg/.Activity``，不含 task id 等运行时字段；缺 dump/身份返回空串。
+    """
+    if not lines:
+        return "", ""
+    top_record = ""
+    for rx in _ACTIVITY_TOP_RECORD_RES:
+        for raw in lines:
+            m = rx.search(raw or "")
+            if m:
+                top_record = m.group(1)
+                break
+        if top_record:
+            break
+    if not top_record:
+        return "", ""
+    _pkg, comp = _parse_appname_identity(top_record)
+    if not comp:
+        return "", ""
+    root = _extract_task_root_from_dumpsys_lines(lines, comp, top_record)
+    return comp, root
+
+
+def _anr_lifecycle_dumpsys_lines(package_dir):
+    """读取 ANR 生命周期 dump 行：优先事件包内，其次同时间戳配对 Jank 包。
+
+    Half ANR（data-app-anr/system-app-anr）仅落 anr_trace.txt 时，同设备同时间戳的
+    Jank 事件包通常含完整 DUMPSYS_ACTIVITY，可补 Activity/Task 生命周期字段。
+    """
+    if not package_dir:
+        return []
+    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
+    if lines:
+        return lines
+    base = os.path.basename(os.path.normpath(package_dir))
+    m = _ANR_PKG_TS_RE.search(base)
+    if not m:
+        return []
+    ts = m.group(1)
+    device_dir = os.path.dirname(os.path.normpath(package_dir))
+    if not os.path.isdir(device_dir):
+        return []
+    for name in sorted(os.listdir(device_dir)):
+        if not name.startswith("Jank") or not name.endswith(ts):
+            continue
+        cand = os.path.join(device_dir, name)
+        if not os.path.isdir(cand) or os.path.abspath(cand) == os.path.abspath(package_dir):
+            continue
+        lines = _read_uniview_basename(cand, "DUMPSYS_ACTIVITY")
+        if lines:
+            return lines
+    return []
 
 
 def _extract_caused_by_jank(package_dir, ev=None, exp_detail=None, package=""):
@@ -1367,6 +1435,15 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
             meta_lines.extend(extra_lines)
         reason = _anr_reason_from_lines(meta_lines)
         activity = _anr_activity_from_lines(meta_lines)
+        life_activity, life_root = _anr_lifecycle_from_dumpsys_lines(meta_lines)
+        if not life_activity:
+            life_activity, life_root = _anr_lifecycle_from_dumpsys_lines(
+                _anr_lifecycle_dumpsys_lines(package_dir))
+        if not activity:
+            activity = life_activity
+        root = ""
+        if life_root and life_root != (life_activity or activity):
+            root = life_root
 
         trace_sources = []
         for candidate in ("anr_trace.txt", "dropbox_detail.txt"):
@@ -1397,10 +1474,21 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
             parts = [reason]
             if activity:
                 parts.append("activity=%s" % activity)
+            if root:
+                parts.append("root=%s" % root)
             if top:
                 parts.append("main=%s" % top)
             return " | ".join(parts)[:300]
         if top:
+            if activity or root:
+                # half ANR 有生命周期字段时以 activity/root 为准，不再拼接所有组共用的 main 栈帧，
+                # 避免公共后缀稀释相似度导致不同页面被 dedup 误并。
+                parts = []
+                if activity:
+                    parts.append("activity=%s" % activity)
+                if root:
+                    parts.append("root=%s" % root)
+                return " | ".join(parts)[:300]
             return top
         subj = ""
         for line in meta_lines:

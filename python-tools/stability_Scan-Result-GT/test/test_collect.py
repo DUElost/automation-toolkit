@@ -1220,3 +1220,94 @@ def test_sr_kernel_crash_dump_report_dedup_and_distinguish(tmp_path):
     sysrq_row = by_reason["exception_panic_reason: sysrq triggered crash"]
     assert sysrq_row["sum"] == 2
     assert sysrq_row["DeviceCount"] == 2
+
+
+def _write_sibling_jank_dumpsys(root, ts, top_component, root_component,
+                                task_id="6470"):
+    import tarfile
+    import io
+
+    pkg = os.path.join(root, VERSION, DEVICE, "Jank_%s" % ts)
+    os.makedirs(pkg, exist_ok=True)
+    dumpsys = (
+        "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+        "Display #0 (activities from top to bottom):\n"
+        "  * Task{d93183 #%s type=standard A=1000:com.android.settings sz=2}\n"
+        "    topResumedActivity=ActivityRecord{1 u0 %s t%s d0}\n"
+        "    ResumedActivity: ActivityRecord{1 u0 %s t%s d0}\n"
+        "        Hist  #1: ActivityRecord{1 u0 %s t%s d0}\n"
+        "        Hist  #0: ActivityRecord{2 u0 %s t%s d0}\n"
+        % (task_id, top_component, task_id, top_component, task_id,
+           top_component, task_id, root_component, task_id)
+    )
+    with tarfile.open(os.path.join(pkg, "001-%s.tar.gz" % ts), "w:gz") as tf:
+        data = dumpsys.encode()
+        info = tarfile.TarInfo("001-%s/DUMPSYS_ACTIVITY" % ts)
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    return pkg
+
+
+def test_anr_half_dump_lifecycle_fields_from_sibling_dumpsys_split_groups(tmp_path):
+    """Half ANR 无 Activity 时从同时间戳配对 Jank 的 DUMPSYS_ACTIVITY 补生命周期字段。"""
+    from modules.dedup import dedup
+
+    base = str(tmp_path)
+    homepage = "com.android.settings/.homepage.SettingsHomepageActivity"
+    network = "com.android.settings/.Settings$NetworkProviderSettingsActivity"
+    cases = (
+        ("2026-11-11-181902", homepage, "6947"),
+        ("2026-11-11-182432", homepage, "6947"),
+        ("2026-11-12-034705", network, "6470"),
+    )
+    for ts, root_comp, task_id in cases:
+        _write_sibling_jank_dumpsys(
+            base, ts, "com.android.settings/.SubSettings", root_comp, task_id)
+        _make_package(
+            base, "data-app-anr", ts,
+            anr_trace="Subject: Half ANR dump----- dumping pid: 10630 at 1\n"
+                      "Cmd line: com.android.settings\n"
+                      '"main" prio=5 tid=1 Native\n'
+                      "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 3
+    cbs = {r["CausedBy"] for r in anr}
+    assert cbs == {
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.homepage.SettingsHomepageActivity",
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.Settings$NetworkProviderSettingsActivity",
+    }
+    _before, after = dedup(anr)
+    assert sorted(a["sum"] for a in after) == [1, 2]
+
+
+def test_anr_lifecycle_prefers_local_dumpsys_and_omits_same_root(tmp_path):
+    """包内自带 DUMPSYS_ACTIVITY 优先于配对包；根即顶层时省略 root。"""
+    base = str(tmp_path)
+    ts = "2026-11-11-010456"
+    # 配对 Jank 给出不同根，验证本地 dump 优先
+    _write_sibling_jank_dumpsys(
+        base, ts, "com.android.settings/.SubSettings",
+        "com.android.settings/.homepage.SettingsHomepageActivity", "6947")
+    pkg = _make_package(
+        base, "data-app-anr", ts,
+        anr_trace="Subject: Half ANR dump----- dumping pid: 11460 at 1\n"
+                  "Cmd line: com.android.settings\n"
+                  '"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    vpn = "com.android.settings/.Settings$VpnSettingsActivity"
+    with open(os.path.join(pkg, "DUMPSYS_ACTIVITY"), "w", encoding="utf-8") as f:
+        f.write(
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "  * Task{1 #4078 type=standard A=1000:com.android.settings sz=1}\n"
+            "    topResumedActivity=ActivityRecord{1 u0 %s t4078 d0}\n"
+            "        Hist  #0: ActivityRecord{1 u0 %s t4078 d0}\n" % (vpn, vpn)
+        )
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 1
+    assert anr[0]["CausedBy"] == (
+        "activity=com.android.settings/.Settings$VpnSettingsActivity")

@@ -56,7 +56,7 @@
 | VendorInterfaceIncompatible | — | `Vendor interface is incompatible` | JE/NE | extraTag | 未做 | P2 | 未实现 |
 | NativeHang | — | `Native hang monitor trigger` | KE | CausedBy | KE 分支优先于泛 `panic` | P1 | 已实现 |
 
-**已实现（ANR）**：`Subject:` / `Reason:` / `am_anr` 明确原因规范化（InputDispatch/Broadcast 去动态 token/坐标/flag）→ CausedBy（含 `activity=` 与 `main=` 锚点）；无明确原因回退 main 线程 `at` 顶帧 / `Subject:` 兜底。
+**已实现（ANR）**：`Subject:` / `Reason:` / `am_anr` 明确原因规范化（InputDispatch/Broadcast 去动态 token/坐标/flag）→ CausedBy（含 `activity=`、`root=`、`main=` 锚点）；half ANR 无明确原因时从 `DUMPSYS_ACTIVITY`（事件包内，或同设备同时间戳配对 Jank 包）提取 `activity=`/`root=` 生命周期字段替代 main 栈顶帧，缺省回退 main 栈顶帧 / `Subject:`。
 **已实现（SWT）**：`Blocked in` / `WATCHDOG KILLING` / `watchdog: Blocked in` → CausedBy。
 
 ---
@@ -112,10 +112,12 @@
 ```
 1. detail/exp_detail → Subject: 或 Reason: / am_anr reason  [已实现] → CausedBy 主原因
    （非 "Half ANR dump" 的明确原因，附 activity= 与 main= 栈顶帧；缺明确原因则回退）
-2. anr_trace.txt / tar DATA_ANR_TRACES/* → main 线程首条 at/# 行  [已实现] → main 锚点 / 兜底 CausedBy
-3. SYS_ANDROID_LOG → Reason:/am_anr reason            [已实现] → CausedBy 兜底
-4. SYS_ANDROID_LOG → 7 种子类型关键字                 [已实现] → Detail（ANR子类型，非 extraTag）
-5. 无 → 空 → 同秒双写 / MTK 随机串                     [已实现]
+2. DUMPSYS_ACTIVITY（事件包内；缺省取同设备同时间戳配对 Jank 包）
+   → topResumedActivity/ResumedActivity + Hist #0     [已实现] → activity= / root= 生命周期字段
+3. anr_trace.txt / tar DATA_ANR_TRACES/* → main 线程首条 at/# 行  [已实现] → main 锚点 / 兜底 CausedBy
+4. SYS_ANDROID_LOG → Reason:/am_anr reason            [已实现] → CausedBy 兜底
+5. SYS_ANDROID_LOG → 7 种子类型关键字                 [已实现] → Detail（ANR子类型，非 extraTag）
+6. 无 → 空 → 同秒双写 / MTK 随机串                     [已实现]
 ```
 
 ### JE
