@@ -1311,3 +1311,66 @@ def test_anr_lifecycle_prefers_local_dumpsys_and_omits_same_root(tmp_path):
     assert len(anr) == 1
     assert anr[0]["CausedBy"] == (
         "activity=com.android.settings/.Settings$VpnSettingsActivity")
+
+
+def test_anr_weak_anchor_four_way_split_via_lifecycle_anchors(tmp_path):
+    """弱锚点 half ANR：四类 Settings 页面按生命周期 activity/root 拆成 4 组；
+    相似度高的 VPN vs DataUsage 不得因 main 公共后缀误并，同 root 事件仍归并。"""
+    from modules.dedup import dedup
+
+    base = str(tmp_path)
+    cases = (
+        ("2026-11-11-010456", "com.android.settings/.Settings$VpnSettingsActivity",
+         "com.android.settings/.Settings$VpnSettingsActivity", "4078"),
+        ("2026-11-11-181331", "com.android.settings/.Settings$DataUsageSummaryActivity",
+         "com.android.settings/.Settings$DataUsageSummaryActivity", "6481"),
+        ("2026-11-11-181902", "com.android.settings/.SubSettings",
+         "com.android.settings/.homepage.SettingsHomepageActivity", "6947"),
+        ("2026-11-11-182432", "com.android.settings/.SubSettings",
+         "com.android.settings/.homepage.SettingsHomepageActivity", "6947"),
+        ("2026-11-12-034705", "com.android.settings/.SubSettings",
+         "com.android.settings/.Settings$NetworkProviderSettingsActivity", "6470"),
+    )
+    for ts, top_comp, root_comp, task_id in cases:
+        _write_sibling_jank_dumpsys(base, ts, top_comp, root_comp, task_id)
+        _make_package(
+            base, "data-app-anr", ts,
+            anr_trace="Subject: Half ANR dump----- dumping pid: 10630 at 1\n"
+                      "Cmd line: com.android.settings\n"
+                      '"main" prio=5 tid=1 Native\n'
+                      "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 5
+    assert {r["CausedBy"] for r in anr} == {
+        "activity=com.android.settings/.Settings$VpnSettingsActivity",
+        "activity=com.android.settings/.Settings$DataUsageSummaryActivity",
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.homepage.SettingsHomepageActivity",
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.Settings$NetworkProviderSettingsActivity",
+    }
+    assert all("main=" not in r["CausedBy"] for r in anr)
+    _before, after = dedup(anr)
+    assert len(after) == 4
+    assert sorted(a["sum"] for a in after) == [1, 1, 1, 2]
+
+
+def test_anr_lifecycle_sibling_requires_same_timestamp(tmp_path):
+    """设备目录内不同时间戳 Jank 包的 DUMPSYS_ACTIVITY 不得被当作该 ANR 的生命周期。"""
+    base = str(tmp_path)
+    _write_sibling_jank_dumpsys(
+        base, "2026-11-11-010000", "com.android.settings/.SubSettings",
+        "com.android.settings/.homepage.SettingsHomepageActivity", "6947")
+    _make_package(
+        base, "data-app-anr", "2026-11-11-181902",
+        anr_trace="Subject: Half ANR dump----- dumping pid: 10630 at 1\n"
+                  "Cmd line: com.android.settings\n"
+                  '"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 1
+    assert anr[0]["CausedBy"] == (
+        "at android.os.MessageQueue.nativePollOnce(Native method)")
