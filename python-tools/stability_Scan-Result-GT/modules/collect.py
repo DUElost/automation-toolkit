@@ -1047,26 +1047,70 @@ def _truncate(text, limit=4000):
     return text
 
 
-def _extract_caused_by_swt(lines):
-    """SWT CausedBy：Blocked in / WATCHDOG KILLING / watchdog: Blocked in。
+_SWT_JAVA_FRAME_RE = re.compile(
+    r"(?:^|\s)at\s+((?:[A-Za-z_$][\w$]*\.)+[A-Za-z_$][\w$]*\([^)]*\))"
+)
+_SWT_NATIVE_FRAME_RE = re.compile(r"((?:native:\s*)?#\d+\s+pc\s+[0-9a-fA-Fx]+.*)")
 
-    无阻塞详情时返回 ''，走 MTK 兜底（各自保留）。
+
+def _swt_top_frame_from_lines(lines, start_idx, blocked_text=""):
+    """SWT 阻塞现场栈顶帧：从 Blocked in 行后取首个 Java/native 栈帧。"""
+    if not lines or start_idx < 0:
+        return ""
+    for j in range(start_idx + 1, min(start_idx + 201, len(lines))):
+        s = lines[j].strip()
+        if not s:
+            continue
+        if "Blocked in" in s:
+            pos = s.find("Blocked in")
+            if not blocked_text or s[pos:] != blocked_text:
+                break
+        m = _SWT_JAVA_FRAME_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _SWT_NATIVE_FRAME_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+    return ""
+
+
+def _extract_caused_by_swt(lines):
+    """SWT CausedBy：优先 Blocked in 阻塞详情 + 阻塞线程栈顶帧（``| at=``）。
+
+    优先取具体 ``Blocked in`` 行（含 logcat/watchdog 前缀归一化）；无 Blocked in
+    时才回退泛化 ``WATCHDOG KILLING SYSTEM PROCESS`` 行；无阻塞详情时返回 ''，
+    走 MTK 兜底（各自保留）。
     """
-    for line in lines:
-        if "WATCHDOG KILLING SYSTEM PROCESS" in line:
-            return line.strip()[:600]
-    for line in lines:
-        if "Blocked in" in line:
-            s = line.strip()
-            m = re.search(r"watchdog:\s*(Blocked in.+)", s, re.IGNORECASE)
-            if m:
-                return m.group(1)[:600]
-            if s.startswith("Subject:"):
-                s = s[len("Subject:"):].strip()
+    blocked_text = ""
+    blocked_idx = -1
+    for idx, raw in enumerate(lines or ()):
+        s = (raw or "").strip()
+        if not s:
+            continue
+        pos = s.find("Blocked in")
+        if pos >= 0:
+            blocked_text = s[pos:]
+            blocked_idx = idx
+            break
+    if blocked_idx < 0:
+        for idx, raw in enumerate(lines or ()):
+            s = (raw or "").strip()
+            if "WATCHDOG KILLING SYSTEM PROCESS" in s:
+                blocked_text = s
+                blocked_idx = idx
+                break
+    if blocked_idx >= 0:
+        frame = _swt_top_frame_from_lines(lines, blocked_idx, blocked_text)
+        if frame:
+            blocked_text = "%s | at=%s" % (blocked_text, frame)
+        return blocked_text[:600]
+    for idx, raw in enumerate(lines or ()):
+        s = (raw or "").strip()
+        if s.startswith("Subject:"):
+            frame = _swt_top_frame_from_lines(lines, idx)
+            if frame:
+                s = "%s | at=%s" % (s, frame)
             return s[:600]
-    for line in lines:
-        if line.strip().startswith("Subject:"):
-            return line.strip()[:600]
     return ""
 
 

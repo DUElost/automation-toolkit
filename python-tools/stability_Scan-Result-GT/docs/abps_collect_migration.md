@@ -157,13 +157,15 @@
 ### SWT
 
 ```
-1. detail.txt → Blocked in / Subject:            [已实现] → CausedBy
-2. exp_detail.txt → Blocked in / WATCHDOG       [已实现] → CausedBy
-3. SYS_ANDROID_LOG → Blocked in / watchdog:       [已实现] → CausedBy
+1. detail.txt → Blocked in（优先于泛化 WATCHDOG 头）+ 首个栈顶帧  [已实现] → CausedBy（`Blocked in ... | at=<栈顶帧>`）
+2. exp_detail.txt → Blocked in / WATCHDOG       [已实现] → CausedBy（含栈顶帧）
+3. SYS_ANDROID_LOG → Blocked in / watchdog:       [已实现] → CausedBy（含栈顶帧）
 4. keywords AndroidWdg → watchdog: Blocked in     [已实现] → CausedBy
 5. half（WAITED_HALF）→ Detail 说明               [已实现]；CausedBy 空 → 随机串不合并
-6. ylog/fwreboot/android.log（时间窗）            [已实现（ylog_enrich）]
+6. ylog/fwreboot/android.log（时间窗）：Blocked in 后首个 Watchdog 栈帧进入 CausedBy [已实现（ylog_enrich）]
 ```
+
+去重：SWT CausedBy 含 `| at=` 时按清洗后的阻塞详情+栈顶帧精确匹配（秒数数字清洗等价，异帧拆组）[已实现]。
 
 ### KE
 

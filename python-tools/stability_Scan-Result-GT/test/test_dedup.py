@@ -191,3 +191,21 @@ def test_ne_frame_fingerprint_includes_library_and_symbol():
 
     _, after = dedup([rec_a, rec_a3])
     assert len(after) == 2  # 同 pc/库但符号不同拆组
+
+
+def test_swt_frame_fingerprint_exact_and_digit_normalized():
+    prefix = ("Blocked in monitor com.android.server.am.AMS on monitor thread "
+              "(watchdog.monitor) for 60s")
+    a = _rec("SWT", "system_server", prefix + " | at=com.android.server.am.AMS.waitA(AMS.java:10)", "2026-08-05-100000")
+    b = _rec("SWT", "system_server", prefix + " | at=com.android.server.am.AMS.waitA(AMS.java:99)", "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+    c = _rec("SWT", "system_server", prefix + " | at=com.android.server.am.AMS.waitB(AMS.java:20)", "2026-08-05-120000")
+    _, after = dedup([a, c])
+    assert len(after) == 2
+
+    d = _rec("SWT", "system_server", prefix, "2026-08-05-130000")
+    _, after = dedup([a, d])
+    assert len(after) == 2

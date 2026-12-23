@@ -34,6 +34,10 @@ _YLOG_NOISE_RE = re.compile(
     r"charger_feed_watchdog|bq2560x_charger|ThermalAction|sqc_abnormal|"
     r"UnisocWatchdog:\s*UNISOCWATCHDOG_MESSAGE",
     re.IGNORECASE)
+_SWT_FRAME_HINT_RE = re.compile(
+    r"(?:^|\s)at\s+[\w.$]+\([^)]*\)|(?:native:\s*)?#\d+\s+pc\s+",
+    re.IGNORECASE)
+_SWT_FOLLOW_LINES = 200
 _FALLBACK_MARK = "未获取到详细信息格式"
 
 # 展锐专有 YLOG-ZIP 二进制容器结构（与设备 /data/ylog/ap/analyzer.py 完全对齐）：
@@ -310,9 +314,21 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
             effective_patterns.append("AndroidRuntime:")
         proc_narrow = (expclass == "JE" and bool(target_proc))
         block_lines = []
+        swt_follow = 0
         for line in line_iter:
             if _is_ylog_noise(line):
                 continue
+            if expclass == "SWT" and swt_follow > 0:
+                swt_follow -= 1
+                if (_SWT_FRAME_HINT_RE.search(line)
+                        and _line_in_window(line, anchor_dt, window_sec)):
+                    s = line.strip()
+                    if s:
+                        block_lines.append(s)
+                    swt_follow = 0
+                    if len(block_lines) >= max_hits * 8:
+                        break
+                    continue
             if not any(p in line for p in effective_patterns):
                 continue
             if not _line_in_window(line, anchor_dt, window_sec):
@@ -320,6 +336,8 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
             s = line.strip()
             if s:
                 block_lines.append(s)
+                if expclass == "SWT" and "Blocked in" in s:
+                    swt_follow = _SWT_FOLLOW_LINES
             if len(block_lines) >= max_hits * 8:
                 break
         if proc_narrow and block_lines:
@@ -337,7 +355,8 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
                 ]
                 if filtered:
                     block_lines = filtered
-        return block_lines[:max_hits]
+        limit = max_hits + 1 if expclass == "SWT" else max_hits
+        return block_lines[:limit]
 
     try:
         size = os.path.getsize(path)
@@ -348,9 +367,21 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
     except OSError:
         return hits
     text = raw.decode("utf-8", errors="replace")
+    swt_follow = 0
     for line in text.splitlines():
         if _is_ylog_noise(line):
             continue
+        if expclass == "SWT" and swt_follow > 0:
+            swt_follow -= 1
+            if (_SWT_FRAME_HINT_RE.search(line)
+                    and _line_in_window(line, anchor_dt, window_sec)):
+                s = line.strip()
+                if s:
+                    hits.append(s)
+                swt_follow = 0
+                if len(hits) >= max_hits:
+                    break
+                continue
         if not any(p in line for p in patterns):
             continue
         if not _line_in_window(line, anchor_dt, window_sec):
@@ -358,9 +389,12 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
         s = line.strip()
         if s:
             hits.append(s)
-        if len(hits) >= max_hits:
+            if expclass == "SWT" and "Blocked in" in s:
+                swt_follow = _SWT_FOLLOW_LINES
+        if len(hits) >= max_hits and not swt_follow:
             break
-    return hits
+    limit = max_hits + 1 if expclass == "SWT" else max_hits
+    return hits[:limit]
 
 
 def _is_mtk_fallback(caused_by):

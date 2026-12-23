@@ -1437,3 +1437,47 @@ def test_ne_top_frame_skips_blanks_and_keeps_library_and_symbol(tmp_path):
     caused = extract_caused_by("NE", pkg)
     assert caused == (
         "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)")
+
+
+def test_swt_prefers_blocked_in_over_generic_header_and_extracts_frame(tmp_path):
+    """SWT：泛化 WATCHDOG 头行先出现时仍取具体 Blocked in，并附阻塞线程栈顶帧。"""
+    detail = [
+        "WATCHDOG KILLING SYSTEM PROCESS:",
+        "Subject: Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s",
+        "WATCHDOG KILLING SYSTEM PROCESS: Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s",
+        '"main" prio=5 tid=1 Blocked',
+        "    at com.android.server.am.AMS.awaitLocked(AMS.java:42)",
+        "    at com.android.server.am.AMS.blocked(AMS.java:99)",
+    ]
+    pkg = _make_package(str(tmp_path), "SWT", "2026-08-12-092852",
+                        detail_lines=detail, summary="类型: SWT\n")
+    caused = extract_caused_by("SWT", pkg)
+    assert caused == (
+        "Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.am.AMS.awaitLocked(AMS.java:42)")
+
+
+def test_swt_top_frame_splits_same_blocked_detail(tmp_path):
+    """SWT：同 Blocked in 阻塞详情但栈顶帧不同，CausedBy 不同且 dedup 拆组。"""
+    from modules.dedup import dedup
+
+    def make(ts, frame):
+        pkg = _make_package(str(tmp_path), "SWT", ts, summary="类型: SWT\n")
+        with open(os.path.join(pkg, "detail.txt"), "w", encoding="utf-8") as f:
+            f.write("Subject: Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s\n"
+                    '"main" prio=5 tid=1 Blocked\n'
+                    "    at %s\n" % frame)
+        return pkg
+
+    make("2026-08-12-092852", "com.android.server.am.AMS.waitA(AMS.java:10)")
+    make("2026-08-12-093852", "com.android.server.am.AMS.waitB(AMS.java:20)")
+    records = collect_problems(str(tmp_path), {"ylog_enrich": {"enabled": False}})
+    assert len(records) == 2
+    assert {r["CausedBy"] for r in records} == {
+        "Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.am.AMS.waitA(AMS.java:10)",
+        "Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.am.AMS.waitB(AMS.java:20)",
+    }
+    _before, after = dedup(records)
+    assert len(after) == 2
