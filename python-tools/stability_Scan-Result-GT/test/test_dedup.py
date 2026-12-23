@@ -117,3 +117,33 @@ def test_rom_ram_placeholder_slash_skipped_on_merge():
     _, after = dedup([a, b])
     assert len(after) == 1
     assert after[0]["Rom_Ram"] == "64GB+4GB"
+
+
+def test_exp_type_is_dedup_key_and_rule_version_bumped():
+    from modules.dedup import rule_params, RULE_VERSION
+
+    assert RULE_VERSION == "2"
+    assert rule_params()["key_fields"] == ["exp_class", "exp_type", "package"]
+
+    a = _rec("ANR", "com.android.settings", "same caused_by", "2026-11-11-010456")
+    a["ExpType"] = "data_app_anr"
+    b = _rec("ANR", "com.android.settings", "same caused_by", "2026-11-11-011156")
+    b["ExpType"] = "system_app_anr"
+    _, after = dedup([a, b])
+    assert len(after) == 2
+    assert all(r["sum"] == 1 for r in after)
+
+    b["ExpType"] = "data_app_anr"
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+
+def test_exp_type_missing_legacy_wildcard_compat():
+    """旧表/旧请求缺省 ExpType 时保持 ExpClass+Package 兼容判定。"""
+    a = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-110000")
+    b = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-120000")
+    a["ExpType"] = ""
+    b["ExpType"] = "system_app_crash"
+    _, after = dedup([a, b])
+    assert len(after) == 1

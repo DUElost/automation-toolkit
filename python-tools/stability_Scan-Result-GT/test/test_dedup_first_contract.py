@@ -114,7 +114,10 @@ def test_d_mode_emits_membership_sidecar_and_summary_with_immutable_dirs(tmp_pat
         assert row["branch"] in {"similarity", "singleton"}
 
     assert len(sidecar["groups"]) == 2
+    assert all("exp_type" in row["signature"] for row in sidecar["rows"])
     by_class = {g["representative_signature"]["exp_class"]: g for g in sidecar["groups"]}
+    assert all("exp_type" in g["representative_signature"] for g in sidecar["groups"])
+    assert by_class["Assert"]["representative_signature"]["exp_type"] == "Assert"
     assert by_class["Assert"]["count"] == 3
     assert by_class["Assert"]["device_ids"] == ["SN_U1", "SN_U2"]
     assert len(by_class["Assert"]["member_rows"]) == 3
@@ -346,3 +349,57 @@ def test_merge_files_list_emits_members_sidecar_and_reads_device_id_column(tmp_p
     assert g["device_ids"] == ["SN_EARLY", "SN_LATE"]
     assert sidecar["rows"][1]["is_representative"] is True
     assert sidecar["rows"][0]["is_representative"] is False
+
+
+def test_match_issues_exp_type_key_split_and_legacy_compat(tmp_path):
+    """-match_issues：exp_type 参与前置键；缺省时兼容旧 ExpClass+Package 行为。"""
+    req = {
+        "schema": "stp.issue_match_request",
+        "schema_version": "1.0",
+        "existing": [
+            {"issue_id": "201", "exp_class": "ANR", "exp_type": "data_app_anr",
+             "package": "com.android.settings", "caused_by": "same fingerprint"},
+            {"issue_id": "202", "exp_class": "ANR", "exp_type": "system_app_anr",
+             "package": "com.android.settings", "caused_by": "same fingerprint"},
+        ],
+        "rows": [
+            {"ref": "r1", "exp_class": "ANR", "exp_type": "data_app_anr",
+             "package": "com.android.settings", "caused_by": "same fingerprint",
+             "path": "/p/1"},
+            {"ref": "r2", "exp_class": "ANR", "exp_type": "system_app_anr",
+             "package": "com.android.settings", "caused_by": "same fingerprint",
+             "path": "/p/2"},
+            {"ref": "r3", "exp_class": "ANR", "exp_type": "other_anr",
+             "package": "com.android.settings", "caused_by": "same fingerprint",
+             "path": "/p/3"},
+        ],
+    }
+    inp = tmp_path / "req_exp_type.json"
+    out = tmp_path / "out_exp_type.json"
+    inp.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
+    proc = _run_cli(["-match_issues", str(inp), "-o", str(out)])
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(out.read_text(encoding="utf-8"))
+    assert res["meta"]["rule"]["params"]["key_fields"] == [
+        "exp_class", "exp_type", "package"]
+    by_ref = {r["ref"]: r for r in res["results"]}
+    assert by_ref["r1"]["matched_issue_id"] == "201"
+    assert by_ref["r2"]["matched_issue_id"] == "202"
+    assert by_ref["r3"]["matched_issue_id"] is None
+    assert by_ref["r3"]["new_group"] == "n1"
+
+    legacy = {
+        "schema": "stp.issue_match_request",
+        "schema_version": "1.0",
+        "existing": [{"issue_id": "301", "exp_class": "JE",
+                      "package": "com.foo", "caused_by": "same"}],
+        "rows": [{"ref": "old", "exp_class": "JE", "package": "com.foo",
+                  "caused_by": "same", "path": "/p/old"}],
+    }
+    inp2 = tmp_path / "req_legacy.json"
+    out2 = tmp_path / "out_legacy.json"
+    inp2.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
+    proc2 = _run_cli(["-match_issues", str(inp2), "-o", str(out2)])
+    assert proc2.returncode == 0, proc2.stderr
+    res2 = json.loads(out2.read_text(encoding="utf-8"))
+    assert res2["results"][0]["matched_issue_id"] == "301"

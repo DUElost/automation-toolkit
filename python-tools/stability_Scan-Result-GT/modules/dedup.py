@@ -4,7 +4,7 @@
 只依赖标准库，控制面可在无 xlrd/xlwt 环境下直接调用 -match_issues。
 
 分组规则（rule id = unisoc-ylog-dedup，version 见 RULE_VERSION）：
-1. 前置条件：ExpClass + Package 相同（不同类/不同包不比较）。
+1. 前置条件：ExpClass + ExpType + Package 相同（不同类/子类型/包不比较；缺省 ExpType 时兼容旧键仅比 ExpClass+Package）。
 2. 无 CausedBy：不参与相似度归并；仅在扫描内同秒（uniview + dropbox 双写）合并，
    -match_issues 中按 singleton 独立成组。
 3. 指纹优先：NE / FATAL.NE 类 CausedBy 提取 pc 地址指纹（pc 0000...），同 pc 才合并——
@@ -24,7 +24,7 @@ from difflib import SequenceMatcher
 from modules.classify import expclass_family
 
 RULE_ID = "unisoc-ylog-dedup"
-RULE_VERSION = "1"
+RULE_VERSION = "2"
 DEFAULT_THRESHOLD = 0.9
 CAUSED_BY_TRUNCATE = 10000
 
@@ -79,7 +79,7 @@ def _safe_int(val, default=1):
 
 def rule_params(threshold=DEFAULT_THRESHOLD):
     return {
-        "key_fields": ["exp_class", "package"],
+        "key_fields": ["exp_class", "exp_type", "package"],
         "ne_family_pc_fingerprint": True,
         "similarity": "difflib.ratio",
         "normalize": ["strip:0x[0-9a-zA-Z]+", "strip:@[0-9a-zA-Z]+", "strip:digits"],
@@ -112,12 +112,20 @@ def match_pair(
     *,
     rep_exp_time="",
     rec_exp_time="",
+    rep_exp_type="",
+    rec_exp_type="",
 ):
     """判定待比较行是否归并到已有代表。
 
+    基本键：ExpClass + ExpType + Package；旧请求/旧表缺省 ExpType（空串）时
+    保持 ExpClass + Package 兼容判定。
     返回 ``(matched: bool, ratio: float | None)``。
     """
     if (rep_exp_class, rep_package) != (rec_exp_class, rec_package):
+        return False, None
+    rep_type = str(rep_exp_type or "").strip()
+    rec_type = str(rec_exp_type or "").strip()
+    if rep_type and rec_type and rep_type != rec_type:
         return False, None
 
     rep_caused = rep_caused_by or ""
@@ -194,6 +202,8 @@ def dedup_with_trace(records, config=None):
                     threshold,
                     rep_exp_time=rep.get("ExpTime", ""),
                     rec_exp_time=rec.get("ExpTime", ""),
+                    rep_exp_type=rep.get("ExpType", ""),
+                    rec_exp_type=rec.get("ExpType", ""),
                 )
             except Exception:
                 trace.compare_errors += 1
@@ -282,12 +292,13 @@ def dedup(records, config=None):
 def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
     """把待匹配行对已有问题代表做归并（stp.issue_match_request → results）。
 
-    :param existing: [{"issue_id", "exp_class", "package", "caused_by"}]，按比较顺序
-    :param rows: [{"ref", "exp_class", "package", "caused_by", "path"?}]，按处理顺序
+    :param existing: [{"issue_id", "exp_class", "package", "caused_by", "exp_type"?}]，按比较顺序
+    :param rows: [{"ref", "exp_class", "package", "caused_by", "path"?, "exp_type"?}]，按处理顺序
     :return: (results, compare_errors)
     """
     reps = [
-        (e["exp_class"], e["package"], str(e["caused_by"])[:CAUSED_BY_TRUNCATE])
+        (e["exp_class"], e["package"], str(e["caused_by"])[:CAUSED_BY_TRUNCATE],
+         str(e.get("exp_type", "")))
         for e in existing
     ]
     owners = [("issue", e["issue_id"]) for e in existing]
@@ -298,12 +309,13 @@ def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
     for row in rows:
         exp_class = row["exp_class"]
         package = row["package"]
+        exp_type = str(row.get("exp_type", ""))
         caused_by = str(row["caused_by"])[:CAUSED_BY_TRUNCATE]
 
         if not caused_by:
             new_count += 1
             new_id = "n{}".format(new_count)
-            reps.append((exp_class, package, caused_by))
+            reps.append((exp_class, package, caused_by, exp_type))
             owners.append(("new", new_id))
             results.append({
                 "ref": row["ref"],
@@ -316,12 +328,14 @@ def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
 
         matched_index = None
         matched_ratio = None
-        for index, (rep_class, rep_pkg, rep_caused) in enumerate(reps):
+        for index, (rep_class, rep_pkg, rep_caused, rep_type) in enumerate(reps):
             try:
                 ok, ratio = match_pair(
                     rep_class, rep_pkg, rep_caused,
                     exp_class, package, caused_by,
                     threshold,
+                    rep_exp_type=rep_type,
+                    rec_exp_type=exp_type,
                 )
             except Exception:
                 errors += 1
@@ -344,7 +358,7 @@ def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
 
         new_count += 1
         new_id = "n{}".format(new_count)
-        reps.append((exp_class, package, caused_by))
+        reps.append((exp_class, package, caused_by, exp_type))
         owners.append(("new", new_id))
         results.append({
             "ref": row["ref"],

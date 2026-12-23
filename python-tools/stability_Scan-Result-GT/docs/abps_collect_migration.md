@@ -24,7 +24,7 @@
 | **优先级** | P0=直接影响去重；P1=补全提取成功率；P2=仅丰富 Detail |
 | **状态** | 已实现 / 已实现（Detail）/ 已实现（ylog_enrich）/ 未实现 / 不建议迁入 |
 
-**去重前置条件不变**：`ExpClass + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`）。
+**去重前置条件**：`ExpClass + ExpType + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`；缺省 `ExpType` 时兼容仅比 `ExpClass + Package`）。
 
 **uniview 聚合包内日志文件映射**（ABPS `log_type` → tar 内路径）：
 
@@ -175,7 +175,7 @@ CurProcess → appname 组件（pkg/.Activity）            [已实现]
 CausedBy   → <event_name>[ | id=<event_id>][ | component=<pkg/.Activity>][ | root=<Task根>]  [已实现]
              root 取自已有 DUMPSYS_ACTIVITY 的 Task Hist #0（不含 task id）  [已实现]
              缺省段省略；无身份才走 "Jank | <component|package>" / 随机兜底  [已实现]
-去重前置   → ExpClass=Jank + Package 相同后比 CausedBy（直接以 CausedBy 输出为比较文本）
+去重前置   → ExpClass=Jank + ExpType + Package 相同后比 CausedBy（直接以 CausedBy 输出为比较文本）
 ```
 
 ---
