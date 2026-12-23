@@ -1419,3 +1419,21 @@ def test_je_same_exception_different_frames_split_by_top_frame(tmp_path):
     }
     _before, after = dedup(records)
     assert len(after) == 2
+
+
+def test_ne_top_frame_skips_blanks_and_keeps_library_and_symbol(tmp_path):
+    """NE：backtrace: 后跨过空行取首条 #00 pc 帧（含库/符号），不退回 signal 弱兜底。"""
+    lines = [
+        "*** *** ***",
+        "pid: 630, tid: 630, name: /vendor/bin/cam",
+        "signal 11 (SIGSEGV), code 1",
+        "backtrace:",
+    ] + [""] * 6 + [
+        "      #00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)",
+        "      #01 pc 00000000000def34  /vendor/lib64/libA.so (bar+8)",
+    ]
+    pkg = _make_package(str(tmp_path), "SYSTEM-TOMBSTONE", "2026-08-05-171914",
+                        detail_lines=lines)
+    caused = extract_caused_by("NE", pkg)
+    assert caused == (
+        "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)")

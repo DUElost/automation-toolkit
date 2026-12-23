@@ -170,3 +170,24 @@ def test_je_frame_fingerprint_exact_and_digit_normalized():
     d = _rec("JE", "com.foo", tpl, "2026-08-05-130000")
     _, after = dedup([a, d])
     assert len(after) == 2
+
+
+def test_ne_frame_fingerprint_includes_library_and_symbol():
+    frame_a = "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)"
+    frame_b = "#00 pc 00000000000abc12  /vendor/lib64/libB.so (bar+12)"
+    frame_a2 = "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+99)"
+    frame_a3 = "#00 pc 00000000000abc12  /vendor/lib64/libA.so (bar+12)"
+    rec_a = _rec("NE", "/vendor/bin/cam", frame_a, "2026-08-05-100000")
+    rec_b = _rec("NE", "/vendor/bin/cam", frame_b, "2026-08-05-110000")
+    rec_a2 = _rec("NE", "/vendor/bin/cam", frame_a2, "2026-08-05-120000")
+    rec_a3 = _rec("NE", "/vendor/bin/cam", frame_a3, "2026-08-05-130000")
+
+    _, after = dedup([rec_a, rec_b])
+    assert len(after) == 2  # 同 pc 不同库不得误并
+
+    _, after = dedup([rec_a, rec_a2])
+    assert len(after) == 1  # 同帧符号偏移差异归并
+    assert after[0]["sum"] == 2
+
+    _, after = dedup([rec_a, rec_a3])
+    assert len(after) == 2  # 同 pc/库但符号不同拆组

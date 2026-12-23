@@ -1439,6 +1439,41 @@ def _read_supplemental_sidecar_lines(package_dir, names, max_lines=4000):
     return out
 
 
+_NE_FRAME_LINE_RE = re.compile(r"^#\d+\s+pc\s+[0-9a-fA-Fx]+", re.I)
+
+
+def _ne_top_frame_from_lines(lines):
+    """NE CausedBy 栈顶帧：``backtrace:`` 后首条 ``#NN pc ...`` 帧行（含 pc/库/符号）。"""
+    if not lines:
+        return ""
+    for i, line in enumerate(lines):
+        if line.strip() != "backtrace:":
+            continue
+        first_nonempty = ""
+        for j in range(i + 1, min(i + 20, len(lines))):
+            s = lines[j].strip()
+            if not s:
+                continue
+            if _NE_FRAME_LINE_RE.match(s):
+                return s[:200]
+            if not first_nonempty:
+                first_nonempty = s
+        if first_nonempty:
+            return first_nonempty[:200]
+    return ""
+
+
+def _ne_caused_by_from_lines(lines):
+    frame = _ne_top_frame_from_lines(lines)
+    if frame:
+        return frame
+    for line in lines or ():
+        m = _SIGNAL_RE.search(line)
+        if m:
+            return line.strip()[:200]
+    return ""
+
+
 def extract_caused_by(expclass, package_dir, extra_lines=None):
     """按 ExpClass 提取 CausedBy 关键行。
 
@@ -1520,41 +1555,22 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
             return subj[:200]
         return ""
     elif expclass_family(expclass) == "NE":
-        # CausedBy：backtrace 首帧（含 pc + 库），对齐金标准语义
-        for i, line in enumerate(lines):
-            if line.strip() == "backtrace:":
-                for j in range(i + 1, min(i + 6, len(lines))):
-                    if lines[j].strip():
-                        return lines[j].strip()[:200]
-        for line in lines:
-            m = _SIGNAL_RE.search(line)
-            if m:
-                return line.strip()[:200]
+        # CausedBy：backtrace 首帧（含 pc + 库 + 符号），对齐金标准语义
+        caused = _ne_caused_by_from_lines(lines)
+        if caused:
+            return caused
         # uniview 包（无 detail.txt）：从 exp_detail/tombstone 兜底提取
         if extra_lines and lines is not extra_lines:
-            for i, line in enumerate(extra_lines):
-                if line.strip() == "backtrace:":
-                    for j in range(i + 1, min(i + 6, len(extra_lines))):
-                        if extra_lines[j].strip():
-                            return extra_lines[j].strip()[:200]
-            for line in extra_lines:
-                m = _SIGNAL_RE.search(line)
-                if m:
-                    return line.strip()[:200]
+            caused = _ne_caused_by_from_lines(extra_lines)
+            if caused:
+                return caused
         # 平台源 tombstone 包：包内 tombstone.txt（完整现场）兜底
         for fallback in ("tombstone.txt", "anr_trace.txt"):
             p = os.path.join(package_dir, fallback)
             if os.path.isfile(p):
-                fb = _read_lines(p)
-                for i, line in enumerate(fb):
-                    if line.strip() == "backtrace:":
-                        for j in range(i + 1, min(i + 6, len(fb))):
-                            if fb[j].strip():
-                                return fb[j].strip()[:200]
-                for line in fb:
-                    m = _SIGNAL_RE.search(line)
-                    if m:
-                        return line.strip()[:200]
+                caused = _ne_caused_by_from_lines(_read_lines(p))
+                if caused:
+                    return caused
         return ""
     elif expclass == "SWT":
         return _swt_caused_by_lines(package_dir, lines, extra_lines)

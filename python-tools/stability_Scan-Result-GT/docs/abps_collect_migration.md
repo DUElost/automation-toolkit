@@ -143,11 +143,13 @@
 ### NE（含 FATAL.NE / native_crash / SYSTEM_TOMBSTONE）
 
 ```
-1. detail.txt / tombstone.txt → backtrace #00 pc   [已实现] → CausedBy
+1. detail.txt / tombstone.txt → backtrace 后首条 `#NN pc` 栈顶帧  [已实现] → CausedBy（含 pc + 库 + 符号）
 2. tar DATA_TOMBSTONES/tombstone_*（多份按 pid/时间匹配）[已实现] → CausedBy
 3. signal 行                                      [已实现] → CausedBy 弱兜底
 4. Package：tombstone Cmdline 优先于 unievent proc [已实现]
-5. FATAL.NE：uniview 源目录 / summary 场景 FATAL  [已实现] → ExpClass=FATAL.NE（去重仍走 NE 族 pc 指纹）
+5. FATAL.NE：uniview 源目录 / summary 场景 FATAL  [已实现] → ExpClass=FATAL.NE（去重仍走 NE 族栈顶帧指纹）
+
+去重：NE 栈顶帧指纹 = pc + 库 basename + 符号名（符号偏移/行号不计），同帧才合并；同 pc 不同库/符号不并 [已实现]。
 ```
 
 > `config.json`：`FATAL.NE` → ExpClass `FATAL.NE`（逻辑族 `NE`，与 ABPS nativecrash 提取链一致）。
@@ -243,6 +245,6 @@ CausedBy   → <event_name>[ | id=<event_id>][ | component=<pkg/.Activity>][ | r
 | `signal` / `backtrace #00` | `CausedBy`（NE） |
 | `process` / `pid` | `Package` / Detail 头 |
 | `keyline` | 并入 `CausedBy` 或 Detail Backtrace |
-| 故障树 `signal11` | 近似 NE CausedBy，但缺 pc 库名，**不能替代** pc 指纹 |
+| 故障树 `signal11` | 近似 NE CausedBy，但缺 pc 与库名，**不能替代** NE 栈顶帧指纹 |
 | `UniviewAndroidWdg` | 对应 SWT；落到 `Blocked in` 文本才有去重意义 |
 | ABPS HTML 报告全文 | **不生成**；见 MTK 格式 Excel `Detail` 列 |

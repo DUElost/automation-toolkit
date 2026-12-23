@@ -40,7 +40,7 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
 | `-d`, `--dir` | 第一阶段保存根目录（含 `{version}/{device}/{type}_{ts}/`）；产物 .xls 生成在此 |
 | `-merge_files_list`, `--merge-files-list` | UTF-8 清单文件路径（一行一个 `*_org.xls` 路径，忽略空行），跨主机合并去重为 `Result_MergeFiles.xls` |
 | `-o`, `--output-dir` | 仅用于 `-merge_files_list`：显式指定输出目录（默认当前工作目录下 `merge_result/{时间戳}/`） |
-| `--threshold` | 去重相似度阈值（默认 0.9，覆盖 config；NE 类用 pc 指纹硬匹配，不受阈值影响） |
+| `--threshold` | 去重相似度阈值（默认 0.9，覆盖 config；NE 类用栈顶帧指纹（pc+库+符号）硬匹配，不受阈值影响） |
 
 ## 输出
 
@@ -61,14 +61,14 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
 | Version | 优先设备级 `rom_ram.json` 的 `internal_build_version`（`ro.internal.build.version`）；缺省回退目录名（`ro.build.display.id`） |
 | Package | detail `Process:` / anr_trace `Cmd line:` / unievent_info proc·appname / summary，路径型统一 `/` |
 | Detail | MTK 识别报告模板：Device_id / 解析库版本 / 手机版本（同 Version）/ 异常包名（含应用版本）/ 异常进程 / pid / Backtrace（根因行+栈帧）+ 类型附加现场段 |
-| CausedBy | NE：backtrace 首帧 pc；JE：`<Caused by:/异常行> [| at=<栈顶帧>]`；**ANR：`<规范化 Subject/Reason> [| activity=<pkg/.Activity>] [| root=<Task根Activity>] [| main=<main栈顶帧>]`（InputDispatch/Broadcast 等去掉动态 token/坐标/flag；half ANR 无明确原因时优先 activity/root 生命周期字段，缺省回退 main 栈顶帧 / Subject）**；SWT：`Blocked in`；**Jank：`<event_name> [| id=<event_id>] [| component=<pkg/.Activity>] [| root=<Task根Activity>]`**；SR/无根因：MTK 兜底（随机串） |
+| CausedBy | NE：backtrace 首帧（pc + 库名 + 符号名）；JE：`<Caused by:/异常行> [| at=<栈顶帧>]`；**ANR：`<规范化 Subject/Reason> [| activity=<pkg/.Activity>] [| root=<Task根Activity>] [| main=<main栈顶帧>]`（InputDispatch/Broadcast 等去掉动态 token/坐标/flag；half ANR 无明确原因时优先 activity/root 生命周期字段，缺省回退 main 栈顶帧 / Subject）**；SWT：`Blocked in`；**Jank：`<event_name> [| id=<event_id>] [| component=<pkg/.Activity>] [| root=<Task根Activity>]`**；SR/无根因：MTK 兜底（随机串） |
 | Rom_Ram | 设备级 `rom_ram.json`（第一阶段采集，SN 对应）优先，聚合包 SYS_* 提取兜底 |
 | DeviceCount | 去重组内不同设备数（跨设备归并） |
 
 ## 去重规则
 
 - 前置：ExpClass + ExpType + Package 相同（缺省 ExpType 视为空子类型，不与带具体 ExpType 的行交叉归并）
-- **NE**：CausedBy 提取 pc 地址指纹，同 pc 才合并（不同 pc 的 backtrace 首帧相似度高会被误并，实测修复）
+- **NE**：CausedBy 提取栈顶帧指纹（pc + 库 basename + 符号名）；同帧才合并，同 pc 不同库/符号不误并，符号偏移差异归并
 - 其他类型：difflib `SequenceMatcher` 比较 CausedBy（**比较前清洗：去数字/0x 地址/@ 符号**，对齐 MTK
   `get_str_similar(format_str)`——阻塞秒数/行号等动态值不干扰归并）
 - 空 CausedBy：同秒视为同一事件（uniview + dropbox 双写）
@@ -111,7 +111,7 @@ scan_result.py            # 主入口（-d / -merge_files_list）
 config.json               # ExpClass 映射 / 去重阈值 / 输出配置（15 列 / 文件名模板）
 modules/collect.py        # 问题包扫描 + 字段提取（MTK Detail 模板 / pid / Rom_Ram）
 modules/classify.py       # ExpClass 映射
-modules/dedup.py          # pc 指纹 + 清洗 SequenceMatcher 去重
+modules/dedup.py          # 栈顶帧/异常帧指纹 + 清洗 SequenceMatcher 去重
 modules/merge.py          # 跨主机 *_org.xls 合并与去重
 modules/export.py         # xlwt .xls 导出（MTK 样式/列宽）
 modules/caused_by_rules.py # CausedBy/Detail 规则（默认对齐 ABPS config.xml）

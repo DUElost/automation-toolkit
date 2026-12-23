@@ -58,15 +58,50 @@ def sha256_text(text):
     return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
 
 
+_NE_PC_RE = re.compile(r"\bpc\s+([0-9a-fA-F]{6,})\b", re.I)
+_NE_LIB_RE = re.compile(r"(?:^|[\s/])([^\s/]+\.so(?:\.[0-9]+)?)\b")
+_NE_PATH_RE = re.compile(r"(?:^|\s)(/[^\s]+)")
+_NE_SYMBOL_RE = re.compile(r"\(([^()]+)\)")
+
+
+def _ne_frame_fingerprint(caused):
+    """NE 栈顶帧指纹：pc + 库 basename + 符号名（符号偏移/行号不计）。"""
+    m = _NE_PC_RE.search(caused)
+    if not m:
+        return ""
+    pc = m.group(1).lower()
+    after = caused[m.end():]
+    lib = ""
+    ml = _NE_LIB_RE.search(caused)
+    if ml:
+        lib = ml.group(1)
+    else:
+        mp = _NE_PATH_RE.search(after)
+        if mp:
+            path = mp.group(1).rstrip(").,;")
+            lib = path.rstrip("/").rsplit("/", 1)[-1]
+    sym = ""
+    ms = _NE_SYMBOL_RE.search(after)
+    if ms:
+        raw_sym = ms.group(1).strip()
+        if raw_sym.lower().startswith(("buildid", "deleted")):
+            raw_sym = ""
+        if "+" in raw_sym:
+            raw_sym = raw_sym.split("+", 1)[0].strip()
+        sym = _clean_for_compare(raw_sym)
+    parts = [part for part in (lib, pc, sym) if part]
+    return "|".join(parts)
+
+
 def _fingerprint_fields(exp_class, caused_by):
-    """去重指纹：NE 族取 backtrace 首帧 pc 地址；JE 含栈顶帧时取异常行+帧。
+    """去重指纹：NE 族取栈顶帧（pc+库+符号）；JE 含栈顶帧时取异常行+帧。
 
     其余（或 JE 未带 ``| at=`` 栈顶帧）无指纹走相似度。
     """
     caused = caused_by or ""
     if expclass_family(exp_class) == "NE":
-        m = _PC_RE.search(caused)
-        return ("pc", m.group(0).lower()) if m else ("raw", caused)
+        fp = _ne_frame_fingerprint(caused)
+        return ("pc", fp) if fp else ("raw", caused)
     if exp_class == "JE":
         m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
         if m:
