@@ -1156,6 +1156,15 @@ def _read_uniview_basename(package_dir, basename, max_lines=None):
     return []
 
 
+def _read_uniview_log_lines(package_dir, max_lines=None):
+    """读取 uniview 聚合包内 Android 日志：SYS_ANDROID_LOG 优先，兼容 SYS_ANDROID_LOG_L。"""
+    for basename in ("SYS_ANDROID_LOG", "SYS_ANDROID_LOG_L"):
+        lines = _read_uniview_basename(package_dir, basename, max_lines)
+        if lines:
+            return lines
+    return []
+
+
 def _read_anr_traces_from_pkg(package_dir):
     """uniview tar/展开目录内 DATA_ANR_TRACES/* 内容列表。"""
     import tarfile
@@ -1208,7 +1217,7 @@ def _lines_for_anr_subtype(package_dir, detail_lines, exp_detail):
         lines.extend(_read_lines(trace))
     for tr in _read_anr_traces_from_pkg(package_dir):
         lines.extend(tr)
-    lines.extend(_read_uniview_basename(package_dir, "SYS_ANDROID_LOG", max_lines=80000))
+    lines.extend(_read_uniview_log_lines(package_dir, max_lines=80000))
     return lines
 
 
@@ -1668,7 +1677,7 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
                 if reason:
                     break
         if not reason:
-            alog = _read_uniview_basename(package_dir, "SYS_ANDROID_LOG", max_lines=80000)
+            alog = _read_uniview_log_lines(package_dir, max_lines=80000)
             reason = _anr_reason_from_lines(alog)
 
         if reason:

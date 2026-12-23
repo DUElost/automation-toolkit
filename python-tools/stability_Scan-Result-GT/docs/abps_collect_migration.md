@@ -35,6 +35,12 @@
 - **`*_members.json`**：schema 版本保持 `1.0`；`rows[].signature` 与 `groups[].representative_signature` 以 additive 方式新增 `exp_type`，旧消费方应忽略未知字段。
 - **`*_summary.json`**：`meta.rule.version` 为 `2`，`params_sha256` 随规则参数变化；新旧规则计数不可直接对比（此前被跨 `ExpType` 误并的组会拆开）。
 
+### RULE_VERSION=3（JE 帧指纹前缀归一）
+
+- **JE 帧指纹**：带 `| at=` 的 `CausedBy` 比较时忽略异常行可选前缀 `Caused by:`；同一异常与栈顶帧无论来自顶层异常行还是 `Caused by:` 行均归并。
+- **版本字段**：`meta.rule.version` 为 `3`，`params_sha256` 随之变化；v2 与 v3 的分组计数可能不同，不可直接对比。
+- **ANR 原因兜底**：`SYS_ANDROID_LOG` 缺失时读取展开 dump 目录的 `SYS_ANDROID_LOG_L`（展锐 uniview 展开目录常见命名），避免有现场 dump 的 `system_app_anr` 事件落入随机占位。
+
 **uniview 聚合包内日志文件映射**（ABPS `log_type` → tar 内路径）：
 
 | ABPS log_type | uniview tar 内对应 |

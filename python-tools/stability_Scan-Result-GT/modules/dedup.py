@@ -24,7 +24,7 @@ from difflib import SequenceMatcher
 from modules.classify import expclass_family
 
 RULE_ID = "unisoc-ylog-dedup"
-RULE_VERSION = "2"
+RULE_VERSION = "3"
 DEFAULT_THRESHOLD = 0.9
 CAUSED_BY_TRUNCATE = 10000
 
@@ -105,7 +105,9 @@ def _fingerprint_fields(exp_class, caused_by):
     if exp_class == "JE":
         m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
         if m:
-            fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
+            # 根因既可能来自 "Caused by:" 行也可能来自顶层异常行；比较时忽略该前缀
+            head = re.sub(r"^\s*Caused by:\s*", "", m.group(1))
+            fp = _clean_for_compare(head) + " | at=" + _clean_for_compare(m.group(2))
             return ("je_frame", fp)
     if exp_class == "SWT":
         m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)

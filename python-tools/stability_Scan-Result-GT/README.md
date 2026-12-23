@@ -79,8 +79,8 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
   `DUMPSYS_ACTIVITY` 提取（如 SubSettings 所在 Task 的根 Activity），不含 task id 等易变字段；
   同包同 CausedBy 跨次/跨设备归并，不再对 Jank 写随机兜底串
 - **JE 栈顶帧**：CausedBy 输出 `<异常行或 Caused by:> [| at=<首个 at 栈顶帧>]`；带 `| at=` 时
-  去重指纹按清洗后的异常行+栈顶帧精确匹配（行号等数字清洗后等价），避免同异常
-  message 不同栈顶被相似度误并
+  去重指纹按清洗后的异常行+栈顶帧精确匹配（行号等数字清洗后等价；异常行比较忽略可选
+  `Caused by:` 前缀，RULE_VERSION=3），避免同异常 message 不同栈顶被相似度误并
 - **KE 栈顶帧**：`CausedBy` 取 `Kernel panic` 具体原因行（优先于泛化 panic 头）/`Native hang monitor trigger`/`killed by signal <N> (SIG...)`；附 cause 后首个内核栈顶帧（去绝对地址的 `Call trace`/`PC is at` 符号帧），带 `| at=` 时按清洗后原因行+栈顶帧精确匹配；`killed by signal` 的数字附符号名，避免去数字后信号号丢失误并
 - **SWT 栈顶帧**：CausedBy 优先取 `Blocked in` 阻塞详情并附阻塞线程首个 Java/native 栈顶帧
   （`| at=...`），泛化 `WATCHDOG KILLING` 头行无阻塞详情时不再抢先返回；带 `| at=` 时
@@ -89,7 +89,8 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
   half ANR 事件包只有 `anr_trace.txt` 时，回退同设备同时间戳配对 Jank 包的 `DUMPSYS_ACTIVITY`。
   half ANR 命中生命周期字段时 `CausedBy` 输出 `activity=<pkg/.Activity> [| root=<Task根Activity>]`
   （不再拼所有组共用的 main 栈顶帧，避免公共后缀稀释相似度），字段归一化且不含 task id；
-  根即顶层时省略 `root`
+  根即顶层时省略 `root`。ANR 原因兜底同时读取 `SYS_ANDROID_LOG` 与 `SYS_ANDROID_LOG_L`
+  （展锐展开 dump 目录的 Android 日志）
 - 组内保留 ExpTime 最早的代表条目，`Count` = 组内条数；`DeviceCount` = 组内设备数
 - **跨设备归并**：同根因问题跨设备合并为 1 条（DeviceCount>1），Rom_Ram 组内多配置以 `/` 拼接
   （如 `64GB+4GB/128GB+4GB`）
