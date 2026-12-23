@@ -59,11 +59,19 @@ def sha256_text(text):
 
 
 def _fingerprint_fields(exp_class, caused_by):
-    """去重指纹：NE 族取 backtrace 首帧 pc 地址（同崩溃点硬匹配）；其余无指纹走相似度。"""
+    """去重指纹：NE 族取 backtrace 首帧 pc 地址；JE 含栈顶帧时取异常行+帧。
+
+    其余（或 JE 未带 ``| at=`` 栈顶帧）无指纹走相似度。
+    """
     caused = caused_by or ""
     if expclass_family(exp_class) == "NE":
         m = _PC_RE.search(caused)
         return ("pc", m.group(0).lower()) if m else ("raw", caused)
+    if exp_class == "JE":
+        m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
+        if m:
+            fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
+            return ("je_frame", fp)
     return ("raw", caused)
 
 
@@ -139,6 +147,11 @@ def match_pair(
     if fp_kind == "pc" and rfp_kind == "pc":
         # NE 族：pc 地址相同才合并（不同崩溃点不并）
         if fp_val == rfp_val:
+            return True, 1.0
+        return False, None
+    if fp_kind == "je_frame" or rfp_kind == "je_frame":
+        # JE 带栈顶帧：异常行+栈顶帧精确匹配；不因公共异常前缀落入相似度误并
+        if fp_kind == rfp_kind and fp_val == rfp_val:
             return True, 1.0
         return False, None
 

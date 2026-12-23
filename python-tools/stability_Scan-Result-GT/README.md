@@ -61,7 +61,7 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
 | Version | 优先设备级 `rom_ram.json` 的 `internal_build_version`（`ro.internal.build.version`）；缺省回退目录名（`ro.build.display.id`） |
 | Package | detail `Process:` / anr_trace `Cmd line:` / unievent_info proc·appname / summary，路径型统一 `/` |
 | Detail | MTK 识别报告模板：Device_id / 解析库版本 / 手机版本（同 Version）/ 异常包名（含应用版本）/ 异常进程 / pid / Backtrace（根因行+栈帧）+ 类型附加现场段 |
-| CausedBy | NE：backtrace 首帧 pc；JE：`Caused by:`/异常行；**ANR：`<规范化 Subject/Reason> [| activity=<pkg/.Activity>] [| root=<Task根Activity>] [| main=<main栈顶帧>]`（InputDispatch/Broadcast 等去掉动态 token/坐标/flag；half ANR 无明确原因时优先 activity/root 生命周期字段，缺省回退 main 栈顶帧 / Subject）**；SWT：`Blocked in`；**Jank：`<event_name> [| id=<event_id>] [| component=<pkg/.Activity>] [| root=<Task根Activity>]`**；SR/无根因：MTK 兜底（随机串） |
+| CausedBy | NE：backtrace 首帧 pc；JE：`<Caused by:/异常行> [| at=<栈顶帧>]`；**ANR：`<规范化 Subject/Reason> [| activity=<pkg/.Activity>] [| root=<Task根Activity>] [| main=<main栈顶帧>]`（InputDispatch/Broadcast 等去掉动态 token/坐标/flag；half ANR 无明确原因时优先 activity/root 生命周期字段，缺省回退 main 栈顶帧 / Subject）**；SWT：`Blocked in`；**Jank：`<event_name> [| id=<event_id>] [| component=<pkg/.Activity>] [| root=<Task根Activity>]`**；SR/无根因：MTK 兜底（随机串） |
 | Rom_Ram | 设备级 `rom_ram.json`（第一阶段采集，SN 对应）优先，聚合包 SYS_* 提取兜底 |
 | DeviceCount | 去重组内不同设备数（跨设备归并） |
 
@@ -78,6 +78,9 @@ python scan_result.py -merge_files_list <org_xls清单文件> [-o <输出目录>
   （缺省段省略；无身份时回退 `Jank | <component|package>`）。`root` 从事件包已有
   `DUMPSYS_ACTIVITY` 提取（如 SubSettings 所在 Task 的根 Activity），不含 task id 等易变字段；
   同包同 CausedBy 跨次/跨设备归并，不再对 Jank 写随机兜底串
+- **JE 栈顶帧**：CausedBy 输出 `<异常行或 Caused by:> [| at=<首个 at 栈顶帧>]`；带 `| at=` 时
+  去重指纹按清洗后的异常行+栈顶帧精确匹配（行号等数字清洗后等价），避免同异常
+  message 不同栈顶被相似度误并
 - **ANR / half dump 生命周期字段**：`activity`/`root` 从事件包内 `DUMPSYS_ACTIVITY` 提取；
   half ANR 事件包只有 `anr_trace.txt` 时，回退同设备同时间戳配对 Jank 包的 `DUMPSYS_ACTIVITY`。
   half ANR 命中生命周期字段时 `CausedBy` 输出 `activity=<pkg/.Activity> [| root=<Task根Activity>]`

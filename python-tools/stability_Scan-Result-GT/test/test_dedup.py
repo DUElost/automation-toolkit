@@ -153,3 +153,20 @@ def test_exp_type_missing_is_not_cross_merged():
     c["ExpType"] = ""
     _, after_same = dedup([a, c])
     assert len(after_same) == 1
+
+
+def test_je_frame_fingerprint_exact_and_digit_normalized():
+    tpl = "java.lang.NullPointerException: Attempt to invoke virtual method"
+    a = _rec("JE", "com.foo", "%s | at=com.foo.A.run(A.java:1)" % tpl, "2026-08-05-100000")
+    b = _rec("JE", "com.foo", "%s | at=com.foo.A.run(A.java:99)" % tpl, "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+    c = _rec("JE", "com.foo", "%s | at=com.foo.B.run(B.java:2)" % tpl, "2026-08-05-120000")
+    _, after = dedup([a, c])
+    assert len(after) == 2
+
+    d = _rec("JE", "com.foo", tpl, "2026-08-05-130000")
+    _, after = dedup([a, d])
+    assert len(after) == 2

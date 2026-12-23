@@ -1374,3 +1374,48 @@ def test_anr_lifecycle_sibling_requires_same_timestamp(tmp_path):
     assert len(anr) == 1
     assert anr[0]["CausedBy"] == (
         "at android.os.MessageQueue.nativePollOnce(Native method)")
+
+
+def test_je_caused_by_extracts_root_causedby_frame_and_custom_exception(tmp_path):
+    """JE：优先取最后一个 Caused by 根因，并附其首个栈顶帧；自定义异常类也识别。"""
+    detail = [
+        "Process: com.foo",
+        "java.lang.RuntimeException: top-level wrapper",
+        "\tat com.foo.Top.run(Top.java:10)",
+        "Caused by: vendor.acme.MyCustomException: boom",
+        "\tat com.foo.Root.load(Root.java:99)",
+        "\tat android.app.Activity.performCreate(Activity.java:1)",
+    ]
+    pkg = _make_package(str(tmp_path), "JE", "2026-08-05-100000",
+                        detail_lines=detail, summary="类型: JE\n")
+    caused = extract_caused_by("JE", pkg)
+    assert caused == (
+        "Caused by: vendor.acme.MyCustomException: boom"
+        " | at=com.foo.Root.load(Root.java:99)")
+
+
+def test_je_same_exception_different_frames_split_by_top_frame(tmp_path):
+    """JE：同异常行但栈顶帧不同不得误并。"""
+    from modules.dedup import dedup
+
+    def make(ts, frame):
+        pkg = _make_package(str(tmp_path), "JE", ts, summary="类型: JE\n")
+        with open(os.path.join(pkg, "detail.txt"), "w", encoding="utf-8") as f:
+            f.write("Process: com.foo\n"
+                    "java.lang.NullPointerException: Attempt to invoke virtual method\n"
+                    "\tat %s\n"
+                    "\tat android.app.Activity.performCreate(Activity.java:1)\n" % frame)
+        return pkg
+
+    make("2026-08-05-100000", "com.foo.A.run(A.java:1)")
+    make("2026-08-05-110000", "com.foo.B.run(B.java:2)")
+    records = collect_problems(str(tmp_path), {"ylog_enrich": {"enabled": False}})
+    assert len(records) == 2
+    assert {r["CausedBy"] for r in records} == {
+        "java.lang.NullPointerException: Attempt to invoke virtual method"
+        " | at=com.foo.A.run(A.java:1)",
+        "java.lang.NullPointerException: Attempt to invoke virtual method"
+        " | at=com.foo.B.run(B.java:2)",
+    }
+    _before, after = dedup(records)
+    assert len(after) == 2

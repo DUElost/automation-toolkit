@@ -132,11 +132,13 @@
 ### JE
 
 ```
-1. detail.txt → Caused by:                        [已实现] → CausedBy
-2. detail.txt → xxxException 行                   [已实现] → CausedBy
+1. detail.txt → Caused by:                        [已实现] → CausedBy（取最后一个根因 + 首个 at 栈顶帧，输出 `| at=`）
+2. detail.txt → xxxException/Error 行（含自定义类） [已实现] → CausedBy（附首个 at 栈顶帧）
 3. exp_detail / SYS_ANDROID_LOG → FATAL EXCEPTION [已实现] → CausedBy
 4. SYS_ANDROID_LOG / events → am_crash: 解析      [已实现] → CausedBy 兜底
 ```
+
+去重：JE 的 CausedBy 含 `| at=` 时，dedup 按「清洗后异常行 + 栈顶帧」精确匹配（同帧行号差异清洗等价，异帧拆组）[已实现]。
 
 ### NE（含 FATAL.NE / native_crash / SYSTEM_TOMBSTONE）
 

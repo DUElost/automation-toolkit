@@ -1236,6 +1236,10 @@ _ANDROID_RUNTIME_PREFIX_RE = re.compile(r"AndroidRuntime\s*:\s*(.*)$")
 _JAVA_EXC_CLASS_RE = re.compile(
     r"^\s*(?:[a-zA-Z0-9_.$]+)?(?:Exception|Error)(?::|\s|$)"
 )
+_JE_EXC_LINE_RE = re.compile(
+    r"^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*(?:Exception|Error)(?:\$[\w$]+)?(?::.*|\s.*|)$"
+)
+_JE_AT_FRAME_RE = re.compile(r"^at\s+(.+)$")
 
 
 def _strip_logcat_android_runtime(line):
@@ -1247,33 +1251,51 @@ def _strip_logcat_android_runtime(line):
 
 
 def _je_caused_by_from_lines(lines):
-    """JE CausedBy：Caused by / Java 异常行 / FATAL EXCEPTION / am_crash 异常类。
+    """JE CausedBy：Caused by / Java 异常行 + 首个栈顶帧 / FATAL EXCEPTION / am_crash。
 
     兼容纯 dropbox 文本（无 logcat 前缀）以及 logcat / crash_logcat / ylog
     （带 ``E AndroidRuntime: `` 前缀）：优先取具体 ``Caused by:`` 或异常类名行，
-    避免被 ``E AndroidRuntime: FATAL EXCEPTION: main`` 抢先匹配而丢失真正异常类。
+    避免被 ``E AndroidRuntime: FATAL EXCEPTION: main`` 抢先匹配而丢失真正异常类；
+    并附加该异常行后的首个 ``at ...`` 栈顶帧，输出 ``<异常行> | at=<帧>``。
     """
-    caused_by_lines = []
-    exc_lines = []
-    fatal_lines = []
+    caused_by_entries = []
+    exc_entries = []
+    fatal_entries = []
+    current = None
     for raw in lines:
-        s = _strip_logcat_android_runtime(raw)
+        s = _strip_logcat_android_runtime(raw).strip()
         if not s:
             continue
-        if s.startswith("Caused by:"):
-            caused_by_lines.append(s)
-        elif "Caused by:" in s:
-            caused_by_lines.append(s[s.index("Caused by:"):].strip())
-        elif re.match(r"^(android\.|java\.|javax\.|kotlin\.|com\.|org\.|dalvik\.|androidx\.)\S*(Exception|Error)\b", s):
-            exc_lines.append(s)
-        elif s.startswith("FATAL EXCEPTION"):
-            fatal_lines.append(s)
-    if caused_by_lines:
-        return caused_by_lines[-1][:200]
-    if exc_lines:
-        return exc_lines[0][:200]
-    if fatal_lines:
-        return fatal_lines[0][:200]
+        if "Caused by:" in s:
+            text = s if s.startswith("Caused by:") else s[s.index("Caused by:"):].strip()
+            current = {"text": text, "frame": ""}
+            caused_by_entries.append(current)
+            continue
+        if _JE_EXC_LINE_RE.match(s):
+            current = {"text": s, "frame": ""}
+            exc_entries.append(current)
+            continue
+        if s.startswith("FATAL EXCEPTION"):
+            current = {"text": s, "frame": ""}
+            fatal_entries.append(current)
+            continue
+        if current is not None and not current["frame"]:
+            m = _JE_AT_FRAME_RE.match(s)
+            if m:
+                current["frame"] = m.group(1).strip()[:160]
+                current = None
+    entry = None
+    if caused_by_entries:
+        entry = caused_by_entries[-1]
+    elif exc_entries:
+        entry = exc_entries[0]
+    elif fatal_entries:
+        entry = fatal_entries[0]
+    if entry is not None:
+        text = entry["text"]
+        if entry["frame"]:
+            text = "%s | at=%s" % (text, entry["frame"])
+        return text[:300]
     return _je_caused_by_from_am_crash_lines(lines)
 
 
