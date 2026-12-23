@@ -4,7 +4,7 @@
 只依赖标准库，控制面可在无 xlrd/xlwt 环境下直接调用 -match_issues。
 
 分组规则（rule id = unisoc-ylog-dedup，version 见 RULE_VERSION）：
-1. 前置条件：ExpClass + Package 相同（不同类/不同包不比较）。
+1. 前置条件：ExpClass + ExpType + Package 相同（不同类/子类型/包不比较）。
 2. 无 CausedBy：不参与相似度归并；仅在扫描内同秒（uniview + dropbox 双写）合并，
    -match_issues 中按 singleton 独立成组。
 3. 指纹优先：NE / FATAL.NE 类 CausedBy 提取 pc 地址指纹（pc 0000...），同 pc 才合并——
@@ -24,7 +24,7 @@ from difflib import SequenceMatcher
 from modules.classify import expclass_family
 
 RULE_ID = "unisoc-ylog-dedup"
-RULE_VERSION = "1"
+RULE_VERSION = "2"
 DEFAULT_THRESHOLD = 0.9
 CAUSED_BY_TRUNCATE = 10000
 
@@ -58,12 +58,65 @@ def sha256_text(text):
     return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
 
 
+_NE_PC_RE = re.compile(r"\bpc\s+([0-9a-fA-F]{6,})\b", re.I)
+_NE_LIB_RE = re.compile(r"(?:^|[\s/])([^\s/]+\.so(?:\.[0-9]+)?)\b")
+_NE_PATH_RE = re.compile(r"(?:^|\s)(/[^\s]+)")
+_NE_SYMBOL_RE = re.compile(r"\(([^()]+)\)")
+
+
+def _ne_frame_fingerprint(caused):
+    """NE 栈顶帧指纹：pc + 库 basename + 符号名（符号偏移/行号不计）。"""
+    m = _NE_PC_RE.search(caused)
+    if not m:
+        return ""
+    pc = m.group(1).lower()
+    after = caused[m.end():]
+    lib = ""
+    ml = _NE_LIB_RE.search(caused)
+    if ml:
+        lib = ml.group(1)
+    else:
+        mp = _NE_PATH_RE.search(after)
+        if mp:
+            path = mp.group(1).rstrip(").,;")
+            lib = path.rstrip("/").rsplit("/", 1)[-1]
+    sym = ""
+    ms = _NE_SYMBOL_RE.search(after)
+    if ms:
+        raw_sym = ms.group(1).strip()
+        if raw_sym.lower().startswith(("buildid", "deleted")):
+            raw_sym = ""
+        if "+" in raw_sym:
+            raw_sym = raw_sym.split("+", 1)[0].strip()
+        sym = _clean_for_compare(raw_sym)
+    parts = [part for part in (lib, pc, sym) if part]
+    return "|".join(parts)
+
+
 def _fingerprint_fields(exp_class, caused_by):
-    """去重指纹：NE 族取 backtrace 首帧 pc 地址（同崩溃点硬匹配）；其余无指纹走相似度。"""
+    """去重指纹：NE 族取栈顶帧（pc+库+符号）；JE 含栈顶帧时取异常行+帧。
+
+    其余（或 JE 未带 ``| at=`` 栈顶帧）无指纹走相似度。
+    """
     caused = caused_by or ""
     if expclass_family(exp_class) == "NE":
-        m = _PC_RE.search(caused)
-        return ("pc", m.group(0).lower()) if m else ("raw", caused)
+        fp = _ne_frame_fingerprint(caused)
+        return ("pc", fp) if fp else ("raw", caused)
+    if exp_class == "JE":
+        m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
+        if m:
+            fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
+            return ("je_frame", fp)
+    if exp_class == "SWT":
+        m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
+        if m:
+            fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
+            return ("swt_frame", fp)
+    if exp_class == "KE":
+        m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
+        if m:
+            fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
+            return ("ke_frame", fp)
     return ("raw", caused)
 
 
@@ -79,7 +132,7 @@ def _safe_int(val, default=1):
 
 def rule_params(threshold=DEFAULT_THRESHOLD):
     return {
-        "key_fields": ["exp_class", "package"],
+        "key_fields": ["exp_class", "exp_type", "package"],
         "ne_family_pc_fingerprint": True,
         "similarity": "difflib.ratio",
         "normalize": ["strip:0x[0-9a-zA-Z]+", "strip:@[0-9a-zA-Z]+", "strip:digits"],
@@ -112,12 +165,18 @@ def match_pair(
     *,
     rep_exp_time="",
     rec_exp_time="",
+    rep_exp_type="",
+    rec_exp_type="",
 ):
     """判定待比较行是否归并到已有代表。
 
+    基本键：ExpClass + ExpType + Package；缺省 ExpType 视为空子类型，
+    不与带具体 ExpType 的行交叉归并。
     返回 ``(matched: bool, ratio: float | None)``。
     """
-    if (rep_exp_class, rep_package) != (rec_exp_class, rec_package):
+    rep_type = str(rep_exp_type or "").strip()
+    rec_type = str(rec_exp_type or "").strip()
+    if (rep_exp_class, rep_type, rep_package) != (rec_exp_class, rec_type, rec_package):
         return False, None
 
     rep_caused = rep_caused_by or ""
@@ -133,6 +192,12 @@ def match_pair(
     if fp_kind == "pc" and rfp_kind == "pc":
         # NE 族：pc 地址相同才合并（不同崩溃点不并）
         if fp_val == rfp_val:
+            return True, 1.0
+        return False, None
+    if (fp_kind in ("je_frame", "swt_frame", "ke_frame")
+            or rfp_kind in ("je_frame", "swt_frame", "ke_frame")):
+        # JE/SWT/KE 带栈顶帧：原因行+栈顶帧精确匹配；不因公共前缀落入相似度误并
+        if fp_kind == rfp_kind and fp_val == rfp_val:
             return True, 1.0
         return False, None
 
@@ -194,6 +259,8 @@ def dedup_with_trace(records, config=None):
                     threshold,
                     rep_exp_time=rep.get("ExpTime", ""),
                     rec_exp_time=rec.get("ExpTime", ""),
+                    rep_exp_type=rep.get("ExpType", ""),
+                    rec_exp_type=rec.get("ExpType", ""),
                 )
             except Exception:
                 trace.compare_errors += 1
@@ -282,12 +349,13 @@ def dedup(records, config=None):
 def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
     """把待匹配行对已有问题代表做归并（stp.issue_match_request → results）。
 
-    :param existing: [{"issue_id", "exp_class", "package", "caused_by"}]，按比较顺序
-    :param rows: [{"ref", "exp_class", "package", "caused_by", "path"?}]，按处理顺序
+    :param existing: [{"issue_id", "exp_class", "package", "caused_by", "exp_type"?}]，按比较顺序
+    :param rows: [{"ref", "exp_class", "package", "caused_by", "path"?, "exp_type"?}]，按处理顺序
     :return: (results, compare_errors)
     """
     reps = [
-        (e["exp_class"], e["package"], str(e["caused_by"])[:CAUSED_BY_TRUNCATE])
+        (e["exp_class"], e["package"], str(e["caused_by"])[:CAUSED_BY_TRUNCATE],
+         str(e.get("exp_type", "")))
         for e in existing
     ]
     owners = [("issue", e["issue_id"]) for e in existing]
@@ -298,12 +366,13 @@ def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
     for row in rows:
         exp_class = row["exp_class"]
         package = row["package"]
+        exp_type = str(row.get("exp_type", ""))
         caused_by = str(row["caused_by"])[:CAUSED_BY_TRUNCATE]
 
         if not caused_by:
             new_count += 1
             new_id = "n{}".format(new_count)
-            reps.append((exp_class, package, caused_by))
+            reps.append((exp_class, package, caused_by, exp_type))
             owners.append(("new", new_id))
             results.append({
                 "ref": row["ref"],
@@ -316,12 +385,14 @@ def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
 
         matched_index = None
         matched_ratio = None
-        for index, (rep_class, rep_pkg, rep_caused) in enumerate(reps):
+        for index, (rep_class, rep_pkg, rep_caused, rep_type) in enumerate(reps):
             try:
                 ok, ratio = match_pair(
                     rep_class, rep_pkg, rep_caused,
                     exp_class, package, caused_by,
                     threshold,
+                    rep_exp_type=rep_type,
+                    rec_exp_type=exp_type,
                 )
             except Exception:
                 errors += 1
@@ -344,7 +415,7 @@ def match_issues(existing, rows, threshold=DEFAULT_THRESHOLD):
 
         new_count += 1
         new_id = "n{}".format(new_count)
-        reps.append((exp_class, package, caused_by))
+        reps.append((exp_class, package, caused_by, exp_type))
         owners.append(("new", new_id))
         results.append({
             "ref": row["ref"],

@@ -117,3 +117,132 @@ def test_rom_ram_placeholder_slash_skipped_on_merge():
     _, after = dedup([a, b])
     assert len(after) == 1
     assert after[0]["Rom_Ram"] == "64GB+4GB"
+
+
+def test_exp_type_is_dedup_key_and_rule_version_bumped():
+    from modules.dedup import rule_params, RULE_VERSION
+
+    assert RULE_VERSION == "2"
+    assert rule_params()["key_fields"] == ["exp_class", "exp_type", "package"]
+
+    a = _rec("ANR", "com.android.settings", "same caused_by", "2026-11-11-010456")
+    a["ExpType"] = "data_app_anr"
+    b = _rec("ANR", "com.android.settings", "same caused_by", "2026-11-11-011156")
+    b["ExpType"] = "system_app_anr"
+    _, after = dedup([a, b])
+    assert len(after) == 2
+    assert all(r["sum"] == 1 for r in after)
+
+    b["ExpType"] = "data_app_anr"
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+
+def test_exp_type_missing_is_not_cross_merged():
+    """缺省 ExpType 视为空子类型，不得与带具体 ExpType 的行交叉归并。"""
+    a = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-110000")
+    b = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-120000")
+    a["ExpType"] = ""
+    b["ExpType"] = "system_app_crash"
+    _, after = dedup([a, b])
+    assert len(after) == 2
+
+    # 两侧都缺省时同为空子类型，仍可比较（不额外放行到其他 ExpType）
+    c = _rec("JE", "com.foo", "Caused by: java.lang.NullPointerException", "2026-08-05-130000")
+    c["ExpType"] = ""
+    _, after_same = dedup([a, c])
+    assert len(after_same) == 1
+
+
+def test_je_frame_fingerprint_exact_and_digit_normalized():
+    tpl = "java.lang.NullPointerException: Attempt to invoke virtual method"
+    a = _rec("JE", "com.foo", "%s | at=com.foo.A.run(A.java:1)" % tpl, "2026-08-05-100000")
+    b = _rec("JE", "com.foo", "%s | at=com.foo.A.run(A.java:99)" % tpl, "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+    c = _rec("JE", "com.foo", "%s | at=com.foo.B.run(B.java:2)" % tpl, "2026-08-05-120000")
+    _, after = dedup([a, c])
+    assert len(after) == 2
+
+    d = _rec("JE", "com.foo", tpl, "2026-08-05-130000")
+    _, after = dedup([a, d])
+    assert len(after) == 2
+
+
+def test_ne_frame_fingerprint_includes_library_and_symbol():
+    frame_a = "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)"
+    frame_b = "#00 pc 00000000000abc12  /vendor/lib64/libB.so (bar+12)"
+    frame_a2 = "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+99)"
+    frame_a3 = "#00 pc 00000000000abc12  /vendor/lib64/libA.so (bar+12)"
+    rec_a = _rec("NE", "/vendor/bin/cam", frame_a, "2026-08-05-100000")
+    rec_b = _rec("NE", "/vendor/bin/cam", frame_b, "2026-08-05-110000")
+    rec_a2 = _rec("NE", "/vendor/bin/cam", frame_a2, "2026-08-05-120000")
+    rec_a3 = _rec("NE", "/vendor/bin/cam", frame_a3, "2026-08-05-130000")
+
+    _, after = dedup([rec_a, rec_b])
+    assert len(after) == 2  # 同 pc 不同库不得误并
+
+    _, after = dedup([rec_a, rec_a2])
+    assert len(after) == 1  # 同帧符号偏移差异归并
+    assert after[0]["sum"] == 2
+
+    _, after = dedup([rec_a, rec_a3])
+    assert len(after) == 2  # 同 pc/库但符号不同拆组
+
+
+def test_swt_frame_fingerprint_exact_and_digit_normalized():
+    prefix = ("Blocked in monitor com.android.server.am.AMS on monitor thread "
+              "(watchdog.monitor) for 60s")
+    a = _rec("SWT", "system_server", prefix + " | at=com.android.server.am.AMS.waitA(AMS.java:10)", "2026-08-05-100000")
+    b = _rec("SWT", "system_server", prefix + " | at=com.android.server.am.AMS.waitA(AMS.java:99)", "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+    c = _rec("SWT", "system_server", prefix + " | at=com.android.server.am.AMS.waitB(AMS.java:20)", "2026-08-05-120000")
+    _, after = dedup([a, c])
+    assert len(after) == 2
+
+    d = _rec("SWT", "system_server", prefix, "2026-08-05-130000")
+    _, after = dedup([a, d])
+    assert len(after) == 2
+
+
+def test_ke_frame_fingerprint_and_signal_symbols():
+    prefix = "Kernel panic - not syncing: oops"
+    a = _rec("KE", "kernel_crash", prefix + " | at=foo_driver+0x1c/0x120 [m]", "2026-08-05-100000")
+    b = _rec("KE", "kernel_crash", prefix + " | at=foo_driver+0x20/0x200 [m]", "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1  # 同符号/模块，偏移数字清洗等价
+    assert after[0]["sum"] == 2
+
+    c = _rec("KE", "kernel_crash", prefix + " | at=bar_driver+0x1c/0x120 [m]", "2026-08-05-120000")
+    _, after = dedup([a, c])
+    assert len(after) == 2  # 不同栈顶符号拆组
+
+    d = _rec("KE", "kernel_crash", prefix, "2026-08-05-130000")
+    _, after = dedup([a, d])
+    assert len(after) == 2  # 缺栈顶帧不与带帧误并
+
+    s9 = _rec("KE", "kernel_crash", "killed by signal 9 (SIGKILL)", "2026-08-05-140000")
+    s11 = _rec("KE", "kernel_crash", "killed by signal 11 (SIGSEGV)", "2026-08-05-150000")
+    _, after = dedup([s9, s11])
+    assert len(after) == 2  # 信号符号名不同不被去数字误并
+
+
+def test_ne_fingerprint_path_fallback_and_nonframe_fallback():
+    from modules.dedup import _fingerprint_fields, _ne_frame_fingerprint
+
+    assert _ne_frame_fingerprint("signal 11 (SIGSEGV)") == ""
+    assert _ne_frame_fingerprint(
+        "#00 pc 00000000000abc12 /vendor/bin/app_process64 (main+12)"
+    ) == "app_process64|00000000000abc12|main"
+
+    a = _rec("NE", "p", "#00 pc 00000000000abc12 /vendor/bin/app_process64 (main+12)", "2026-08-05-100000")
+    b = _rec("NE", "p", "#00 pc 00000000000abc12 /vendor/bin/other_bin (main+12)", "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 2
+    assert _fingerprint_fields("NE", "no pc here") == ("raw", "no pc here")

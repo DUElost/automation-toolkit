@@ -712,6 +712,191 @@ def test_anr_trace_from_data_anr_traces(tmp_path):
     assert caused == "at com.example.Foo.bar(Foo.java:10)"
 
 
+def test_anr_caused_by_reason_activity_and_cross_subtype_split(tmp_path):
+    """ANR 明确原因（Subject/Activity）优先，且不再把 system/data ANR 误并。"""
+    import json as _json
+    import tarfile
+    import io
+    from modules.dedup import dedup
+
+    ts = "2026-11-11-012429"
+    pkg = _make_package(str(tmp_path), "system-app-anr", ts,
+                        summary="类型: ANR\n")
+    with open(os.path.join(pkg, "unievent_info.json"), "w", encoding="utf-8") as f:
+        _json.dump({
+            "kick_datetime": "2026-11-11_01:24:29.638",
+            "pid": "20122",
+            "proc": "com.android.settings",
+            "tag": "system_app_anr",
+        }, f)
+    detail = (
+        "Process: com.android.settings\n"
+        "PID: 20122\n"
+        "Activity: com.android.settings/.Settings\n"
+        "Subject: Input dispatching timed out "
+        "(Application does not have a focused window).\n"
+        '"main" prio=5 tid=1 Native\n'
+        "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+    )
+    trace = (
+        '"main" prio=5 tid=1 Native\n'
+        "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+    )
+    with tarfile.open(os.path.join(pkg, "001-2026-11-11_01-24-29.tar.gz"),
+                      "w:gz") as tf:
+        for name, text in (
+            ("001-2026-11-11_01-24-29/exp_detail.txt", detail),
+            ("001-2026-11-11_01-24-29/DATA_ANR_TRACES/anr_001", trace),
+        ):
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+    pkg2 = _make_package(str(tmp_path), "data-app-anr", "2026-11-11-010456")
+    with open(os.path.join(pkg2, "anr_trace.txt"), "w", encoding="utf-8") as f:
+        f.write("Subject: Half ANR dump----- dumping pid: 11460 at 170637932\n"
+                "Cmd line: com.android.settings\n"
+                '"main" prio=5 tid=1 Native\n'
+                "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 2
+    by_ts = {r["ExpTime"]: r for r in records}
+    system = by_ts["2026-11-11-012429"]
+    data = by_ts["2026-11-11-010456"]
+    assert system["ExpClass"] == "ANR"
+    assert system["Package"] == "com.android.settings"
+    assert system["CausedBy"] == (
+        "Input dispatching timed out (Application does not have a focused window)."
+        " | activity=com.android.settings/.Settings"
+        " | main=at android.os.MessageQueue.nativePollOnce(Native method)")
+    assert data["CausedBy"] == (
+        "at android.os.MessageQueue.nativePollOnce(Native method)")
+    _before, after = dedup(records)
+    assert len(after) == 2
+
+
+def test_anr_caused_by_reason_stable_merge_and_different_reason_split(tmp_path):
+    """同包同 Subject 归并；同包不同 Subject 不再因 main 栈顶相同而误并。"""
+    import json as _json
+    import tarfile
+    import io
+    import collections
+    from modules.dedup import dedup
+
+    def make_pkg(ts, device, subject):
+        pkg = os.path.join(str(tmp_path), VERSION, device,
+                           "system-app-anr_%s" % ts)
+        os.makedirs(pkg, exist_ok=True)
+        with open(os.path.join(pkg, "unievent_info.json"), "w",
+                  encoding="utf-8") as f:
+            _json.dump({
+                "kick_datetime": "2026-11-11_08:20:56.413",
+                "pid": "20655",
+                "proc": "android.process.media",
+                "tag": "system_app_anr",
+            }, f)
+        detail = (
+            "Process: android.process.media\n"
+            "PID: 20655\n"
+            "Subject: %s\n"
+            '"main" prio=5 tid=1 Native\n'
+            "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+            % subject
+        )
+        trace = (
+            '"main" prio=5 tid=1 Native\n'
+            "at android.os.MessageQueue.nativePollOnce(Native method)\n"
+        )
+        with tarfile.open(os.path.join(pkg, "001-%s.tar.gz" % ts), "w:gz") as tf:
+            for name, text in (
+                ("001-%s/exp_detail.txt" % ts, detail),
+                ("001-%s/DATA_ANR_TRACES/anr_001" % ts, trace),
+            ):
+                data = text.encode()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+
+    make_pkg("2026-11-11-082056", "DEV1", "ContentProvider not responding")
+    make_pkg("2026-11-11-063836", "DEV2", "ContentProvider not responding")
+    make_pkg("2026-11-11-090000", "DEV3", "executing service com.foo/.Svc")
+    records = collect_problems(str(tmp_path))
+    assert len(records) == 3
+    counts = collections.Counter(r["CausedBy"] for r in records)
+    assert counts[("ContentProvider not responding | main=at "
+                   "android.os.MessageQueue.nativePollOnce(Native method)")] == 2
+    assert counts[("executing service com.foo/.Svc | main=at "
+                   "android.os.MessageQueue.nativePollOnce(Native method)")] == 1
+    _before, after = dedup(records)
+    assert len(after) == 2
+
+
+def test_anr_caused_by_reason_from_sys_android_log(tmp_path):
+    """exp_detail 缺失时，从 tar 内 SYS_ANDROID_LOG 的 Reason 行补 ANR 原因。"""
+    import tarfile
+    import io
+
+    ts = "2026-11-11-082056"
+    pkg = _make_package(str(tmp_path), "system-app-anr", ts,
+                        summary="类型: ANR\n")
+    with tarfile.open(os.path.join(pkg, "001-2026-11-11_08-20-56.tar.gz"),
+                      "w:gz") as tf:
+        for name, text in (
+            ("001-2026-11-11_08-20-56/SYS_ANDROID_LOG",
+             "E ActivityManager: Reason: ContentProvider not responding\n"),
+            ("001-2026-11-11_08-20-56/DATA_ANR_TRACES/anr_001",
+             '"main" prio=5 tid=1 Native\n'
+             "at android.os.MessageQueue.nativePollOnce(Native method)\n"),
+        ):
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "ContentProvider not responding | main=at "
+        "android.os.MessageQueue.nativePollOnce(Native method)")
+
+
+def test_anr_input_dispatch_reason_normalized(tmp_path):
+    """InputDispatchTimeout 去掉随机 token/MotionEvent 细节，保留稳定原因与 Activity。"""
+    pkg = _make_package(
+        str(tmp_path), "system-app-anr", "2026-11-11-090000",
+        detail_lines=[
+            "Subject: Input dispatching timed out (cb7bc62 "
+            "com.foo/.Bar is not responding. Waited 5000ms for "
+            "MotionEvent(deviceId=-1, eventTime=367832274000000, "
+            "source=TOUCHSCREEN, displayId=0, action=UP, "
+            "pointers=[0: (567.0, 1268.0)]), policyFlags=0x6b000000).",
+            "Activity: com.foo/.Bar",
+        ],
+        anr_trace='"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "Input dispatching timed out | activity=com.foo/.Bar"
+        " | main=at android.os.MessageQueue.nativePollOnce(Native method)")
+
+
+def test_anr_broadcast_reason_normalized_keeps_action_component(tmp_path):
+    """BroadcastTimeout 只保留稳定 Intent action/component，丢弃随机 flags/extra。"""
+    pkg = _make_package(
+        str(tmp_path), "system-app-anr", "2026-11-11-090001",
+        detail_lines=[
+            "Subject: Broadcast of Intent { "
+            "act=com.foo.action.REFRESH flg=0x10000010 xflg=0x4 "
+            "pkg=com.foo cmp=com.foo/.Receiver (has extras) }",
+        ],
+        anr_trace='"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "Broadcast of Intent (act=com.foo.action.REFRESH, cmp=com.foo/.Receiver)"
+        " | main=at android.os.MessageQueue.nativePollOnce(Native method)")
+
+
 def test_je_caused_by_sys_android_log(tmp_path):
     """JE：无 detail 时从 SYS_ANDROID_LOG 提取 FATAL EXCEPTION。"""
     pkg = os.path.join(str(tmp_path), VERSION, DEVICE, "JE_2026-08-12-091310")
@@ -1035,3 +1220,384 @@ def test_sr_kernel_crash_dump_report_dedup_and_distinguish(tmp_path):
     sysrq_row = by_reason["exception_panic_reason: sysrq triggered crash"]
     assert sysrq_row["sum"] == 2
     assert sysrq_row["DeviceCount"] == 2
+
+
+def _write_sibling_jank_dumpsys(root, ts, top_component, root_component,
+                                task_id="6470"):
+    import tarfile
+    import io
+
+    pkg = os.path.join(root, VERSION, DEVICE, "Jank_%s" % ts)
+    os.makedirs(pkg, exist_ok=True)
+    dumpsys = (
+        "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+        "Display #0 (activities from top to bottom):\n"
+        "  * Task{d93183 #%s type=standard A=1000:com.android.settings sz=2}\n"
+        "    topResumedActivity=ActivityRecord{1 u0 %s t%s d0}\n"
+        "    ResumedActivity: ActivityRecord{1 u0 %s t%s d0}\n"
+        "        Hist  #1: ActivityRecord{1 u0 %s t%s d0}\n"
+        "        Hist  #0: ActivityRecord{2 u0 %s t%s d0}\n"
+        % (task_id, top_component, task_id, top_component, task_id,
+           top_component, task_id, root_component, task_id)
+    )
+    with tarfile.open(os.path.join(pkg, "001-%s.tar.gz" % ts), "w:gz") as tf:
+        data = dumpsys.encode()
+        info = tarfile.TarInfo("001-%s/DUMPSYS_ACTIVITY" % ts)
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    return pkg
+
+
+def test_anr_half_dump_lifecycle_fields_from_sibling_dumpsys_split_groups(tmp_path):
+    """Half ANR 无 Activity 时从同时间戳配对 Jank 的 DUMPSYS_ACTIVITY 补生命周期字段。"""
+    from modules.dedup import dedup
+
+    base = str(tmp_path)
+    homepage = "com.android.settings/.homepage.SettingsHomepageActivity"
+    network = "com.android.settings/.Settings$NetworkProviderSettingsActivity"
+    cases = (
+        ("2026-11-11-181902", homepage, "6947"),
+        ("2026-11-11-182432", homepage, "6947"),
+        ("2026-11-12-034705", network, "6470"),
+    )
+    for ts, root_comp, task_id in cases:
+        _write_sibling_jank_dumpsys(
+            base, ts, "com.android.settings/.SubSettings", root_comp, task_id)
+        _make_package(
+            base, "data-app-anr", ts,
+            anr_trace="Subject: Half ANR dump----- dumping pid: 10630 at 1\n"
+                      "Cmd line: com.android.settings\n"
+                      '"main" prio=5 tid=1 Native\n'
+                      "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 3
+    cbs = {r["CausedBy"] for r in anr}
+    assert cbs == {
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.homepage.SettingsHomepageActivity",
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.Settings$NetworkProviderSettingsActivity",
+    }
+    _before, after = dedup(anr)
+    assert sorted(a["sum"] for a in after) == [1, 2]
+
+
+def test_anr_lifecycle_prefers_local_dumpsys_and_omits_same_root(tmp_path):
+    """包内自带 DUMPSYS_ACTIVITY 优先于配对包；根即顶层时省略 root。"""
+    base = str(tmp_path)
+    ts = "2026-11-11-010456"
+    # 配对 Jank 给出不同根，验证本地 dump 优先
+    _write_sibling_jank_dumpsys(
+        base, ts, "com.android.settings/.SubSettings",
+        "com.android.settings/.homepage.SettingsHomepageActivity", "6947")
+    pkg = _make_package(
+        base, "data-app-anr", ts,
+        anr_trace="Subject: Half ANR dump----- dumping pid: 11460 at 1\n"
+                  "Cmd line: com.android.settings\n"
+                  '"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    vpn = "com.android.settings/.Settings$VpnSettingsActivity"
+    with open(os.path.join(pkg, "DUMPSYS_ACTIVITY"), "w", encoding="utf-8") as f:
+        f.write(
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "  * Task{1 #4078 type=standard A=1000:com.android.settings sz=1}\n"
+            "    topResumedActivity=ActivityRecord{1 u0 %s t4078 d0}\n"
+            "        Hist  #0: ActivityRecord{1 u0 %s t4078 d0}\n" % (vpn, vpn)
+        )
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 1
+    assert anr[0]["CausedBy"] == (
+        "activity=com.android.settings/.Settings$VpnSettingsActivity")
+
+
+def test_anr_weak_anchor_four_way_split_via_lifecycle_anchors(tmp_path):
+    """弱锚点 half ANR：四类 Settings 页面按生命周期 activity/root 拆成 4 组；
+    相似度高的 VPN vs DataUsage 不得因 main 公共后缀误并，同 root 事件仍归并。"""
+    from modules.dedup import dedup
+
+    base = str(tmp_path)
+    cases = (
+        ("2026-11-11-010456", "com.android.settings/.Settings$VpnSettingsActivity",
+         "com.android.settings/.Settings$VpnSettingsActivity", "4078"),
+        ("2026-11-11-181331", "com.android.settings/.Settings$DataUsageSummaryActivity",
+         "com.android.settings/.Settings$DataUsageSummaryActivity", "6481"),
+        ("2026-11-11-181902", "com.android.settings/.SubSettings",
+         "com.android.settings/.homepage.SettingsHomepageActivity", "6947"),
+        ("2026-11-11-182432", "com.android.settings/.SubSettings",
+         "com.android.settings/.homepage.SettingsHomepageActivity", "6947"),
+        ("2026-11-12-034705", "com.android.settings/.SubSettings",
+         "com.android.settings/.Settings$NetworkProviderSettingsActivity", "6470"),
+    )
+    for ts, top_comp, root_comp, task_id in cases:
+        _write_sibling_jank_dumpsys(base, ts, top_comp, root_comp, task_id)
+        _make_package(
+            base, "data-app-anr", ts,
+            anr_trace="Subject: Half ANR dump----- dumping pid: 10630 at 1\n"
+                      "Cmd line: com.android.settings\n"
+                      '"main" prio=5 tid=1 Native\n'
+                      "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 5
+    assert {r["CausedBy"] for r in anr} == {
+        "activity=com.android.settings/.Settings$VpnSettingsActivity",
+        "activity=com.android.settings/.Settings$DataUsageSummaryActivity",
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.homepage.SettingsHomepageActivity",
+        "activity=com.android.settings/.SubSettings"
+        " | root=com.android.settings/.Settings$NetworkProviderSettingsActivity",
+    }
+    assert all("main=" not in r["CausedBy"] for r in anr)
+    _before, after = dedup(anr)
+    assert len(after) == 4
+    assert sorted(a["sum"] for a in after) == [1, 1, 1, 2]
+
+
+def test_anr_lifecycle_sibling_requires_same_timestamp(tmp_path):
+    """设备目录内不同时间戳 Jank 包的 DUMPSYS_ACTIVITY 不得被当作该 ANR 的生命周期。"""
+    base = str(tmp_path)
+    _write_sibling_jank_dumpsys(
+        base, "2026-11-11-010000", "com.android.settings/.SubSettings",
+        "com.android.settings/.homepage.SettingsHomepageActivity", "6947")
+    _make_package(
+        base, "data-app-anr", "2026-11-11-181902",
+        anr_trace="Subject: Half ANR dump----- dumping pid: 10630 at 1\n"
+                  "Cmd line: com.android.settings\n"
+                  '"main" prio=5 tid=1 Native\n'
+                  "at android.os.MessageQueue.nativePollOnce(Native method)\n")
+    records = collect_problems(base, {"ylog_enrich": {"enabled": False}})
+    anr = [r for r in records if r["ExpClass"] == "ANR"]
+    assert len(anr) == 1
+    assert anr[0]["CausedBy"] == (
+        "at android.os.MessageQueue.nativePollOnce(Native method)")
+
+
+def test_je_caused_by_extracts_root_causedby_frame_and_custom_exception(tmp_path):
+    """JE：优先取最后一个 Caused by 根因，并附其首个栈顶帧；自定义异常类也识别。"""
+    detail = [
+        "Process: com.foo",
+        "java.lang.RuntimeException: top-level wrapper",
+        "\tat com.foo.Top.run(Top.java:10)",
+        "Caused by: vendor.acme.MyCustomException: boom",
+        "\tat com.foo.Root.load(Root.java:99)",
+        "\tat android.app.Activity.performCreate(Activity.java:1)",
+    ]
+    pkg = _make_package(str(tmp_path), "JE", "2026-08-05-100000",
+                        detail_lines=detail, summary="类型: JE\n")
+    caused = extract_caused_by("JE", pkg)
+    assert caused == (
+        "Caused by: vendor.acme.MyCustomException: boom"
+        " | at=com.foo.Root.load(Root.java:99)")
+
+
+def test_je_same_exception_different_frames_split_by_top_frame(tmp_path):
+    """JE：同异常行但栈顶帧不同不得误并。"""
+    from modules.dedup import dedup
+
+    def make(ts, frame):
+        pkg = _make_package(str(tmp_path), "JE", ts, summary="类型: JE\n")
+        with open(os.path.join(pkg, "detail.txt"), "w", encoding="utf-8") as f:
+            f.write("Process: com.foo\n"
+                    "java.lang.NullPointerException: Attempt to invoke virtual method\n"
+                    "\tat %s\n"
+                    "\tat android.app.Activity.performCreate(Activity.java:1)\n" % frame)
+        return pkg
+
+    make("2026-08-05-100000", "com.foo.A.run(A.java:1)")
+    make("2026-08-05-110000", "com.foo.B.run(B.java:2)")
+    records = collect_problems(str(tmp_path), {"ylog_enrich": {"enabled": False}})
+    assert len(records) == 2
+    assert {r["CausedBy"] for r in records} == {
+        "java.lang.NullPointerException: Attempt to invoke virtual method"
+        " | at=com.foo.A.run(A.java:1)",
+        "java.lang.NullPointerException: Attempt to invoke virtual method"
+        " | at=com.foo.B.run(B.java:2)",
+    }
+    _before, after = dedup(records)
+    assert len(after) == 2
+
+
+def test_ne_top_frame_skips_blanks_and_keeps_library_and_symbol(tmp_path):
+    """NE：backtrace: 后跨过空行取首条 #00 pc 帧（含库/符号），不退回 signal 弱兜底。"""
+    lines = [
+        "*** *** ***",
+        "pid: 630, tid: 630, name: /vendor/bin/cam",
+        "signal 11 (SIGSEGV), code 1",
+        "backtrace:",
+    ] + [""] * 6 + [
+        "      #00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)",
+        "      #01 pc 00000000000def34  /vendor/lib64/libA.so (bar+8)",
+    ]
+    pkg = _make_package(str(tmp_path), "SYSTEM-TOMBSTONE", "2026-08-05-171914",
+                        detail_lines=lines)
+    caused = extract_caused_by("NE", pkg)
+    assert caused == (
+        "#00 pc 00000000000abc12  /vendor/lib64/libA.so (foo+12)")
+
+
+def test_swt_prefers_blocked_in_over_generic_header_and_extracts_frame(tmp_path):
+    """SWT：泛化 WATCHDOG 头行先出现时仍取具体 Blocked in，并附阻塞线程栈顶帧。"""
+    detail = [
+        "WATCHDOG KILLING SYSTEM PROCESS:",
+        "Subject: Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s",
+        "WATCHDOG KILLING SYSTEM PROCESS: Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s",
+        '"main" prio=5 tid=1 Blocked',
+        "    at com.android.server.am.AMS.awaitLocked(AMS.java:42)",
+        "    at com.android.server.am.AMS.blocked(AMS.java:99)",
+    ]
+    pkg = _make_package(str(tmp_path), "SWT", "2026-08-12-092852",
+                        detail_lines=detail, summary="类型: SWT\n")
+    caused = extract_caused_by("SWT", pkg)
+    assert caused == (
+        "Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.am.AMS.awaitLocked(AMS.java:42)")
+
+
+def test_swt_top_frame_splits_same_blocked_detail(tmp_path):
+    """SWT：同 Blocked in 阻塞详情但栈顶帧不同，CausedBy 不同且 dedup 拆组。"""
+    from modules.dedup import dedup
+
+    def make(ts, frame):
+        pkg = _make_package(str(tmp_path), "SWT", ts, summary="类型: SWT\n")
+        with open(os.path.join(pkg, "detail.txt"), "w", encoding="utf-8") as f:
+            f.write("Subject: Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s\n"
+                    '"main" prio=5 tid=1 Blocked\n'
+                    "    at %s\n" % frame)
+        return pkg
+
+    make("2026-08-12-092852", "com.android.server.am.AMS.waitA(AMS.java:10)")
+    make("2026-08-12-093852", "com.android.server.am.AMS.waitB(AMS.java:20)")
+    records = collect_problems(str(tmp_path), {"ylog_enrich": {"enabled": False}})
+    assert len(records) == 2
+    assert {r["CausedBy"] for r in records} == {
+        "Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.am.AMS.waitA(AMS.java:10)",
+        "Blocked in monitor com.android.server.am.AMS on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.am.AMS.waitB(AMS.java:20)",
+    }
+    _before, after = dedup(records)
+    assert len(after) == 2
+
+
+def test_ke_panic_prefers_kernel_panic_and_extracts_top_frame(tmp_path):
+    """KE：忽略泛化 panic 头，取 Kernel panic 原因行 + PC/内核栈顶帧。"""
+    detail = [
+        "Reboot into panic",
+        "Kernel panic - not syncing: Unable to handle kernel NULL pointer dereference at virtual address 0000000000000018",
+        "CPU: 0 PID: 123 Comm: kworker",
+        "PC is at foo_driver_probe+0x1c/0x120",
+        "Call trace:",
+        " [<ffffff8008abcd12>] foo_driver_probe+0x1c/0x120 [mymod]",
+    ]
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-092852",
+                        detail_lines=detail, summary="类型: KE\n")
+    caused = extract_caused_by("KE", pkg)
+    assert caused == (
+        "Kernel panic - not syncing: Unable to handle kernel NULL pointer dereference at virtual address 0000000000000018"
+        " | at=foo_driver_probe+0x1c/0x120")
+
+
+def test_ke_native_hang_bracket_frame_normalized(tmp_path):
+    """KE NativeHang：Call trace 首帧去绝对地址，保留符号/偏移/模块。"""
+    detail = [
+        "Native hang monitor trigger: system_server",
+        "Call trace:",
+        " [<ffffff8008abcd12>] watchdog_loop+0x20/0x100 [kernel]",
+        " [<ffffff8008abcd34>] next_frame+0x11/0x40 [kernel]",
+    ]
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-092900",
+                        detail_lines=detail, summary="类型: KE\n")
+    caused = extract_caused_by("KE", pkg)
+    assert caused == (
+        "Native hang monitor trigger: system_server"
+        " | at=watchdog_loop+0x20/0x100 [kernel]")
+
+
+def test_ke_killed_by_signal_appends_symbolic_name(tmp_path):
+    """KE killed by signal：补 SIG 符号名，避免 dedup 去数字后信号号丢失。"""
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-093000")
+    with open(os.path.join(pkg, "detail.txt"), "w", encoding="utf-8") as f:
+        f.write("kernel: foo process 1234 (system_server) killed by signal 9\n")
+    caused = extract_caused_by("KE", pkg)
+    assert caused == ("kernel: foo process 1234 (system_server) "
+                      "killed by signal 9 (SIGKILL)")
+
+
+def test_swt_native_frame_generic_watchdog_and_subject_fallback(tmp_path):
+    """SWT：native 栈帧、无 Blocked in 的泛化 WATCHDOG 头、Subject 回退分支。"""
+    pkg = _make_package(str(tmp_path), "SWT", "2026-08-12-092852",
+                        detail_lines=[
+                            "WATCHDOG KILLING SYSTEM PROCESS:",
+                            "Subject: Blocked in handler on main thread (main) for 60s",
+                            "native: #00 pc 00000000000abc12 /system/lib64/libwatchdog.so (Watchdog.run+12)",
+                        ])
+    assert extract_caused_by("SWT", pkg) == (
+        "Blocked in handler on main thread (main) for 60s"
+        " | at=native: #00 pc 00000000000abc12 /system/lib64/libwatchdog.so (Watchdog.run+12)")
+
+    pkg2 = _make_package(str(tmp_path), "SWT", "2026-08-12-093000",
+                         detail_lines=["WATCHDOG KILLING SYSTEM PROCESS: no blocked detail"])
+    assert extract_caused_by("SWT", pkg2) == (
+        "WATCHDOG KILLING SYSTEM PROCESS: no blocked detail")
+
+    pkg3 = _make_package(str(tmp_path), "SWT", "2026-08-12-093100",
+                         detail_lines=[
+                             "Subject: Searching for system_server_watchdog",
+                             "    at com.foo.fallback.Frame.run(Frame.java:1)",
+                         ])
+    assert extract_caused_by("SWT", pkg3) == (
+        "Subject: Searching for system_server_watchdog"
+        " | at=com.foo.fallback.Frame.run(Frame.java:1)")
+
+
+def test_ne_top_frame_fallback_nonframe_and_signal_lines(tmp_path):
+    """NE：无合法 #pc 帧时保留首行兜底；无 backtrace 时 signal 行兜底。"""
+    pkg = _make_package(str(tmp_path), "SYSTEM-TOMBSTONE", "2026-08-05-171914",
+                        detail_lines=["backtrace:", "non-frame fallback line"])
+    assert extract_caused_by("NE", pkg) == "non-frame fallback line"
+
+    pkg2 = _make_package(str(tmp_path), "SYSTEM-TOMBSTONE", "2026-08-05-171915",
+                         detail_lines=["signal 11 (SIGSEGV), code 1"])
+    assert extract_caused_by("NE", pkg2) == "signal 11 (SIGSEGV), code 1"
+
+
+def test_ke_frame_variants_panic_fallback_and_cause_boundary(tmp_path):
+    """KE：泛化 panic 兜底、下一个 cause 截断、pc:、native #pc、Call trace 裸符号。"""
+    cases = (
+        ("2026-08-12-094000", [
+            "boot panic noted",
+            "PC is at foo+0x1/0x2",
+        ], "boot panic noted | at=foo+0x1/0x2"),
+        ("2026-08-12-094100", [
+            "Kernel panic - not syncing: first",
+            "Kernel panic - not syncing: second",
+            "PC is at late+0x1/0x2",
+        ], "Kernel panic - not syncing: first"),
+        ("2026-08-12-094200", [
+            "Kernel panic - not syncing: pc variant",
+            "",
+            "pc : pc_frame+0x10/0x20",
+        ], "Kernel panic - not syncing: pc variant | at=pc_frame+0x10/0x20"),
+        ("2026-08-12-094300", [
+            "Native hang monitor trigger: system_server",
+            "#00 pc 00000000000abc12 /vendor/lib64/libfoo.so (foo+12)",
+        ], "Native hang monitor trigger: system_server | at=#00 pc 00000000000abc12 /vendor/lib64/libfoo.so (foo+12)"),
+        ("2026-08-12-094400", [
+            "Native hang monitor trigger: system_server",
+            "Call trace:",
+            " next_frame+0x11/0x40 [mymod]",
+        ], "Native hang monitor trigger: system_server | at=next_frame+0x11/0x40 [mymod]"),
+    )
+    for ts, lines, expected in cases:
+        pkg = _make_package(str(tmp_path), "KE", ts, detail_lines=lines)
+        assert extract_caused_by("KE", pkg) == expected
+
+
+def test_ke_unknown_signal_number_keeps_raw_line(tmp_path):
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-094500",
+                        detail_lines=["killed by signal 99"])
+    assert extract_caused_by("KE", pkg) == "killed by signal 99"

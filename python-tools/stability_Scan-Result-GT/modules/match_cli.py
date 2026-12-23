@@ -50,12 +50,16 @@ def validate_request(req):
             raise InputError(where + " 必须是对象")
         for key in ("issue_id", "exp_class", "package", "caused_by"):
             _require_str(e, key, where)
+        if "exp_type" in e and not isinstance(e["exp_type"], str):
+            raise InputError(where + ".exp_type 必须是字符串")
     for i, r in enumerate(rows):
         where = "rows[{}]".format(i)
         if not isinstance(r, dict):
             raise InputError(where + " 必须是对象")
         for key in ("ref", "exp_class", "package", "caused_by"):
             _require_str(r, key, where)
+        if "exp_type" in r and not isinstance(r["exp_type"], str):
+            raise InputError(where + ".exp_type 必须是字符串")
         if "path" in r and not isinstance(r["path"], str):
             raise InputError(where + ".path 必须是字符串")
         if r["ref"] in seen:

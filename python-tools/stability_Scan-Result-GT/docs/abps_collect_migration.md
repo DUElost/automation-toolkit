@@ -24,7 +24,16 @@
 | **优先级** | P0=直接影响去重；P1=补全提取成功率；P2=仅丰富 Detail |
 | **状态** | 已实现 / 已实现（Detail）/ 已实现（ylog_enrich）/ 未实现 / 不建议迁入 |
 
-**去重前置条件不变**：`ExpClass + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`）。
+**去重前置条件**：`ExpClass + ExpType + Package` 相同后，才比较 `CausedBy`（见 `dedup.py`；缺省 `ExpType` 视为空子类型，不交叉归并）。
+
+### 去重键 v2 与版本迁移（RULE_VERSION=2）
+
+- **统一使用当前键**：前置键为 `(ExpClass, ExpType, Package)`；同 `ExpClass`/`Package` 但不同 `ExpType` 不再比较/归并，不做跨 `ExpType` 的兼容放行。
+- **缺省 `ExpType`**：视为空子类型；空子类型之间可比较，但不与带具体 `ExpType` 的行匹配（混用旧/新数据时宁可拆组，不恢复跨类型误并）。
+- **`*_org.xls`（`-merge_files_list`）**：标准 15 列旧表已含 `ExpType`，直接按 v2 生效；缺 `ExpType` 列/值的旧表保留列解析兼容，但只落入空子类型桶。
+- **`-match_issues` 请求**：`schema_version: 1.0` 不变；`existing` / `rows` 的 `exp_type` 为可选字段（旧调用方无需改 schema 即可运行），但建议全部显式携带；缺省值按空子类型参与 v2 严格比较。结果含 `meta.rule.version=2`、`params.key_fields` 含 `exp_type`。
+- **`*_members.json`**：schema 版本保持 `1.0`；`rows[].signature` 与 `groups[].representative_signature` 以 additive 方式新增 `exp_type`，旧消费方应忽略未知字段。
+- **`*_summary.json`**：`meta.rule.version` 为 `2`，`params_sha256` 随规则参数变化；新旧规则计数不可直接对比（此前被跨 `ExpType` 误并的组会拆开）。
 
 **uniview 聚合包内日志文件映射**（ABPS `log_type` → tar 内路径）：
 
@@ -56,7 +65,7 @@
 | VendorInterfaceIncompatible | — | `Vendor interface is incompatible` | JE/NE | extraTag | 未做 | P2 | 未实现 |
 | NativeHang | — | `Native hang monitor trigger` | KE | CausedBy | KE 分支优先于泛 `panic` | P1 | 已实现 |
 
-**已实现（ANR）**：main 线程 `at` 顶帧 → CausedBy；`Subject:` 兜底。  
+**已实现（ANR）**：`Subject:` / `Reason:` / `am_anr` 明确原因规范化（InputDispatch/Broadcast 去动态 token/坐标/flag）→ CausedBy（含 `activity=`、`root=`、`main=` 锚点）；half ANR 无明确原因时从 `DUMPSYS_ACTIVITY`（事件包内，或同设备同时间戳配对 Jank 包）提取 `activity=`/`root=` 生命周期字段替代 main 栈顶帧，缺省回退 main 栈顶帧 / `Subject:`。
 **已实现（SWT）**：`Blocked in` / `WATCHDOG KILLING` / `watchdog: Blocked in` → CausedBy。
 
 ---
@@ -110,30 +119,37 @@
 ### ANR
 
 ```
-1. anr_trace.txt → main 线程首条 at/# 行          [已实现] → CausedBy
-2. tar DATA_ANR_TRACES/*                         [已实现] → 同 1
-3. detail.txt → Subject:                          [已实现] → CausedBy 兜底
-4. SYS_ANDROID_LOG → 7 种子类型关键字             [已实现] → Detail（ANR子类型，非 extraTag）
-5. 无 → 空 → 同秒双写 / MTK 随机串                 [已实现]
+1. detail/exp_detail → Subject: 或 Reason: / am_anr reason  [已实现] → CausedBy 主原因
+   （非 "Half ANR dump" 的明确原因，附 activity= 与 main= 栈顶帧；缺明确原因则回退）
+2. DUMPSYS_ACTIVITY（事件包内；缺省取同设备同时间戳配对 Jank 包）
+   → topResumedActivity/ResumedActivity + Hist #0     [已实现] → activity= / root= 生命周期字段
+3. anr_trace.txt / tar DATA_ANR_TRACES/* → main 线程首条 at/# 行  [已实现] → main 锚点 / 兜底 CausedBy
+4. SYS_ANDROID_LOG → Reason:/am_anr reason            [已实现] → CausedBy 兜底
+5. SYS_ANDROID_LOG → 7 种子类型关键字                 [已实现] → Detail（ANR子类型，非 extraTag）
+6. 无 → 空 → 同秒双写 / MTK 随机串                     [已实现]
 ```
 
 ### JE
 
 ```
-1. detail.txt → Caused by:                        [已实现] → CausedBy
-2. detail.txt → xxxException 行                   [已实现] → CausedBy
+1. detail.txt → Caused by:                        [已实现] → CausedBy（取最后一个根因 + 首个 at 栈顶帧，输出 `| at=`）
+2. detail.txt → xxxException/Error 行（含自定义类） [已实现] → CausedBy（附首个 at 栈顶帧）
 3. exp_detail / SYS_ANDROID_LOG → FATAL EXCEPTION [已实现] → CausedBy
 4. SYS_ANDROID_LOG / events → am_crash: 解析      [已实现] → CausedBy 兜底
 ```
 
+去重：JE 的 CausedBy 含 `| at=` 时，dedup 按「清洗后异常行 + 栈顶帧」精确匹配（同帧行号差异清洗等价，异帧拆组）[已实现]。
+
 ### NE（含 FATAL.NE / native_crash / SYSTEM_TOMBSTONE）
 
 ```
-1. detail.txt / tombstone.txt → backtrace #00 pc   [已实现] → CausedBy
+1. detail.txt / tombstone.txt → backtrace 后首条 `#NN pc` 栈顶帧  [已实现] → CausedBy（含 pc + 库 + 符号）
 2. tar DATA_TOMBSTONES/tombstone_*（多份按 pid/时间匹配）[已实现] → CausedBy
 3. signal 行                                      [已实现] → CausedBy 弱兜底
 4. Package：tombstone Cmdline 优先于 unievent proc [已实现]
-5. FATAL.NE：uniview 源目录 / summary 场景 FATAL  [已实现] → ExpClass=FATAL.NE（去重仍走 NE 族 pc 指纹）
+5. FATAL.NE：uniview 源目录 / summary 场景 FATAL  [已实现] → ExpClass=FATAL.NE（去重仍走 NE 族栈顶帧指纹）
+
+去重：NE 栈顶帧指纹 = pc + 库 basename + 符号名（符号偏移/行号不计），同帧才合并；同 pc 不同库/符号不并 [已实现]。
 ```
 
 > `config.json`：`FATAL.NE` → ExpClass `FATAL.NE`（逻辑族 `NE`，与 ABPS nativecrash 提取链一致）。
@@ -141,20 +157,25 @@
 ### SWT
 
 ```
-1. detail.txt → Blocked in / Subject:            [已实现] → CausedBy
-2. exp_detail.txt → Blocked in / WATCHDOG       [已实现] → CausedBy
-3. SYS_ANDROID_LOG → Blocked in / watchdog:       [已实现] → CausedBy
+1. detail.txt → Blocked in（优先于泛化 WATCHDOG 头）+ 首个栈顶帧  [已实现] → CausedBy（`Blocked in ... | at=<栈顶帧>`）
+2. exp_detail.txt → Blocked in / WATCHDOG       [已实现] → CausedBy（含栈顶帧）
+3. SYS_ANDROID_LOG → Blocked in / watchdog:       [已实现] → CausedBy（含栈顶帧）
 4. keywords AndroidWdg → watchdog: Blocked in     [已实现] → CausedBy
 5. half（WAITED_HALF）→ Detail 说明               [已实现]；CausedBy 空 → 随机串不合并
-6. ylog/fwreboot/android.log（时间窗）            [已实现（ylog_enrich）]
+6. ylog/fwreboot/android.log（时间窗）：Blocked in 后首个 Watchdog 栈帧进入 CausedBy [已实现（ylog_enrich）]
 ```
+
+去重：SWT CausedBy 含 `| at=` 时按清洗后的阻塞详情+栈顶帧精确匹配（秒数数字清洗等价，异帧拆组）[已实现]。
 
 ### KE
 
 ```
-1. detail / SYS_KERNEL_LOG → panic 行             [已实现] → CausedBy
-2. dump_report.txt → Native hang monitor trigger  [已实现] → CausedBy
-3. killed by signal 弱兜底                        [已实现]
+1. detail / SYS_KERNEL_LOG → Kernel panic 原因行（优先）/ panic 行 [已实现] → CausedBy（+ 首个内核栈顶帧 `| at=`）
+2. dump_report.txt → Native hang monitor trigger  [已实现] → CausedBy（+ Call trace 首帧去绝对地址）
+3. killed by signal 弱兜底（附 SIG 符号名）       [已实现]
+4. ylog_enrich（fwreboot/kernel.log）：cause 后的 `PC is at`/Call trace 栈帧进入 CausedBy [已实现]
+
+去重：KE CausedBy 含 `| at=` 时按清洗后原因行+栈顶帧精确匹配；`killed by signal` 附 `SIG...` 符号名，避免数字清洗后信号号丢失 [已实现]。
 ```
 
 ### SR / Assert / WCN
@@ -172,7 +193,7 @@ CurProcess → appname 组件（pkg/.Activity）            [已实现]
 CausedBy   → <event_name>[ | id=<event_id>][ | component=<pkg/.Activity>][ | root=<Task根>]  [已实现]
              root 取自已有 DUMPSYS_ACTIVITY 的 Task Hist #0（不含 task id）  [已实现]
              缺省段省略；无身份才走 "Jank | <component|package>" / 随机兜底  [已实现]
-去重前置   → ExpClass=Jank + Package 相同后比 CausedBy（直接以 CausedBy 输出为比较文本）
+去重前置   → ExpClass=Jank + ExpType + Package 相同后比 CausedBy（直接以 CausedBy 输出为比较文本）
 ```
 
 ---
@@ -229,6 +250,6 @@ CausedBy   → <event_name>[ | id=<event_id>][ | component=<pkg/.Activity>][ | r
 | `signal` / `backtrace #00` | `CausedBy`（NE） |
 | `process` / `pid` | `Package` / Detail 头 |
 | `keyline` | 并入 `CausedBy` 或 Detail Backtrace |
-| 故障树 `signal11` | 近似 NE CausedBy，但缺 pc 库名，**不能替代** pc 指纹 |
+| 故障树 `signal11` | 近似 NE CausedBy，但缺 pc 与库名，**不能替代** NE 栈顶帧指纹 |
 | `UniviewAndroidWdg` | 对应 SWT；落到 `Blocked in` 文本才有去重意义 |
 | ABPS HTML 报告全文 | **不生成**；见 MTK 格式 Excel `Detail` 列 |

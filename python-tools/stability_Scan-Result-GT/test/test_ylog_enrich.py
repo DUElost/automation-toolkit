@@ -188,4 +188,75 @@ def test_collect_je_and_anr_from_sidecar_dropbox_and_crash_logcat(tmp_path):
     by_pkg = {os.path.basename(os.path.dirname(r["Path"]) if os.path.isfile(r["Path"]) else r["Path"]): r for r in records}
     assert by_pkg["JE.103000004-2026-12-19-061458"]["CausedBy"].startswith("java.lang.NullPointerException:")
     assert by_pkg["JE.103000004-2026-12-19-061510"]["CausedBy"].startswith("android.app.ForegroundServiceStartNotAllowedException:")
-    assert by_pkg["ANR.103000005-2026-12-18-043218"]["CausedBy"] == "at android.os.MessageQueue.nativePollOnce(Native method)"
+    assert by_pkg["ANR.103000005-2026-12-18-043218"]["CausedBy"] == (
+        "Input dispatching timed out | main=at "
+        "android.os.MessageQueue.nativePollOnce(Native method)")
+
+
+def test_ylog_swt_captures_top_frame_after_blocked_in(tmp_path):
+    """SWT ylog：Blocked in 后的 Watchdog 栈顶帧需进入 CausedBy。"""
+    pkg = os.path.join(str(tmp_path), VERSION, DEVICE, "SWT_2026-08-12-092852")
+    os.makedirs(pkg, exist_ok=True)
+    ylog_fw = os.path.join(str(tmp_path), VERSION, DEVICE, "ylog", "fwreboot", "001")
+    os.makedirs(ylog_fw, exist_ok=True)
+    with open(os.path.join(ylog_fw, "android.log"), "w", encoding="utf-8") as f:
+        f.write(
+            "08-12 09:28:40.413  1568  1857 I watchdog: Blocked in monitor "
+            "com.android.server.am.UFwActivityManagerServiceImpl "
+            "on monitor thread (watchdog.monitor) for 105s\n"
+            "08-12 09:28:40.414  1568  1857 I Watchdog:     at "
+            "com.android.server.Watchdog.run(Watchdog.java:123)\n"
+        )
+    config = {"ylog_enrich": {"enabled": True, "window_seconds": 120}}
+    records = collect_problems(str(tmp_path), config)
+    assert len(records) == 1
+    r = records[0]
+    assert r["CausedBy"] == (
+        "Blocked in monitor com.android.server.am.UFwActivityManagerServiceImpl "
+        "on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.Watchdog.run(Watchdog.java:123)")
+
+
+def test_ylog_ke_panic_captures_pc_stack_frame(tmp_path):
+    """KE ylog：Kernel panic 后的 PC is at 栈顶帧进入 CausedBy。"""
+    pkg = os.path.join(str(tmp_path), VERSION, DEVICE, "KE_2026-08-12-092852")
+    os.makedirs(pkg, exist_ok=True)
+    ylog_fw = os.path.join(str(tmp_path), VERSION, DEVICE, "ylog", "fwreboot", "001")
+    os.makedirs(ylog_fw, exist_ok=True)
+    with open(os.path.join(ylog_fw, "kernel.log"), "w", encoding="utf-8") as f:
+        f.write(
+            "08-12 09:28:40.413  0  0 E kernel: Kernel panic - not syncing: oops\n"
+            "08-12 09:28:40.414  0  0 I kernel: PC is at foo_driver_probe+0x1c/0x120\n"
+        )
+    config = {"ylog_enrich": {"enabled": True, "window_seconds": 120}}
+    records = collect_problems(str(tmp_path), config)
+    assert len(records) == 1
+    r = records[0]
+    assert r["ExpClass"] == "KE"
+    assert r["CausedBy"] == (
+        "Kernel panic - not syncing: oops"
+        " | at=foo_driver_probe+0x1c/0x120")
+
+
+def test_ylog_zip_swt_captures_blocked_top_frame(tmp_path):
+    """YLOG-ZIP 通道：SWT Blocked in 后栈顶帧进入 CausedBy。"""
+    pkg = tmp_path / VERSION / DEVICE / "SWT_2026-12-16-220451"
+    pkg.mkdir(parents=True)
+    ylog_dir = tmp_path / VERSION / DEVICE / "ylog"
+    ylog_dir.mkdir(parents=True)
+    _make_ylog_zip(
+        ylog_dir / "000-1216_123734--1217_010950_poweron.ylog",
+        android_text=(
+            "M000001  12-16 22:04:51.087  1018  1547 W watchdog: Blocked in monitor "
+            "com.android.server.wm.Foo on monitor thread (watchdog.monitor) for 105s\n"
+            "M000002  12-16 22:04:51.100  1018  1547 W Watchdog:     at "
+            "com.android.server.wm.Foo.run(Foo.java:12)\n"
+        ),
+    )
+    config = {"ylog_enrich": {"enabled": True, "window_seconds": 120}}
+    records = collect_problems(str(tmp_path), config)
+    assert len(records) == 1
+    r = records[0]
+    assert r["CausedBy"] == (
+        "Blocked in monitor com.android.server.wm.Foo on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.wm.Foo.run(Foo.java:12)")

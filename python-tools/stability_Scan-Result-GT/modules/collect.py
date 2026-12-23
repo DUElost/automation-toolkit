@@ -829,17 +829,18 @@ _JANK_TASK_HEADER_RE = re.compile(r"^\s*\* Task\{.*#(\d+)\b")
 _JANK_TASK_HIST_RE = re.compile(r"^\s*Hist\s+#(\d+):\s*ActivityRecord\{(.*)\}")
 _JANK_TASK_TOP_RESUMED_RE = re.compile(r"^\s*topResumedActivity=(ActivityRecord\{.*\})")
 _JANK_APPNAME_TASK_RE = re.compile(r"\bt(\d+)\b")
+_ACTIVITY_TOP_RECORD_RES = (
+    re.compile(r"\btopResumedActivity=\s*(ActivityRecord\{[^}]+\})"),
+    re.compile(r"\bResumedActivity:\s*(ActivityRecord\{[^}]+\})"),
+    re.compile(r"\bmResumedActivity[:=]\s*(ActivityRecord\{[^}]+\})"),
+    re.compile(r"\bmFocusedApp=\s*(ActivityRecord\{[^}]+\})"),
+)
+_ANR_PKG_TS_RE = re.compile(r"[_-](\d{4}-\d{2}-\d{2}-\d{6})$")
 
 
-def _extract_jank_task_root(package_dir, component, appname=""):
-    """从已有 ``DUMPSYS_ACTIVITY`` 提取顶层子 Activity（.SubSettings）所在 Task 的根 Activity。
-
-    仅使用事件包内已有 dump；输出归一化 ``pkg/.Activity``，不携带 task id 等运行时字段。
-    """
-    if not component:
-        return ""
-    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
-    if not lines:
+def _extract_task_root_from_dumpsys_lines(lines, component, appname=""):
+    """从 ACTIVITY MANAGER dump 行提取顶层子 Activity 所在 Task 的根 Activity。"""
+    if not component or not lines:
         return ""
     # dumpsys activity 前置的 Task 层级树也含 * Task{...}，优先只看 ACTIVITY MANAGER 段
     start = 0
@@ -887,6 +888,73 @@ def _extract_jank_task_root(package_dir, component, appname=""):
         if root:
             return root
     return ""
+
+
+def _extract_jank_task_root(package_dir, component, appname=""):
+    """从已有 ``DUMPSYS_ACTIVITY`` 提取顶层子 Activity（.SubSettings）所在 Task 的根 Activity。
+
+    仅使用事件包内已有 dump；输出归一化 ``pkg/.Activity``，不携带 task id 等运行时字段。
+    """
+    if not component:
+        return ""
+    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
+    return _extract_task_root_from_dumpsys_lines(lines, component, appname)
+
+
+def _anr_lifecycle_from_dumpsys_lines(lines):
+    """从 Activity/Task dump 行提取 (顶层 Activity 组件, 所在 Task 根组件)。
+
+    输出归一化 ``pkg/.Activity``，不含 task id 等运行时字段；缺 dump/身份返回空串。
+    """
+    if not lines:
+        return "", ""
+    top_record = ""
+    for rx in _ACTIVITY_TOP_RECORD_RES:
+        for raw in lines:
+            m = rx.search(raw or "")
+            if m:
+                top_record = m.group(1)
+                break
+        if top_record:
+            break
+    if not top_record:
+        return "", ""
+    _pkg, comp = _parse_appname_identity(top_record)
+    if not comp:
+        return "", ""
+    root = _extract_task_root_from_dumpsys_lines(lines, comp, top_record)
+    return comp, root
+
+
+def _anr_lifecycle_dumpsys_lines(package_dir):
+    """读取 ANR 生命周期 dump 行：优先事件包内，其次同时间戳配对 Jank 包。
+
+    Half ANR（data-app-anr/system-app-anr）仅落 anr_trace.txt 时，同设备同时间戳的
+    Jank 事件包通常含完整 DUMPSYS_ACTIVITY，可补 Activity/Task 生命周期字段。
+    """
+    if not package_dir:
+        return []
+    lines = _read_uniview_basename(package_dir, "DUMPSYS_ACTIVITY")
+    if lines:
+        return lines
+    base = os.path.basename(os.path.normpath(package_dir))
+    m = _ANR_PKG_TS_RE.search(base)
+    if not m:
+        return []
+    ts = m.group(1)
+    device_dir = os.path.dirname(os.path.normpath(package_dir))
+    if not os.path.isdir(device_dir):
+        return []
+    for name in sorted(os.listdir(device_dir)):
+        if not name.startswith("Jank") or not name.endswith(ts):
+            continue
+        cand = os.path.join(device_dir, name)
+        if not os.path.isdir(cand) or os.path.abspath(cand) == os.path.abspath(package_dir):
+            continue
+        lines = _read_uniview_basename(cand, "DUMPSYS_ACTIVITY")
+        if lines:
+            return lines
+    return []
 
 
 def _extract_caused_by_jank(package_dir, ev=None, exp_detail=None, package=""):
@@ -979,26 +1047,70 @@ def _truncate(text, limit=4000):
     return text
 
 
-def _extract_caused_by_swt(lines):
-    """SWT CausedBy：Blocked in / WATCHDOG KILLING / watchdog: Blocked in。
+_SWT_JAVA_FRAME_RE = re.compile(
+    r"(?:^|\s)at\s+((?:[A-Za-z_$][\w$]*\.)+[A-Za-z_$][\w$]*\([^)]*\))"
+)
+_SWT_NATIVE_FRAME_RE = re.compile(r"((?:native:\s*)?#\d+\s+pc\s+[0-9a-fA-Fx]+.*)")
 
-    无阻塞详情时返回 ''，走 MTK 兜底（各自保留）。
+
+def _swt_top_frame_from_lines(lines, start_idx, blocked_text=""):
+    """SWT 阻塞现场栈顶帧：从 Blocked in 行后取首个 Java/native 栈帧。"""
+    if not lines or start_idx < 0:
+        return ""
+    for j in range(start_idx + 1, min(start_idx + 201, len(lines))):
+        s = lines[j].strip()
+        if not s:
+            continue
+        if "Blocked in" in s:
+            pos = s.find("Blocked in")
+            if not blocked_text or s[pos:] != blocked_text:
+                break
+        m = _SWT_JAVA_FRAME_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _SWT_NATIVE_FRAME_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+    return ""
+
+
+def _extract_caused_by_swt(lines):
+    """SWT CausedBy：优先 Blocked in 阻塞详情 + 阻塞线程栈顶帧（``| at=``）。
+
+    优先取具体 ``Blocked in`` 行（含 logcat/watchdog 前缀归一化）；无 Blocked in
+    时才回退泛化 ``WATCHDOG KILLING SYSTEM PROCESS`` 行；无阻塞详情时返回 ''，
+    走 MTK 兜底（各自保留）。
     """
-    for line in lines:
-        if "WATCHDOG KILLING SYSTEM PROCESS" in line:
-            return line.strip()[:600]
-    for line in lines:
-        if "Blocked in" in line:
-            s = line.strip()
-            m = re.search(r"watchdog:\s*(Blocked in.+)", s, re.IGNORECASE)
-            if m:
-                return m.group(1)[:600]
-            if s.startswith("Subject:"):
-                s = s[len("Subject:"):].strip()
+    blocked_text = ""
+    blocked_idx = -1
+    for idx, raw in enumerate(lines or ()):
+        s = (raw or "").strip()
+        if not s:
+            continue
+        pos = s.find("Blocked in")
+        if pos >= 0:
+            blocked_text = s[pos:]
+            blocked_idx = idx
+            break
+    if blocked_idx < 0:
+        for idx, raw in enumerate(lines or ()):
+            s = (raw or "").strip()
+            if "WATCHDOG KILLING SYSTEM PROCESS" in s:
+                blocked_text = s
+                blocked_idx = idx
+                break
+    if blocked_idx >= 0:
+        frame = _swt_top_frame_from_lines(lines, blocked_idx, blocked_text)
+        if frame:
+            blocked_text = "%s | at=%s" % (blocked_text, frame)
+        return blocked_text[:600]
+    for idx, raw in enumerate(lines or ()):
+        s = (raw or "").strip()
+        if s.startswith("Subject:"):
+            frame = _swt_top_frame_from_lines(lines, idx)
+            if frame:
+                s = "%s | at=%s" % (s, frame)
             return s[:600]
-    for line in lines:
-        if line.strip().startswith("Subject:"):
-            return line.strip()[:600]
     return ""
 
 
@@ -1168,6 +1280,10 @@ _ANDROID_RUNTIME_PREFIX_RE = re.compile(r"AndroidRuntime\s*:\s*(.*)$")
 _JAVA_EXC_CLASS_RE = re.compile(
     r"^\s*(?:[a-zA-Z0-9_.$]+)?(?:Exception|Error)(?::|\s|$)"
 )
+_JE_EXC_LINE_RE = re.compile(
+    r"^(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*(?:Exception|Error)(?:\$[\w$]+)?(?::.*|\s.*|)$"
+)
+_JE_AT_FRAME_RE = re.compile(r"^at\s+(.+)$")
 
 
 def _strip_logcat_android_runtime(line):
@@ -1179,48 +1295,166 @@ def _strip_logcat_android_runtime(line):
 
 
 def _je_caused_by_from_lines(lines):
-    """JE CausedBy：Caused by / Java 异常行 / FATAL EXCEPTION / am_crash 异常类。
+    """JE CausedBy：Caused by / Java 异常行 + 首个栈顶帧 / FATAL EXCEPTION / am_crash。
 
     兼容纯 dropbox 文本（无 logcat 前缀）以及 logcat / crash_logcat / ylog
     （带 ``E AndroidRuntime: `` 前缀）：优先取具体 ``Caused by:`` 或异常类名行，
-    避免被 ``E AndroidRuntime: FATAL EXCEPTION: main`` 抢先匹配而丢失真正异常类。
+    避免被 ``E AndroidRuntime: FATAL EXCEPTION: main`` 抢先匹配而丢失真正异常类；
+    并附加该异常行后的首个 ``at ...`` 栈顶帧，输出 ``<异常行> | at=<帧>``。
     """
-    caused_by_lines = []
-    exc_lines = []
-    fatal_lines = []
+    caused_by_entries = []
+    exc_entries = []
+    fatal_entries = []
+    current = None
     for raw in lines:
-        s = _strip_logcat_android_runtime(raw)
+        s = _strip_logcat_android_runtime(raw).strip()
         if not s:
             continue
-        if s.startswith("Caused by:"):
-            caused_by_lines.append(s)
-        elif "Caused by:" in s:
-            caused_by_lines.append(s[s.index("Caused by:"):].strip())
-        elif re.match(r"^(android\.|java\.|javax\.|kotlin\.|com\.|org\.|dalvik\.|androidx\.)\S*(Exception|Error)\b", s):
-            exc_lines.append(s)
-        elif s.startswith("FATAL EXCEPTION"):
-            fatal_lines.append(s)
-    if caused_by_lines:
-        return caused_by_lines[-1][:200]
-    if exc_lines:
-        return exc_lines[0][:200]
-    if fatal_lines:
-        return fatal_lines[0][:200]
+        if "Caused by:" in s:
+            text = s if s.startswith("Caused by:") else s[s.index("Caused by:"):].strip()
+            current = {"text": text, "frame": ""}
+            caused_by_entries.append(current)
+            continue
+        if _JE_EXC_LINE_RE.match(s):
+            current = {"text": s, "frame": ""}
+            exc_entries.append(current)
+            continue
+        if s.startswith("FATAL EXCEPTION"):
+            current = {"text": s, "frame": ""}
+            fatal_entries.append(current)
+            continue
+        if current is not None and not current["frame"]:
+            m = _JE_AT_FRAME_RE.match(s)
+            if m:
+                current["frame"] = m.group(1).strip()[:160]
+                current = None
+    entry = None
+    if caused_by_entries:
+        entry = caused_by_entries[-1]
+    elif exc_entries:
+        entry = exc_entries[0]
+    elif fatal_entries:
+        entry = fatal_entries[0]
+    if entry is not None:
+        text = entry["text"]
+        if entry["frame"]:
+            text = "%s | at=%s" % (text, entry["frame"])
+        return text[:300]
     return _je_caused_by_from_am_crash_lines(lines)
 
 
+_KE_SIGNAL_NAMES = {
+    1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP",
+    6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE", 9: "SIGKILL", 10: "SIGUSR1",
+    11: "SIGSEGV", 12: "SIGUSR2", 13: "SIGPIPE", 14: "SIGALRM", 15: "SIGTERM",
+    16: "SIGSTKFLT", 17: "SIGCHLD", 18: "SIGCONT", 19: "SIGSTOP", 20: "SIGTSTP",
+    21: "SIGTTIN", 22: "SIGTTOU", 23: "SIGURG", 24: "SIGXCPU", 25: "SIGXFSZ",
+    26: "SIGVTALRM", 27: "SIGPROF", 28: "SIGWINCH", 29: "SIGIO", 30: "SIGPWR",
+    31: "SIGSYS",
+}
+_KE_BRACKET_FRAME_RE = re.compile(r"\[\s*<[0-9a-fA-Fx]+>\s*\]\s*(.+)$")
+_KE_PC_IS_RE = re.compile(r"\bPC is at\s+(.+)$", re.I)
+_KE_PC_LINE_RE = re.compile(r"\bpc\s*[:=]\s*(.+)$", re.I)
+_KE_NATIVE_FRAME_RE = re.compile(r"#\d+\s+pc\s+[0-9a-fA-Fx]+.*", re.I)
+_KE_CALL_SYMBOL_RE = re.compile(
+    r"(\b[A-Za-z_][\w.$]*\+0x[0-9a-fA-F]+(?:/0x[0-9a-fA-F]+)?(?:\s*\[[^\]]+\])?)")
+
+
+def _normalize_ke_signal_line(line):
+    def repl(m):
+        num = int(m.group(1))
+        name = _KE_SIGNAL_NAMES.get(num)
+        if name:
+            return "killed by signal %d (%s)" % (num, name)
+        return m.group(0)
+    return re.sub(r"killed by signal\s+(\d+)\b", repl, line, flags=re.I)
+
+
+def _ke_top_frame_from_lines(lines, start_idx):
+    """KE 栈顶帧：cause 行后首个内核栈帧（去绝对地址，保留符号/偏移/模块）。"""
+    if not lines or start_idx < 0:
+        return ""
+    in_call_trace = False
+    for j in range(start_idx + 1, min(start_idx + 161, len(lines))):
+        s = (lines[j] or "").strip()
+        if not s:
+            continue
+        if re.search(
+                r"\b(?:Kernel panic\b|Native hang monitor trigger\b)", s, re.I):
+            break
+        if re.search(r"\bCall trace:\s*$", s, re.I):
+            in_call_trace = True
+            continue
+        m = _KE_BRACKET_FRAME_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _KE_PC_IS_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _KE_PC_LINE_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _KE_NATIVE_FRAME_RE.search(s)
+        if m:
+            return m.group(0).strip()[:160]
+        if in_call_trace:
+            m = _KE_CALL_SYMBOL_RE.search(s)
+            if m:
+                return m.group(1).strip()[:160]
+    return ""
+
+
 def _ke_caused_by_from_lines(lines, rules=None):
-    """KE CausedBy：NativeHang 优先，其次 panic，最后 killed by signal（ABPS kernelcommon）。"""
+    """KE CausedBy：NativeHang 优先，其次 panic，最后 killed by signal（ABPS kernelcommon）。
+
+    panic 优先具体 ``Kernel panic`` 行；cause 后首个内核栈帧输出 ``| at=<栈顶帧>``。
+    ``killed by signal <N>`` 附标准信号符号名，避免 dedup 去数字后串号误并。
+    """
     ke_rules = (rules or get_active_rules()).get("KE", {})
     patterns = ke_rules.get("patterns", [
         "Native hang monitor trigger", "panic", "killed by signal"])
+    lines = list(lines or ())
     for pat in patterns:
-        for line in lines:
-            if pat == "panic":
-                if "panic" in line.lower():
-                    return line.strip()[:200]
-            elif pat in line:
-                return line.strip()[:200]
+        if pat == "panic":
+            idx = -1
+            for i, line in enumerate(lines):
+                if re.search(r"\bKernel panic\b", line or "", re.I):
+                    idx = i
+                    break
+            if idx < 0:
+                for i, line in enumerate(lines):
+                    if "panic" in (line or "").lower():
+                        idx = i
+                        break
+            if idx < 0:
+                continue
+            s = lines[idx].strip()
+            m = re.search(r"(Kernel panic\b.*)$", s, re.I)
+            cause = m.group(1).strip() if m else s
+        elif pat == "killed by signal":
+            idx = -1
+            for i, line in enumerate(lines):
+                if pat in (line or ""):
+                    idx = i
+                    break
+            if idx < 0:
+                continue
+            cause = _normalize_ke_signal_line(lines[idx].strip())
+        else:
+            idx = -1
+            for i, line in enumerate(lines):
+                if pat in (line or ""):
+                    idx = i
+                    break
+            if idx < 0:
+                continue
+            s = lines[idx].strip()
+            m = re.search(r"(Native hang monitor trigger\b.*)$", s, re.I)
+            cause = m.group(1).strip() if (pat == "Native hang monitor trigger" and m) else s
+        frame = _ke_top_frame_from_lines(lines, idx)
+        if frame:
+            cause = "%s | at=%s" % (cause, frame)
+        return cause[:400]
     return ""
 
 
@@ -1261,6 +1495,84 @@ def _anr_main_stack_top(tr):
     return ""
 
 
+def _is_generic_anr_subject(text):
+    """half ANR 的通用 Subject（含 pid/时间）不是根因，不能作为 ANR 指纹。"""
+    return (text or "").strip().startswith("Half ANR dump")
+
+
+_ANR_FOCUS_TIMEOUT_RE = re.compile(r"does not have a focused window", re.I)
+_ANR_INTENT_ACT_RE = re.compile(r"\bact=([^\s}]+)")
+_ANR_INTENT_CMP_RE = re.compile(r"\bcmp=([^\s}]+)")
+
+
+def _normalize_anr_reason(reason):
+    """规范化 ANR Subject/Reason：去动态 token/坐标等噪音，保留稳定根因短语。"""
+    text = " ".join(str(reason or "").split())
+    if not text:
+        return ""
+    low = text.lower()
+    if "input dispatching timed out" in low:
+        if _ANR_FOCUS_TIMEOUT_RE.search(text):
+            return "Input dispatching timed out (Application does not have a focused window)."
+        return "Input dispatching timed out"
+    if "contentprovider not responding" in low or "content provider not responding" in low:
+        return "ContentProvider not responding"
+    if "broadcast of intent" in low:
+        act = _ANR_INTENT_ACT_RE.search(text)
+        cmp_ = _ANR_INTENT_CMP_RE.search(text)
+        details = []
+        if act:
+            details.append("act=%s" % act.group(1))
+        if cmp_:
+            details.append("cmp=%s" % cmp_.group(1))
+        if details:
+            return ("Broadcast of Intent (%s)" % ", ".join(details))[:200]
+        return "Broadcast of Intent"
+    return text[:200]
+
+
+def _anr_reason_from_lines(lines):
+    """从已有 ANR 文本提取明确原因：Subject / Reason / am_anr reason。
+
+    优先 Subject（exp_detail / dropbox 中的 ANR 原因），其次日志 Reason 行与 am_anr 载荷；
+    忽略 Half ANR dump 这类通用 half 头；多次出现时取最后一条（日志中最新）。
+    """
+    subject = ""
+    reason = ""
+    for raw in lines or ():
+        s = (raw or "").strip()
+        if not s:
+            continue
+        if "Subject:" in s:
+            val = s.split("Subject:", 1)[1].strip()
+            if val and not _is_generic_anr_subject(val):
+                subject = val
+        elif "Reason:" in s:
+            val = s.split("Reason:", 1)[1].strip()
+            if val and not _is_generic_anr_subject(val):
+                reason = val
+        elif "am_anr" in s and "[" in s and "]" in s:
+            payload = s[s.index("[") + 1:s.rindex("]")]
+            parts = payload.split(",", 4)
+            if len(parts) == 5:
+                val = parts[4].strip()
+                if val and not _is_generic_anr_subject(val):
+                    reason = val
+    return _normalize_anr_reason(subject or reason)
+
+
+def _anr_activity_from_lines(lines):
+    """从已有 ANR 文本提取 Activity 组件（exp_detail 的 Activity 行）。"""
+    for raw in lines or ():
+        s = (raw or "").strip()
+        if "Activity:" not in s:
+            continue
+        val = s.split("Activity:", 1)[1].strip()
+        if val and val.lower() not in ("none", "null", "unknown"):
+            return val
+    return ""
+
+
 def _read_supplemental_sidecar_lines(package_dir, names, max_lines=4000):
     """读取发生目录内采集期侧车文件（dropbox_detail.txt / crash_logcat.txt / anr_trace.txt 等）。"""
     out = []
@@ -1269,6 +1581,41 @@ def _read_supplemental_sidecar_lines(package_dir, names, max_lines=4000):
         if p:
             out.extend(_read_lines(p, max_lines))
     return out
+
+
+_NE_FRAME_LINE_RE = re.compile(r"^#\d+\s+pc\s+[0-9a-fA-Fx]+", re.I)
+
+
+def _ne_top_frame_from_lines(lines):
+    """NE CausedBy 栈顶帧：``backtrace:`` 后首条 ``#NN pc ...`` 帧行（含 pc/库/符号）。"""
+    if not lines:
+        return ""
+    for i, line in enumerate(lines):
+        if line.strip() != "backtrace:":
+            continue
+        first_nonempty = ""
+        for j in range(i + 1, min(i + 20, len(lines))):
+            s = lines[j].strip()
+            if not s:
+                continue
+            if _NE_FRAME_LINE_RE.match(s):
+                return s[:200]
+            if not first_nonempty:
+                first_nonempty = s
+        if first_nonempty:
+            return first_nonempty[:200]
+    return ""
+
+
+def _ne_caused_by_from_lines(lines):
+    frame = _ne_top_frame_from_lines(lines)
+    if frame:
+        return frame
+    for line in lines or ():
+        m = _SIGNAL_RE.search(line)
+        if m:
+            return line.strip()[:200]
+    return ""
 
 
 def extract_caused_by(expclass, package_dir, extra_lines=None):
@@ -1283,65 +1630,91 @@ def extract_caused_by(expclass, package_dir, extra_lines=None):
     else:
         lines = _read_lines(detail)
     if expclass == "ANR":
-        # 特征：main 线程栈顶帧（at 行）；进程/Subject/dumping pid 为 half ANR 通用
-        # 格式文本（每次 pid 变化），在 SequenceMatcher 去重中是噪音，不作为 CausedBy
+        # 明确原因（Subject / Reason / am_anr）优先；half ANR（无明确原因）仍回退 main 栈顶帧
+        meta_lines = list(lines)
+        if detail is not None and extra_lines:
+            meta_lines.extend(extra_lines)
+        reason = _anr_reason_from_lines(meta_lines)
+        activity = _anr_activity_from_lines(meta_lines)
+        life_activity, life_root = _anr_lifecycle_from_dumpsys_lines(meta_lines)
+        if not life_activity:
+            life_activity, life_root = _anr_lifecycle_from_dumpsys_lines(
+                _anr_lifecycle_dumpsys_lines(package_dir))
+        if not activity:
+            activity = life_activity
+        root = ""
+        if life_root and life_root != (life_activity or activity):
+            root = life_root
+
+        trace_sources = []
         for candidate in ("anr_trace.txt", "dropbox_detail.txt"):
             trace = _find_file(package_dir, (candidate,))
             if trace:
-                tr = _read_lines(trace)
-                top = _anr_main_stack_top(tr)
-                if top:
-                    return top
-        for tr in _read_anr_traces_from_pkg(package_dir):
+                trace_sources.append(_read_lines(trace))
+        trace_sources.extend(_read_anr_traces_from_pkg(package_dir))
+        top = ""
+        for tr in trace_sources:
             top = _anr_main_stack_top(tr)
             if top:
-                return top
-        top = _anr_main_stack_top(lines)
+                break
+        if not top:
+            top = _anr_main_stack_top(lines)
+        if not top and detail is not None and extra_lines:
+            top = _anr_main_stack_top(extra_lines)
+
+        if not reason:
+            for tr in trace_sources:
+                reason = _anr_reason_from_lines(tr)
+                if reason:
+                    break
+        if not reason:
+            alog = _read_uniview_basename(package_dir, "SYS_ANDROID_LOG", max_lines=80000)
+            reason = _anr_reason_from_lines(alog)
+
+        if reason:
+            parts = [reason]
+            if activity:
+                parts.append("activity=%s" % activity)
+            if root:
+                parts.append("root=%s" % root)
+            if top:
+                parts.append("main=%s" % top)
+            return " | ".join(parts)[:300]
         if top:
+            if activity or root:
+                # half ANR 有生命周期字段时以 activity/root 为准，不再拼接所有组共用的 main 栈帧，
+                # 避免公共后缀稀释相似度导致不同页面被 dedup 误并。
+                parts = []
+                if activity:
+                    parts.append("activity=%s" % activity)
+                if root:
+                    parts.append("root=%s" % root)
+                return " | ".join(parts)[:300]
             return top
         subj = ""
-        for line in lines:
+        for line in meta_lines:
             if "Subject:" in line:
-                subj = line.strip()[len("Subject:"):].strip() or subj
+                subj = line.strip().split("Subject:", 1)[1].strip() or subj
         if subj:
             return subj[:200]
         return ""
     elif expclass_family(expclass) == "NE":
-        # CausedBy：backtrace 首帧（含 pc + 库），对齐金标准语义
-        for i, line in enumerate(lines):
-            if line.strip() == "backtrace:":
-                for j in range(i + 1, min(i + 6, len(lines))):
-                    if lines[j].strip():
-                        return lines[j].strip()[:200]
-        for line in lines:
-            m = _SIGNAL_RE.search(line)
-            if m:
-                return line.strip()[:200]
+        # CausedBy：backtrace 首帧（含 pc + 库 + 符号），对齐金标准语义
+        caused = _ne_caused_by_from_lines(lines)
+        if caused:
+            return caused
         # uniview 包（无 detail.txt）：从 exp_detail/tombstone 兜底提取
         if extra_lines and lines is not extra_lines:
-            for i, line in enumerate(extra_lines):
-                if line.strip() == "backtrace:":
-                    for j in range(i + 1, min(i + 6, len(extra_lines))):
-                        if extra_lines[j].strip():
-                            return extra_lines[j].strip()[:200]
-            for line in extra_lines:
-                m = _SIGNAL_RE.search(line)
-                if m:
-                    return line.strip()[:200]
+            caused = _ne_caused_by_from_lines(extra_lines)
+            if caused:
+                return caused
         # 平台源 tombstone 包：包内 tombstone.txt（完整现场）兜底
         for fallback in ("tombstone.txt", "anr_trace.txt"):
             p = os.path.join(package_dir, fallback)
             if os.path.isfile(p):
-                fb = _read_lines(p)
-                for i, line in enumerate(fb):
-                    if line.strip() == "backtrace:":
-                        for j in range(i + 1, min(i + 6, len(fb))):
-                            if fb[j].strip():
-                                return fb[j].strip()[:200]
-                for line in fb:
-                    m = _SIGNAL_RE.search(line)
-                    if m:
-                        return line.strip()[:200]
+                caused = _ne_caused_by_from_lines(_read_lines(p))
+                if caused:
+                    return caused
         return ""
     elif expclass == "SWT":
         return _swt_caused_by_lines(package_dir, lines, extra_lines)

@@ -164,6 +164,7 @@ def build_sidecar(before, after, trace, meta, final_written=True):
             "similarity_to_rep": t["similarity"],
             "signature": {
                 "exp_class": str(rec.get("ExpClass") or ""),
+                "exp_type": str(rec.get("ExpType") or ""),
                 "package": str(rec.get("Package") or ""),
                 "caused_by_sha256": sha256_text(caused_by),
                 "caused_by_norm_sha256": sha256_text(normalize_caused_by(caused_by)),
@@ -195,6 +196,7 @@ def build_sidecar(before, after, trace, meta, final_written=True):
             "entered_by": trace.rows[rep_index]["branch"],
             "representative_signature": {
                 "exp_class": str(rep_rec.get("ExpClass") or ""),
+                "exp_type": str(rep_rec.get("ExpType") or ""),
                 "package": str(rep_rec.get("Package") or ""),
                 "caused_by": rep_caused_by,
                 "caused_by_norm": normalize_caused_by(rep_caused_by),
