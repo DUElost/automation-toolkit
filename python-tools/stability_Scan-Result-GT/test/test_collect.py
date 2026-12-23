@@ -860,6 +860,35 @@ def test_anr_caused_by_reason_from_sys_android_log(tmp_path):
         "android.os.MessageQueue.nativePollOnce(Native method)")
 
 
+def test_anr_caused_by_reason_from_sys_android_log_l_dump_dir(tmp_path):
+    """展开的 dump 目录：SYS_ANDROID_LOG_L 补 ANR 原因，DUMPSYS_ACTIVITY 补 activity。"""
+    ts = "2026-12-23-102054"
+    pkg = _make_package(str(tmp_path), "system-app-anr", ts,
+                        summary="类型: ANR\n")
+    dump = os.path.join(pkg, "007-2026-12-23_10-20-54")
+    os.makedirs(dump, exist_ok=True)
+    with open(os.path.join(dump, "SYS_ANDROID_LOG_L"), "w", encoding="utf-8") as f:
+        f.write(
+            "S00A913  12-23 10:20:54.470  1208  1603 I WindowManager: "
+            "ANR in Window{1 u0 com.android.settings/com.android.settings.Settings}. "
+            "Reason:Input dispatching timed out "
+            "(Application does not have a focused window).\n"
+            "E00A9A1  12-23 10:20:54.545  1208 15716 I am_anr  : "
+            "[0,17681,com.android.settings,952876613,"
+            "Input dispatching timed out "
+            "(Application does not have a focused window).]\n"
+        )
+    with open(os.path.join(dump, "DUMPSYS_ACTIVITY"), "w", encoding="utf-8") as f:
+        f.write(
+            "  topResumedActivity=ActivityRecord{204652325 u0 "
+            "com.android.settings/.Settings t8697 d0}\n"
+        )
+    caused = extract_caused_by("ANR", pkg)
+    assert caused == (
+        "Input dispatching timed out (Application does not have a focused window)."
+        " | activity=com.android.settings/.Settings")
+
+
 def test_anr_input_dispatch_reason_normalized(tmp_path):
     """InputDispatchTimeout 去掉随机 token/MotionEvent 细节，保留稳定原因与 Activity。"""
     pkg = _make_package(

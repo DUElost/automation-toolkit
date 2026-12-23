@@ -122,7 +122,7 @@ def test_rom_ram_placeholder_slash_skipped_on_merge():
 def test_exp_type_is_dedup_key_and_rule_version_bumped():
     from modules.dedup import rule_params, RULE_VERSION
 
-    assert RULE_VERSION == "2"
+    assert RULE_VERSION == "3"
     assert rule_params()["key_fields"] == ["exp_class", "exp_type", "package"]
 
     a = _rec("ANR", "com.android.settings", "same caused_by", "2026-11-11-010456")
@@ -169,6 +169,25 @@ def test_je_frame_fingerprint_exact_and_digit_normalized():
 
     d = _rec("JE", "com.foo", tpl, "2026-08-05-130000")
     _, after = dedup([a, d])
+    assert len(after) == 2
+
+
+def test_je_frame_fingerprint_ignores_caused_by_prefix():
+    """同异常+同栈顶帧仅 "Caused by:" 前缀不同时应归并（RULE_VERSION=3）。"""
+    frame = "| at=java.lang.reflect.Constructor.newInstance(Native Method)"
+    msg = "java.lang.OutOfMemoryError: Failed to allocate a byte allocation"
+    a = _rec("JE", "com.android.launcher3", "Caused by: %s %s" % (msg, frame),
+             "2026-08-05-100000")
+    b = _rec("JE", "com.android.launcher3", "%s %s" % (msg, frame),
+             "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1
+    assert after[0]["sum"] == 2
+
+    c = _rec("JE", "com.android.launcher3",
+             "Caused by: %s | at=com.foo.Other.run(Other.java:1)" % msg,
+             "2026-08-05-120000")
+    _, after = dedup([a, c])
     assert len(after) == 2
 
 
