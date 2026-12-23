@@ -236,3 +236,27 @@ def test_ylog_ke_panic_captures_pc_stack_frame(tmp_path):
     assert r["CausedBy"] == (
         "Kernel panic - not syncing: oops"
         " | at=foo_driver_probe+0x1c/0x120")
+
+
+def test_ylog_zip_swt_captures_blocked_top_frame(tmp_path):
+    """YLOG-ZIP 通道：SWT Blocked in 后栈顶帧进入 CausedBy。"""
+    pkg = tmp_path / VERSION / DEVICE / "SWT_2026-12-16-220451"
+    pkg.mkdir(parents=True)
+    ylog_dir = tmp_path / VERSION / DEVICE / "ylog"
+    ylog_dir.mkdir(parents=True)
+    _make_ylog_zip(
+        ylog_dir / "000-1216_123734--1217_010950_poweron.ylog",
+        android_text=(
+            "M000001  12-16 22:04:51.087  1018  1547 W watchdog: Blocked in monitor "
+            "com.android.server.wm.Foo on monitor thread (watchdog.monitor) for 105s\n"
+            "M000002  12-16 22:04:51.100  1018  1547 W Watchdog:     at "
+            "com.android.server.wm.Foo.run(Foo.java:12)\n"
+        ),
+    )
+    config = {"ylog_enrich": {"enabled": True, "window_seconds": 120}}
+    records = collect_problems(str(tmp_path), config)
+    assert len(records) == 1
+    r = records[0]
+    assert r["CausedBy"] == (
+        "Blocked in monitor com.android.server.wm.Foo on monitor thread (watchdog.monitor) for 105s"
+        " | at=com.android.server.wm.Foo.run(Foo.java:12)")

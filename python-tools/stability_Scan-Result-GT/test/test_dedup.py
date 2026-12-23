@@ -231,3 +231,18 @@ def test_ke_frame_fingerprint_and_signal_symbols():
     s11 = _rec("KE", "kernel_crash", "killed by signal 11 (SIGSEGV)", "2026-08-05-150000")
     _, after = dedup([s9, s11])
     assert len(after) == 2  # 信号符号名不同不被去数字误并
+
+
+def test_ne_fingerprint_path_fallback_and_nonframe_fallback():
+    from modules.dedup import _fingerprint_fields, _ne_frame_fingerprint
+
+    assert _ne_frame_fingerprint("signal 11 (SIGSEGV)") == ""
+    assert _ne_frame_fingerprint(
+        "#00 pc 00000000000abc12 /vendor/bin/app_process64 (main+12)"
+    ) == "app_process64|00000000000abc12|main"
+
+    a = _rec("NE", "p", "#00 pc 00000000000abc12 /vendor/bin/app_process64 (main+12)", "2026-08-05-100000")
+    b = _rec("NE", "p", "#00 pc 00000000000abc12 /vendor/bin/other_bin (main+12)", "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 2
+    assert _fingerprint_fields("NE", "no pc here") == ("raw", "no pc here")

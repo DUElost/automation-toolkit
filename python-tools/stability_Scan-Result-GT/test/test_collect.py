@@ -1525,3 +1525,79 @@ def test_ke_killed_by_signal_appends_symbolic_name(tmp_path):
     caused = extract_caused_by("KE", pkg)
     assert caused == ("kernel: foo process 1234 (system_server) "
                       "killed by signal 9 (SIGKILL)")
+
+
+def test_swt_native_frame_generic_watchdog_and_subject_fallback(tmp_path):
+    """SWT：native 栈帧、无 Blocked in 的泛化 WATCHDOG 头、Subject 回退分支。"""
+    pkg = _make_package(str(tmp_path), "SWT", "2026-08-12-092852",
+                        detail_lines=[
+                            "WATCHDOG KILLING SYSTEM PROCESS:",
+                            "Subject: Blocked in handler on main thread (main) for 60s",
+                            "native: #00 pc 00000000000abc12 /system/lib64/libwatchdog.so (Watchdog.run+12)",
+                        ])
+    assert extract_caused_by("SWT", pkg) == (
+        "Blocked in handler on main thread (main) for 60s"
+        " | at=native: #00 pc 00000000000abc12 /system/lib64/libwatchdog.so (Watchdog.run+12)")
+
+    pkg2 = _make_package(str(tmp_path), "SWT", "2026-08-12-093000",
+                         detail_lines=["WATCHDOG KILLING SYSTEM PROCESS: no blocked detail"])
+    assert extract_caused_by("SWT", pkg2) == (
+        "WATCHDOG KILLING SYSTEM PROCESS: no blocked detail")
+
+    pkg3 = _make_package(str(tmp_path), "SWT", "2026-08-12-093100",
+                         detail_lines=[
+                             "Subject: Searching for system_server_watchdog",
+                             "    at com.foo.fallback.Frame.run(Frame.java:1)",
+                         ])
+    assert extract_caused_by("SWT", pkg3) == (
+        "Subject: Searching for system_server_watchdog"
+        " | at=com.foo.fallback.Frame.run(Frame.java:1)")
+
+
+def test_ne_top_frame_fallback_nonframe_and_signal_lines(tmp_path):
+    """NE：无合法 #pc 帧时保留首行兜底；无 backtrace 时 signal 行兜底。"""
+    pkg = _make_package(str(tmp_path), "SYSTEM-TOMBSTONE", "2026-08-05-171914",
+                        detail_lines=["backtrace:", "non-frame fallback line"])
+    assert extract_caused_by("NE", pkg) == "non-frame fallback line"
+
+    pkg2 = _make_package(str(tmp_path), "SYSTEM-TOMBSTONE", "2026-08-05-171915",
+                         detail_lines=["signal 11 (SIGSEGV), code 1"])
+    assert extract_caused_by("NE", pkg2) == "signal 11 (SIGSEGV), code 1"
+
+
+def test_ke_frame_variants_panic_fallback_and_cause_boundary(tmp_path):
+    """KE：泛化 panic 兜底、下一个 cause 截断、pc:、native #pc、Call trace 裸符号。"""
+    cases = (
+        ("2026-08-12-094000", [
+            "boot panic noted",
+            "PC is at foo+0x1/0x2",
+        ], "boot panic noted | at=foo+0x1/0x2"),
+        ("2026-08-12-094100", [
+            "Kernel panic - not syncing: first",
+            "Kernel panic - not syncing: second",
+            "PC is at late+0x1/0x2",
+        ], "Kernel panic - not syncing: first"),
+        ("2026-08-12-094200", [
+            "Kernel panic - not syncing: pc variant",
+            "",
+            "pc : pc_frame+0x10/0x20",
+        ], "Kernel panic - not syncing: pc variant | at=pc_frame+0x10/0x20"),
+        ("2026-08-12-094300", [
+            "Native hang monitor trigger: system_server",
+            "#00 pc 00000000000abc12 /vendor/lib64/libfoo.so (foo+12)",
+        ], "Native hang monitor trigger: system_server | at=#00 pc 00000000000abc12 /vendor/lib64/libfoo.so (foo+12)"),
+        ("2026-08-12-094400", [
+            "Native hang monitor trigger: system_server",
+            "Call trace:",
+            " next_frame+0x11/0x40 [mymod]",
+        ], "Native hang monitor trigger: system_server | at=next_frame+0x11/0x40 [mymod]"),
+    )
+    for ts, lines, expected in cases:
+        pkg = _make_package(str(tmp_path), "KE", ts, detail_lines=lines)
+        assert extract_caused_by("KE", pkg) == expected
+
+
+def test_ke_unknown_signal_number_keeps_raw_line(tmp_path):
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-094500",
+                        detail_lines=["killed by signal 99"])
+    assert extract_caused_by("KE", pkg) == "killed by signal 99"

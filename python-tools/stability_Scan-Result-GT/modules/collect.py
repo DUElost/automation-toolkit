@@ -1379,7 +1379,7 @@ def _ke_top_frame_from_lines(lines, start_idx):
         s = (lines[j] or "").strip()
         if not s:
             continue
-        if j > start_idx + 1 and re.search(
+        if re.search(
                 r"\b(?:Kernel panic\b|Native hang monitor trigger\b)", s, re.I):
             break
         if re.search(r"\bCall trace:\s*$", s, re.I):
