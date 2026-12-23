@@ -209,3 +209,25 @@ def test_swt_frame_fingerprint_exact_and_digit_normalized():
     d = _rec("SWT", "system_server", prefix, "2026-08-05-130000")
     _, after = dedup([a, d])
     assert len(after) == 2
+
+
+def test_ke_frame_fingerprint_and_signal_symbols():
+    prefix = "Kernel panic - not syncing: oops"
+    a = _rec("KE", "kernel_crash", prefix + " | at=foo_driver+0x1c/0x120 [m]", "2026-08-05-100000")
+    b = _rec("KE", "kernel_crash", prefix + " | at=foo_driver+0x20/0x200 [m]", "2026-08-05-110000")
+    _, after = dedup([a, b])
+    assert len(after) == 1  # 同符号/模块，偏移数字清洗等价
+    assert after[0]["sum"] == 2
+
+    c = _rec("KE", "kernel_crash", prefix + " | at=bar_driver+0x1c/0x120 [m]", "2026-08-05-120000")
+    _, after = dedup([a, c])
+    assert len(after) == 2  # 不同栈顶符号拆组
+
+    d = _rec("KE", "kernel_crash", prefix, "2026-08-05-130000")
+    _, after = dedup([a, d])
+    assert len(after) == 2  # 缺栈顶帧不与带帧误并
+
+    s9 = _rec("KE", "kernel_crash", "killed by signal 9 (SIGKILL)", "2026-08-05-140000")
+    s11 = _rec("KE", "kernel_crash", "killed by signal 11 (SIGSEGV)", "2026-08-05-150000")
+    _, after = dedup([s9, s11])
+    assert len(after) == 2  # 信号符号名不同不被去数字误并

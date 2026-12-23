@@ -215,3 +215,24 @@ def test_ylog_swt_captures_top_frame_after_blocked_in(tmp_path):
         "Blocked in monitor com.android.server.am.UFwActivityManagerServiceImpl "
         "on monitor thread (watchdog.monitor) for 105s"
         " | at=com.android.server.Watchdog.run(Watchdog.java:123)")
+
+
+def test_ylog_ke_panic_captures_pc_stack_frame(tmp_path):
+    """KE ylog：Kernel panic 后的 PC is at 栈顶帧进入 CausedBy。"""
+    pkg = os.path.join(str(tmp_path), VERSION, DEVICE, "KE_2026-08-12-092852")
+    os.makedirs(pkg, exist_ok=True)
+    ylog_fw = os.path.join(str(tmp_path), VERSION, DEVICE, "ylog", "fwreboot", "001")
+    os.makedirs(ylog_fw, exist_ok=True)
+    with open(os.path.join(ylog_fw, "kernel.log"), "w", encoding="utf-8") as f:
+        f.write(
+            "08-12 09:28:40.413  0  0 E kernel: Kernel panic - not syncing: oops\n"
+            "08-12 09:28:40.414  0  0 I kernel: PC is at foo_driver_probe+0x1c/0x120\n"
+        )
+    config = {"ylog_enrich": {"enabled": True, "window_seconds": 120}}
+    records = collect_problems(str(tmp_path), config)
+    assert len(records) == 1
+    r = records[0]
+    assert r["ExpClass"] == "KE"
+    assert r["CausedBy"] == (
+        "Kernel panic - not syncing: oops"
+        " | at=foo_driver_probe+0x1c/0x120")

@@ -1343,18 +1343,118 @@ def _je_caused_by_from_lines(lines):
     return _je_caused_by_from_am_crash_lines(lines)
 
 
+_KE_SIGNAL_NAMES = {
+    1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP",
+    6: "SIGABRT", 7: "SIGBUS", 8: "SIGFPE", 9: "SIGKILL", 10: "SIGUSR1",
+    11: "SIGSEGV", 12: "SIGUSR2", 13: "SIGPIPE", 14: "SIGALRM", 15: "SIGTERM",
+    16: "SIGSTKFLT", 17: "SIGCHLD", 18: "SIGCONT", 19: "SIGSTOP", 20: "SIGTSTP",
+    21: "SIGTTIN", 22: "SIGTTOU", 23: "SIGURG", 24: "SIGXCPU", 25: "SIGXFSZ",
+    26: "SIGVTALRM", 27: "SIGPROF", 28: "SIGWINCH", 29: "SIGIO", 30: "SIGPWR",
+    31: "SIGSYS",
+}
+_KE_BRACKET_FRAME_RE = re.compile(r"\[\s*<[0-9a-fA-Fx]+>\s*\]\s*(.+)$")
+_KE_PC_IS_RE = re.compile(r"\bPC is at\s+(.+)$", re.I)
+_KE_PC_LINE_RE = re.compile(r"\bpc\s*[:=]\s*(.+)$", re.I)
+_KE_NATIVE_FRAME_RE = re.compile(r"#\d+\s+pc\s+[0-9a-fA-Fx]+.*", re.I)
+_KE_CALL_SYMBOL_RE = re.compile(
+    r"(\b[A-Za-z_][\w.$]*\+0x[0-9a-fA-F]+(?:/0x[0-9a-fA-F]+)?(?:\s*\[[^\]]+\])?)")
+
+
+def _normalize_ke_signal_line(line):
+    def repl(m):
+        num = int(m.group(1))
+        name = _KE_SIGNAL_NAMES.get(num)
+        if name:
+            return "killed by signal %d (%s)" % (num, name)
+        return m.group(0)
+    return re.sub(r"killed by signal\s+(\d+)\b", repl, line, flags=re.I)
+
+
+def _ke_top_frame_from_lines(lines, start_idx):
+    """KE 栈顶帧：cause 行后首个内核栈帧（去绝对地址，保留符号/偏移/模块）。"""
+    if not lines or start_idx < 0:
+        return ""
+    in_call_trace = False
+    for j in range(start_idx + 1, min(start_idx + 161, len(lines))):
+        s = (lines[j] or "").strip()
+        if not s:
+            continue
+        if j > start_idx + 1 and re.search(
+                r"\b(?:Kernel panic\b|Native hang monitor trigger\b)", s, re.I):
+            break
+        if re.search(r"\bCall trace:\s*$", s, re.I):
+            in_call_trace = True
+            continue
+        m = _KE_BRACKET_FRAME_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _KE_PC_IS_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _KE_PC_LINE_RE.search(s)
+        if m:
+            return m.group(1).strip()[:160]
+        m = _KE_NATIVE_FRAME_RE.search(s)
+        if m:
+            return m.group(0).strip()[:160]
+        if in_call_trace:
+            m = _KE_CALL_SYMBOL_RE.search(s)
+            if m:
+                return m.group(1).strip()[:160]
+    return ""
+
+
 def _ke_caused_by_from_lines(lines, rules=None):
-    """KE CausedBy：NativeHang 优先，其次 panic，最后 killed by signal（ABPS kernelcommon）。"""
+    """KE CausedBy：NativeHang 优先，其次 panic，最后 killed by signal（ABPS kernelcommon）。
+
+    panic 优先具体 ``Kernel panic`` 行；cause 后首个内核栈帧输出 ``| at=<栈顶帧>``。
+    ``killed by signal <N>`` 附标准信号符号名，避免 dedup 去数字后串号误并。
+    """
     ke_rules = (rules or get_active_rules()).get("KE", {})
     patterns = ke_rules.get("patterns", [
         "Native hang monitor trigger", "panic", "killed by signal"])
+    lines = list(lines or ())
     for pat in patterns:
-        for line in lines:
-            if pat == "panic":
-                if "panic" in line.lower():
-                    return line.strip()[:200]
-            elif pat in line:
-                return line.strip()[:200]
+        if pat == "panic":
+            idx = -1
+            for i, line in enumerate(lines):
+                if re.search(r"\bKernel panic\b", line or "", re.I):
+                    idx = i
+                    break
+            if idx < 0:
+                for i, line in enumerate(lines):
+                    if "panic" in (line or "").lower():
+                        idx = i
+                        break
+            if idx < 0:
+                continue
+            s = lines[idx].strip()
+            m = re.search(r"(Kernel panic\b.*)$", s, re.I)
+            cause = m.group(1).strip() if m else s
+        elif pat == "killed by signal":
+            idx = -1
+            for i, line in enumerate(lines):
+                if pat in (line or ""):
+                    idx = i
+                    break
+            if idx < 0:
+                continue
+            cause = _normalize_ke_signal_line(lines[idx].strip())
+        else:
+            idx = -1
+            for i, line in enumerate(lines):
+                if pat in (line or ""):
+                    idx = i
+                    break
+            if idx < 0:
+                continue
+            s = lines[idx].strip()
+            m = re.search(r"(Native hang monitor trigger\b.*)$", s, re.I)
+            cause = m.group(1).strip() if (pat == "Native hang monitor trigger" and m) else s
+        frame = _ke_top_frame_from_lines(lines, idx)
+        if frame:
+            cause = "%s | at=%s" % (cause, frame)
+        return cause[:400]
     return ""
 
 

@@ -37,7 +37,11 @@ _YLOG_NOISE_RE = re.compile(
 _SWT_FRAME_HINT_RE = re.compile(
     r"(?:^|\s)at\s+[\w.$]+\([^)]*\)|(?:native:\s*)?#\d+\s+pc\s+",
     re.IGNORECASE)
-_SWT_FOLLOW_LINES = 200
+_KE_FRAME_HINT_RE = re.compile(
+    r"\[\s*<[0-9a-fA-Fx]+>\s*\]|\bPC is at\b|\bpc\s*[:=]\s*[0-9a-fA-Fx]"
+    r"|#\d+\s+pc\s+[0-9a-fA-Fx]+|\bCall trace:\s*$|[A-Za-z_][\w.$]*\+0x[0-9a-fA-F]+/",
+    re.IGNORECASE)
+_FRAME_FOLLOW_LINES = 200
 _FALLBACK_MARK = "未获取到详细信息格式"
 
 # 展锐专有 YLOG-ZIP 二进制容器结构（与设备 /data/ylog/ap/analyzer.py 完全对齐）：
@@ -314,18 +318,19 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
             effective_patterns.append("AndroidRuntime:")
         proc_narrow = (expclass == "JE" and bool(target_proc))
         block_lines = []
-        swt_follow = 0
+        frame_follow = 0
         for line in line_iter:
             if _is_ylog_noise(line):
                 continue
-            if expclass == "SWT" and swt_follow > 0:
-                swt_follow -= 1
-                if (_SWT_FRAME_HINT_RE.search(line)
+            if expclass in ("SWT", "KE") and frame_follow > 0:
+                frame_follow -= 1
+                hint = (_SWT_FRAME_HINT_RE if expclass == "SWT" else _KE_FRAME_HINT_RE)
+                if (hint.search(line)
                         and _line_in_window(line, anchor_dt, window_sec)):
                     s = line.strip()
                     if s:
                         block_lines.append(s)
-                    swt_follow = 0
+                    frame_follow = 0
                     if len(block_lines) >= max_hits * 8:
                         break
                     continue
@@ -336,8 +341,12 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
             s = line.strip()
             if s:
                 block_lines.append(s)
-                if expclass == "SWT" and "Blocked in" in s:
-                    swt_follow = _SWT_FOLLOW_LINES
+                if ((expclass == "SWT" and "Blocked in" in s)
+                        or (expclass == "KE" and (
+                            "Native hang monitor trigger" in s
+                            or "killed by signal" in s
+                            or "panic" in s.lower()))):
+                    frame_follow = _FRAME_FOLLOW_LINES
             if len(block_lines) >= max_hits * 8:
                 break
         if proc_narrow and block_lines:
@@ -355,7 +364,7 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
                 ]
                 if filtered:
                     block_lines = filtered
-        limit = max_hits + 1 if expclass == "SWT" else max_hits
+        limit = max_hits + 1 if expclass in ("SWT", "KE") else max_hits
         return block_lines[:limit]
 
     try:
@@ -367,18 +376,19 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
     except OSError:
         return hits
     text = raw.decode("utf-8", errors="replace")
-    swt_follow = 0
+    frame_follow = 0
     for line in text.splitlines():
         if _is_ylog_noise(line):
             continue
-        if expclass == "SWT" and swt_follow > 0:
-            swt_follow -= 1
-            if (_SWT_FRAME_HINT_RE.search(line)
+        if expclass in ("SWT", "KE") and frame_follow > 0:
+            frame_follow -= 1
+            hint = (_SWT_FRAME_HINT_RE if expclass == "SWT" else _KE_FRAME_HINT_RE)
+            if (hint.search(line)
                     and _line_in_window(line, anchor_dt, window_sec)):
                 s = line.strip()
                 if s:
                     hits.append(s)
-                swt_follow = 0
+                frame_follow = 0
                 if len(hits) >= max_hits:
                     break
                 continue
@@ -389,11 +399,15 @@ def _read_hits(path, patterns, anchor_dt, window_sec, max_hits, max_bytes,
         s = line.strip()
         if s:
             hits.append(s)
-            if expclass == "SWT" and "Blocked in" in s:
-                swt_follow = _SWT_FOLLOW_LINES
-        if len(hits) >= max_hits and not swt_follow:
+            if ((expclass == "SWT" and "Blocked in" in s)
+                    or (expclass == "KE" and (
+                        "Native hang monitor trigger" in s
+                        or "killed by signal" in s
+                        or "panic" in s.lower()))):
+                frame_follow = _FRAME_FOLLOW_LINES
+        if len(hits) >= max_hits and not frame_follow:
             break
-    limit = max_hits + 1 if expclass == "SWT" else max_hits
+    limit = max_hits + 1 if expclass in ("SWT", "KE") else max_hits
     return hits[:limit]
 
 
@@ -473,6 +487,6 @@ def enrich_record(rec, package_dir, save_root, config=None):
         if not cb:
             cb = extract_caused_by(expclass, package_dir, all_hits)
         if cb:
-            rec["CausedBy"] = cb[:600] if expclass == "SWT" else cb[:200]
+            rec["CausedBy"] = cb[:600] if expclass in ("SWT", "KE", "JE") else cb[:200]
 
     return rec

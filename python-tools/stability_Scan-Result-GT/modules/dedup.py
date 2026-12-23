@@ -112,6 +112,11 @@ def _fingerprint_fields(exp_class, caused_by):
         if m:
             fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
             return ("swt_frame", fp)
+    if exp_class == "KE":
+        m = re.search(r"^(.*?)\s*\|\s*at=(.+)$", caused, re.S)
+        if m:
+            fp = _clean_for_compare(m.group(1)) + " | at=" + _clean_for_compare(m.group(2))
+            return ("ke_frame", fp)
     return ("raw", caused)
 
 
@@ -189,8 +194,9 @@ def match_pair(
         if fp_val == rfp_val:
             return True, 1.0
         return False, None
-    if fp_kind in ("je_frame", "swt_frame") or rfp_kind in ("je_frame", "swt_frame"):
-        # JE/SWT 带栈顶帧：原因行+栈顶帧精确匹配；不因公共前缀落入相似度误并
+    if (fp_kind in ("je_frame", "swt_frame", "ke_frame")
+            or rfp_kind in ("je_frame", "swt_frame", "ke_frame")):
+        # JE/SWT/KE 带栈顶帧：原因行+栈顶帧精确匹配；不因公共前缀落入相似度误并
         if fp_kind == rfp_kind and fp_val == rfp_val:
             return True, 1.0
         return False, None

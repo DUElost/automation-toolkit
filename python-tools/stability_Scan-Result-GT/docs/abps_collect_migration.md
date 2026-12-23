@@ -170,9 +170,12 @@
 ### KE
 
 ```
-1. detail / SYS_KERNEL_LOG → panic 行             [已实现] → CausedBy
-2. dump_report.txt → Native hang monitor trigger  [已实现] → CausedBy
-3. killed by signal 弱兜底                        [已实现]
+1. detail / SYS_KERNEL_LOG → Kernel panic 原因行（优先）/ panic 行 [已实现] → CausedBy（+ 首个内核栈顶帧 `| at=`）
+2. dump_report.txt → Native hang monitor trigger  [已实现] → CausedBy（+ Call trace 首帧去绝对地址）
+3. killed by signal 弱兜底（附 SIG 符号名）       [已实现]
+4. ylog_enrich（fwreboot/kernel.log）：cause 后的 `PC is at`/Call trace 栈帧进入 CausedBy [已实现]
+
+去重：KE CausedBy 含 `| at=` 时按清洗后原因行+栈顶帧精确匹配；`killed by signal` 附 `SIG...` 符号名，避免数字清洗后信号号丢失 [已实现]。
 ```
 
 ### SR / Assert / WCN

@@ -1481,3 +1481,47 @@ def test_swt_top_frame_splits_same_blocked_detail(tmp_path):
     }
     _before, after = dedup(records)
     assert len(after) == 2
+
+
+def test_ke_panic_prefers_kernel_panic_and_extracts_top_frame(tmp_path):
+    """KE：忽略泛化 panic 头，取 Kernel panic 原因行 + PC/内核栈顶帧。"""
+    detail = [
+        "Reboot into panic",
+        "Kernel panic - not syncing: Unable to handle kernel NULL pointer dereference at virtual address 0000000000000018",
+        "CPU: 0 PID: 123 Comm: kworker",
+        "PC is at foo_driver_probe+0x1c/0x120",
+        "Call trace:",
+        " [<ffffff8008abcd12>] foo_driver_probe+0x1c/0x120 [mymod]",
+    ]
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-092852",
+                        detail_lines=detail, summary="类型: KE\n")
+    caused = extract_caused_by("KE", pkg)
+    assert caused == (
+        "Kernel panic - not syncing: Unable to handle kernel NULL pointer dereference at virtual address 0000000000000018"
+        " | at=foo_driver_probe+0x1c/0x120")
+
+
+def test_ke_native_hang_bracket_frame_normalized(tmp_path):
+    """KE NativeHang：Call trace 首帧去绝对地址，保留符号/偏移/模块。"""
+    detail = [
+        "Native hang monitor trigger: system_server",
+        "Call trace:",
+        " [<ffffff8008abcd12>] watchdog_loop+0x20/0x100 [kernel]",
+        " [<ffffff8008abcd34>] next_frame+0x11/0x40 [kernel]",
+    ]
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-092900",
+                        detail_lines=detail, summary="类型: KE\n")
+    caused = extract_caused_by("KE", pkg)
+    assert caused == (
+        "Native hang monitor trigger: system_server"
+        " | at=watchdog_loop+0x20/0x100 [kernel]")
+
+
+def test_ke_killed_by_signal_appends_symbolic_name(tmp_path):
+    """KE killed by signal：补 SIG 符号名，避免 dedup 去数字后信号号丢失。"""
+    pkg = _make_package(str(tmp_path), "KE", "2026-08-12-093000")
+    with open(os.path.join(pkg, "detail.txt"), "w", encoding="utf-8") as f:
+        f.write("kernel: foo process 1234 (system_server) killed by signal 9\n")
+    caused = extract_caused_by("KE", pkg)
+    assert caused == ("kernel: foo process 1234 (system_server) "
+                      "killed by signal 9 (SIGKILL)")
