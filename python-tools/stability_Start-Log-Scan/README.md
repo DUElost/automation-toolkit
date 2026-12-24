@@ -37,6 +37,11 @@ python start_log_scan.py -m <模式> -d <日志目录> -p <地点>
 | `-sz` | 跳过解压 zip 文件 | 无参数 |
 | `-inc` | 增量扫描：全量写 `_org.xls`，去重报告仅保留相对上次 `_org.xls` 的新增 Path | 无参数 |
 | `-nw` / `--no_whitelist` | 关闭白名单校验（忽略 pkglist 过滤）；不传时默认启用白名单校验 | 无参数 |
+| `-w` / `--extract-workers` | 解压并发线程数（默认 5；所有扫描模式生效） | `5` |
+| `--clean-dec` | 流式解压解析：每个 dbg 解析后立即删除临时 `.DEC`（仅 AEE/TNE 模式；报表 Path 指向的逻辑 `.DEC` 不再保留） | 无参数 |
+| `--work-dir` | `aee_extract` 临时解压工作目录（仅 AEE/TNE 模式；建议独立大盘） | `/data/scan_tmp` |
+| `--min-free-gb` | 解压前与运行期最小保留磁盘空间 GB（默认 2.0；`<=0` 关闭检查；所有扫描模式生效） | `5` |
+| `--no-lock` | 跳过同目录防双开 flock 文件锁（仅 AEE/TNE 模式） | 无参数 |
 | `-b` | 指定扫描往前第几天的日志，-1 表示所有 | `-1` |
 | `-del` | 删除不提交的 log 目录 | 无参数 |
 | `-merge_files` | 合并多个已生成的 xls（`_org.xls` 或去重 xls） | `a_org.xls b_org.xls` |

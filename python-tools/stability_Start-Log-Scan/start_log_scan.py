@@ -45,6 +45,16 @@ if __name__ == "__main__":
       help="增量扫描：仍生成全量_org.xls；去重报告仅保留相对同目录上次_org.xls的新增Path")
     parser.add_argument("-nw", "--no_whitelist", dest="no_whitelist", action="store_const", const=True, default=False, metavar="关闭白名单校验",
       help="关闭白名单校验（忽略pkglist过滤）；不传时默认开启白名单校验")
+    parser.add_argument("-w", "--extract-workers", dest="extract_workers", metavar="解压并发线程数", type=int, default=5,
+      help="aee_extract 解压并发线程数，默认 5（所有扫描模式生效）")
+    parser.add_argument("--clean-dec", dest="clean_dec", action="store_true", default=False,
+      help="流式解压解析：每个 dbg 解压并解析后立即删除临时 .DEC，避免大批量扫描打满磁盘（仅 AEE/TNE 模式生效）")
+    parser.add_argument("--work-dir", dest="extract_work_dir", metavar="解压临时工作目录", type=str, default=None,
+      help="指定 aee_extract 临时解压目录（建议指向独立物理盘，避免压垮系统盘；仅 AEE/TNE 模式生效）")
+    parser.add_argument("--min-free-gb", dest="min_free_gb", metavar="最小保留磁盘空间GB", type=float, default=2.0,
+      help="解压前检查与运行期熔断的最小剩余磁盘空间（GB，默认 2.0；<=0 关闭检查；所有扫描模式生效）")
+    parser.add_argument("--no-lock", dest="no_lock", action="store_true", default=False,
+      help="跳过同目录防双开 flock 文件锁（仅 AEE/TNE 模式生效）")
     choices_list = [
      SCAN_MODE_AEE_TNE, SCAN_MODE_AEE, SCAN_MODE_TNE, SCAN_MODE_FANS, 
      SCAN_MODE_USIC, SCAN_MODE_PLATFORM, 
@@ -205,6 +215,11 @@ if __name__ == "__main__":
             limit_dbg_count = args.limit_dbg_count
             incremental = args.incremental
             no_whitelist = args.no_whitelist
+            extract_workers = args.extract_workers
+            clean_dec = args.clean_dec
+            extract_work_dir = args.extract_work_dir
+            min_free_gb = args.min_free_gb
+            no_lock = args.no_lock
             TEST_LOGGER.info("获取输入参数：")
             TEST_LOGGER.info("-del [删除不提交日志目录]：{}".format(delete_logs))
             TEST_LOGGER.info("-s [跳过所有解压步骤]：{}".format(skip_extract))
@@ -257,6 +272,11 @@ if __name__ == "__main__":
             incremental = False
             no_whitelist = False
             limit_dbg_count = 0
+            extract_workers = 5
+            clean_dec = False
+            extract_work_dir = None
+            min_free_gb = 2.0
+            no_lock = False
             TEST_LOGGER.info("默认扫描模式：0，扫描路径：{}".format(scan_root_dir))
         else:
             sys.exit(0)
@@ -273,7 +293,17 @@ if __name__ == "__main__":
     TEST_LOGGER.info("工具当前目录：{}\n".format(cur_tool_dir))
     if scan_mode in [SCAN_MODE_AEE_TNE, SCAN_MODE_AEE, SCAN_MODE_TNE, SCAN_MODE_JENKINS, SCAN_MODE_HWASAN, 
      SCAN_MODE_FUZZ, SCAN_MODE_TRANSSION]:
-        scanner = ScanAeeTne(scan_mode, scan_place, days_before, scan_root_dir, cur_tool_dir, skip_extract, skip_unzip, nas_address, task_tag, special_build_prefix, delete_logs, limit_dbg_count=limit_dbg_count, incremental=incremental, ignore_pkglist=no_whitelist)
+        scanner = ScanAeeTne(
+            scan_mode, scan_place, days_before, scan_root_dir, cur_tool_dir,
+            skip_extract, skip_unzip, nas_address, task_tag, special_build_prefix,
+            delete_logs, limit_dbg_count=limit_dbg_count, incremental=incremental,
+            ignore_pkglist=no_whitelist,
+            extract_workers=extract_workers,
+            clean_dec=clean_dec,
+            extract_work_dir=extract_work_dir,
+            min_free_gb=min_free_gb,
+            no_lock=no_lock,
+        )
         loggerName = datetime.datetime.now().strftime("LogScanAeeTne_%Y_%m_%d_%H_%M_%S.log")
         loggerPath = os.path.join(PathManager.log_folder, loggerName)
         TEST_LOGGER.resetLogFile(loggerPath)
@@ -407,6 +437,20 @@ if __name__ == "__main__":
                                                             TEST_LOGGER.info("开始日志扫描 ScanTneUpload {}".format(cur_datetime_formatted))
                                                             TEST_LOGGER.info("**************************************************\n")
     
+    # 所有扫描模式统一应用 CLI 解压安全参数；仅 AEE/TNE 支持流式清理/工作目录/目录锁
+    aee_tne_modes = [SCAN_MODE_AEE_TNE, SCAN_MODE_AEE, SCAN_MODE_TNE, SCAN_MODE_JENKINS,
+                     SCAN_MODE_HWASAN, SCAN_MODE_FUZZ, SCAN_MODE_TRANSSION]
+    is_aee_tne_mode = scan_mode in aee_tne_modes
+    if not is_aee_tne_mode and (clean_dec or extract_work_dir or no_lock):
+        TEST_LOGGER.warn("--clean-dec / --work-dir / --no-lock 仅在 AEE/TNE 扫描模式生效，当前模式将忽略这些参数")
+    scanner.apply_extract_options(
+        extract_workers=extract_workers,
+        min_free_gb=min_free_gb,
+        clean_dec=clean_dec if is_aee_tne_mode else None,
+        extract_work_dir=extract_work_dir if is_aee_tne_mode else None,
+        no_lock=no_lock if is_aee_tne_mode else None,
+    )
+
     # 执行扫描
     # 执行扫描
     start_time = datetime.datetime.now()

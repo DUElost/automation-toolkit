@@ -23,9 +23,11 @@ from modules.analyse.tne.types.tne01 import Tne01
 from modules.common.Logger import TEST_LOGGER
 from modules.common.Utils import random_str
 
-def analyse_aee(exp_main_file, to_recognize_except=True, extra_jira_tag=None, use_bi_hash=False):
+def analyse_aee(exp_main_file, to_recognize_except=True, extra_jira_tag=None, use_bi_hash=False,
+                logical_exp_main_path=None):
     TEST_LOGGER.debug("开始解析Aee文件：{}".format(exp_main_file))
-    aee = Aee(exp_main_file, to_recognize_except, extra_jira_tag, use_bi_hash=use_bi_hash)
+    aee = Aee(exp_main_file, to_recognize_except, extra_jira_tag, use_bi_hash=use_bi_hash,
+              logical_exp_main_path=logical_exp_main_path)
     try:
         aee.analyse()
     except:
@@ -38,8 +40,10 @@ class Aee(object):
     # 同一 data 根下 mobilelog 缺失时短路，避免每条 AEE 重复探测
     _mobile_log_missing_paths = set()
 
-    def __init__(self, exp_main_path, to_recognize_except=True, extra_jira_tag=None, use_bi_hash=False):
+    def __init__(self, exp_main_path, to_recognize_except=True, extra_jira_tag=None, use_bi_hash=False,
+                 logical_exp_main_path=None):
         self._Aee__exp_main_path = exp_main_path
+        self._Aee__logical_exp_main_path = logical_exp_main_path or exp_main_path
         self._Aee__exp_main_build_version = None
         self._Aee__recognize_except = to_recognize_except
         self._Aee__use_bi_hash = use_bi_hash
@@ -265,7 +269,8 @@ class Aee(object):
         """
         从 __exp_main.txt 同级 data 目录下的 mobilelog/main_log 中兜底获取 BIHash
         """
-        data_path = os.path.dirname(os.path.dirname(os.path.dirname(self._Aee__aee_dir)))
+        logical_aee_dir = os.path.dirname(self._Aee__logical_exp_main_path or self._Aee__aee_dir)
+        data_path = os.path.dirname(os.path.dirname(os.path.dirname(logical_aee_dir)))
         mobile_log_path = os.path.join(data_path, "debuglogger", "mobilelog")
         if mobile_log_path in Aee._mobile_log_missing_paths:
             return False
@@ -330,7 +335,7 @@ class Aee(object):
         """
         if not self._Aee__version:
             regex_version = re.compile("([a-zA-Z0-9]+-)+\\d{6}V\\d+[a-zA-Z]*")
-            regex_rlt = re.search(regex_version, self._Aee__exp_main_path)
+            regex_rlt = re.search(regex_version, self._Aee__logical_exp_main_path)
             if regex_rlt:
                 self._Aee__version = regex_rlt.group()
                 if self._Aee__exp_main_build_version:

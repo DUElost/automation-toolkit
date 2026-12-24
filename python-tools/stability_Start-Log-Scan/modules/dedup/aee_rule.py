@@ -57,6 +57,21 @@ def str_similar(str_1, str_2, format_str=True, absolute_equal=False):
     return difflib.SequenceMatcher(None, str_1, str_2).quick_ratio() * 100
 
 
+def str_similar_pre_normalized(raw_1, norm_1, raw_2, norm_2):
+    """与 str_similar(raw_1, raw_2, format_str=True, absolute_equal=False) 语义完全等价，
+    但复用调用方已预规范化的字符串，避免 O(N^2) 重复正则开销。
+    """
+    if _SPRD_MINIDUMP_KE in raw_1 and _SPRD_MINIDUMP_KE in raw_2:
+        if _SPRD_KERNEL_CRASH in raw_1 and _SPRD_KERNEL_CRASH in raw_2:
+            return 100 if raw_1 == raw_2 else 0
+        return 0
+
+    if _SPRD_MINIDUMP_KE in raw_1 or _SPRD_MINIDUMP_KE in raw_2:
+        return 0
+
+    return difflib.SequenceMatcher(None, norm_1, norm_2).quick_ratio() * 100
+
+
 def is_singleton(path, caused_by):
     return "fatal" in str(path) and "detailToBeDone" in str(caused_by)
 
