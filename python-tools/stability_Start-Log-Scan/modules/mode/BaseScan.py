@@ -1730,6 +1730,20 @@ class ScanBase(ABC):
                 missing_file_list.append(critical_file)
         return missing_file_list
 
+    def apply_extract_options(self, extract_workers=None, clean_dec=None,
+                              extract_work_dir=None, min_free_gb=None, no_lock=None):
+        """统一应用解压安全选项（start_log_scan 在构建任意扫描器后调用）。"""
+        if extract_workers is not None:
+            self._extract_workers = max(1, int(extract_workers or 5))
+        if clean_dec is not None:
+            self._clean_dec = bool(clean_dec)
+        if extract_work_dir is not None:
+            self._extract_work_dir = os.path.abspath(extract_work_dir) if extract_work_dir else None
+        if min_free_gb is not None:
+            self._min_free_gb = float(min_free_gb)
+        if no_lock is not None:
+            self._no_lock = bool(no_lock)
+
     def _check_extract_disk_space(self, dbg_file_list, target_dir=None):
         """解压前检查目标磁盘可用空间，空间明显不足时立即 fail-fast 退出。"""
         if self._min_free_gb <= 0 or not dbg_file_list:
@@ -1911,15 +1925,24 @@ class ScanBase(ABC):
                     return (None, {"dbg_file": dbg_file, "reason_code": reason_code, "detail": detail, "missing": missing}, False)
 
                 exp_main_tmp = os.path.join(tmp_dec, "__exp_main.txt")
+                logical_exp_main = os.path.join(self._get_dbg_dec_dir(dbg_file), "__exp_main.txt")
                 _rlt, _path, aee, _err_type, _err_detail = analyse_aee(
-                    exp_main_tmp, to_recognize_except, extra_jira_tag, use_bi_hash=use_bi_hash
+                    exp_main_tmp, to_recognize_except, extra_jira_tag,
+                    use_bi_hash=use_bi_hash,
+                    logical_exp_main_path=logical_exp_main,
                 )
                 if aee is not None:
-                    logical_exp_main = os.path.join(self._get_dbg_dec_dir(dbg_file), "__exp_main.txt")
                     aee._Aee__exp_main_path = logical_exp_main
 
-                if not self._clean_dec:
-                    dest_dec = self._get_dbg_dec_dir(dbg_file)
+                dest_dec = self._get_dbg_dec_dir(dbg_file)
+                if self._clean_dec:
+                    # 清理历史遗留的残缺 .DEC，避免旧目录长期占用空间并在后续扫描重复触发重解析
+                    if os.path.isdir(dest_dec) and self._get_dec_missing_critical_files_for_dir(dest_dec):
+                        shutil.rmtree(dest_dec)
+                else:
+                    # 旧残缺 .DEC 必须被本次结果替换；否则回写会被 isdir 判断跳过，扫描无法收敛
+                    if os.path.isdir(dest_dec) and self._get_dec_missing_critical_files_for_dir(dest_dec):
+                        shutil.rmtree(dest_dec)
                     if not os.path.isdir(dest_dec):
                         shutil.copytree(tmp_dec, dest_dec)
                 return (aee, None, False)

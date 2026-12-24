@@ -191,13 +191,22 @@ class SafeExtractAndDedupTest(unittest.TestCase):
                 ),
             )
 
+            # Pre-existing stale/incomplete .DEC must be cleaned up by --clean-dec
+            stale = Path(str(dbg) + ".DEC")
+            stale.mkdir()
+            (stale / "__exp_main.txt").write_text("stale", encoding="utf-8")
+
             class _FakeAnalyzed:
                 def __init__(self, exp_main_path):
                     self._Aee__exp_main_path = exp_main_path
 
-            def fake_analyse(exp_main_file, to_rec, extra_tag, use_bi_hash=False):
+            seen_logical = {}
+
+            def fake_analyse(exp_main_file, to_rec, extra_tag, use_bi_hash=False,
+                             logical_exp_main_path=None):
                 self.assertTrue(os.path.isfile(exp_main_file))
                 self.assertTrue(str(exp_main_file).startswith(str(work_dir)))
+                seen_logical["path"] = logical_exp_main_path
                 return (True, exp_main_file, _FakeAnalyzed(exp_main_file), None, None)
 
             scanner = _make_scanner(
@@ -215,8 +224,63 @@ class SafeExtractAndDedupTest(unittest.TestCase):
             self.assertEqual(1, len(results))
             expected_logical = os.path.join(str(dbg) + ".DEC", "__exp_main.txt")
             self.assertEqual(expected_logical, results[0]._Aee__exp_main_path)
-            # Clean-dec mode leaves zero .DEC in src and zero temp dirs in work_dir
+            self.assertEqual(expected_logical, seen_logical["path"])
+            # Clean-dec mode leaves zero .DEC in src (including stale) and zero temp dirs in work_dir
             self.assertFalse((ev_dir / "db.00.JE.dbg.DEC").exists())
+            self.assertEqual([], list(work_dir.iterdir()))
+
+    def test_stream_work_dir_replaces_incomplete_dec_and_converges(self):
+        """--work-dir 回写须替换残缺旧 .DEC，使后续扫描不再重复解析同一 dbg。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src_root = tmp_path / "src"
+            work_dir = tmp_path / "work"
+            ev_dir = src_root / "SN12345678" / "aee_exp" / "2026_1214_db.00.JE"
+            ev_dir.mkdir(parents=True)
+            dbg = ev_dir / "db.00.JE.dbg"
+            dbg.write_bytes(b"payload")
+            stale = Path(str(dbg) + ".DEC")
+            stale.mkdir()
+            (stale / "__exp_main.txt").write_text("stale", encoding="utf-8")
+            tool = _write_fake_extract_tool(
+                tmp_path / "fake_extract_ok2.sh",
+                (
+                    'dec="${1}.DEC"\n'
+                    'mkdir -p "$dec"\n'
+                    'printf "Exception Class: Java (JE)\\n" > "$dec/__exp_main.txt"\n'
+                    'printf "JE,1,2,3,4,5,6,com.demo.app\\n" > "$dec/ZZ_INTERNAL"\n'
+                    'printf "[ro.build.display.id]: [TEST-V1]\\n" > "$dec/SYS_PROPERTIES"\n'
+                    'exit 255\n'
+                ),
+            )
+
+            class _FakeAnalyzed:
+                def __init__(self, exp_main_path):
+                    self._Aee__exp_main_path = exp_main_path
+
+            def fake_analyse(exp_main_file, to_rec, extra_tag, use_bi_hash=False,
+                             logical_exp_main_path=None):
+                return (True, exp_main_file, _FakeAnalyzed(logical_exp_main_path), None, None)
+
+            scanner = _make_scanner(
+                src_root,
+                extract_workers=1,
+                clean_dec=False,
+                extract_work_dir=str(work_dir),
+                min_free_gb=0,
+            )
+            scanner._aee_extract = str(tool)
+            with mock.patch("modules.mode.BaseScan.analyse_aee", side_effect=fake_analyse):
+                results, failed = scanner._stream_extract_and_analyse([str(dbg)])
+
+            self.assertEqual([], failed)
+            self.assertEqual(1, len(results))
+            self.assertTrue(stale.is_dir())
+            for name in ("__exp_main.txt", "ZZ_INTERNAL", "SYS_PROPERTIES"):
+                self.assertTrue((stale / name).is_file(), name)
+            self.assertNotEqual("stale", (stale / "__exp_main.txt").read_text(encoding="utf-8"))
+            # Complete .DEC now exists -> dbg not re-listed for parsing
+            self.assertEqual([], scanner._ScanAeeTne__get_dbg_list([str(dbg)]))
             self.assertEqual([], list(work_dir.iterdir()))
 
     def test_scan_dir_lock_prevents_concurrent_duplicate(self):
@@ -305,6 +369,50 @@ class SafeExtractAndDedupTest(unittest.TestCase):
             self.assertEqual(["com.bad.one", "com.bad.two"], loaded)
             # File content untouched
             self.assertEqual("com.bad.one\ncom.bad.two\n", bl.read_text(encoding="utf-8"))
+
+    def test_aee_build_version_falls_back_to_logical_path_in_stream(self):
+        """流式模式分析临时目录时，版本兜底仍应使用逻辑（原始）路径。"""
+        from modules.analyse.aee.AnalyseAee import Aee
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            actual = tmp_path / "work" / ".sls_dec_x" / "db.00.JE.dbg.DEC" / "__exp_main.txt"
+            actual.parent.mkdir(parents=True)
+            actual.write_text("", encoding="utf-8")
+            logical = (tmp_path / "MLY-LX2-16-261126V361" / "aee_exp"
+                       / "db.00.JE.dbg.DEC" / "__exp_main.txt")
+            aee = Aee(str(actual), logical_exp_main_path=str(logical))
+            aee._Aee__get_build_version()
+            self.assertEqual("MLY-LX2-16-261126V361", aee._Aee__version)
+
+            aee_tmp = Aee(str(actual))
+            aee_tmp._Aee__get_build_version()
+            self.assertIsNone(aee_tmp._Aee__version)
+
+    def test_cli_flags_apply_to_non_aeetne_mode(self):
+        """非 AEE/TNE 模式也应接受并发数/磁盘水位参数，并忽略流式专属参数。"""
+        scanner_instance = mock.Mock()
+        scanner_ctor = mock.Mock(return_value=scanner_instance)
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = [
+                str(SCRIPT_PATH),
+                "-m", "6",
+                "-d", tmp,
+                "-p", "SH",
+                "-w", "3",
+                "--min-free-gb", "0.25",
+                "--clean-dec",
+            ]
+            with mock.patch.object(sys, "argv", argv):
+                with mock.patch("modules.mode.ScanAeeDaily.ScanAeeDaily", scanner_ctor):
+                    runpy.run_path(str(SCRIPT_PATH), run_name="__main__")
+
+        self.assertTrue(scanner_ctor.called)
+        scanner_instance.apply_extract_options.assert_called_once()
+        kw = scanner_instance.apply_extract_options.call_args.kwargs
+        self.assertEqual(3, kw["extract_workers"])
+        self.assertAlmostEqual(0.25, kw["min_free_gb"])
+        self.assertIsNone(kw["clean_dec"])
 
     def test_cli_flags_forwarded_to_scanaeetne(self):
         scanner_instance = mock.Mock()
