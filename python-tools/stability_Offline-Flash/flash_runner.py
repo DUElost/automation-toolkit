@@ -361,7 +361,14 @@ def do_flash(port, tid, timeout_s=1500, pre_reboot_wait=5):
             detail["reason"] = f"target port {port} no longer visible in sysfs"
             return verdict, detail
 
-        cmd = [exe, "-c", "firmware-upgrade", "-d", da, "-s", scatter, "-b", "auto"]
+        # Default firmware-upgrade; set STP_FLASH_OPERATION=format-download when
+        # GPT/protect layout shift triggers err 8504 "protect2: Data will be lost".
+        operation = os.environ.get("STP_FLASH_OPERATION", "firmware-upgrade").strip() or "firmware-upgrade"
+        cmd = [exe, "-c", operation, "-d", da, "-s", scatter, "-b", "auto"]
+        # Optional CLI extras (e.g. --disable_storage_life_cycle_check).
+        extra = [x for x in os.environ.get("STP_FLASH_EXTRA_ARGS", "").split() if x]
+        if extra:
+            cmd.extend(extra)
         log("start " + " ".join(cmd))
         with open(logf, "wb") as lf:
             proc = subprocess.Popen(cmd, cwd=TOOL_DIR, stdout=lf,
@@ -647,7 +654,12 @@ def verify_after(port, wait_adb=900, wait_boot=900):
     if boot != "1":
         return "verify_boot_incomplete", detail
     if inc == TARGET_INCREMENTAL or (disp or "").startswith(TARGET_DISPLAY_PREFIX):
-        if (fp or "").find(TARGET_INCREMENTAL) >= 0 and "LX2" in (model or "").upper():
+        # Derive expected model family from campaign target (LX2 or LX3 cross-flash).
+        want = "LX3" if (
+            "LX3" in TARGET_INCREMENTAL.upper()
+            or "LX3" in TARGET_DISPLAY_PREFIX.upper()
+        ) else "LX2"
+        if (fp or "").find(TARGET_INCREMENTAL) >= 0 and want in (model or "").upper():
             return "flashed_ok", detail
         return "verify_identity_mismatch", detail
     return "verify_wrong_version", detail
@@ -682,7 +694,8 @@ def main():
                     help="require LX2 in ro.product.model (default: off)")
     ap.add_argument("--out-dir", help="host-local output dir for state/logs/ledger")
     ap.add_argument("--with-oobe", action="store_true",
-                    help="after queue/canary, start oobe_runner --watch (required final step)")
+                    help="after each flashed_ok, skip OOBE immediately; also start "
+                         "end-of-queue catch-up watch (required; OOBE auto power-off)")
     ap.add_argument("--oobe-idle-rounds", type=int, default=120,
                     help="idle rounds for oobe_runner --watch (default 120)")
     args = ap.parse_args()
@@ -727,9 +740,19 @@ def main():
                      "detail": detail if isinstance(detail, dict) else {"err": detail}})
     if not os.path.exists(os.path.join(OUT_DIR, "baseline.json")):
         try:
+            # Include any port already on the campaign target (e.g. prior canary
+            # that classify() marks excluded_other_model after LX2→LX3 cross-flash).
+            seeded = []
+            for r in rows:
+                d = r.get("detail") if isinstance(r.get("detail"), dict) else {}
+                inc = d.get("incremental") or ""
+                disp = d.get("display_id") or ""
+                if (r["verdict"] == "already_target"
+                        or inc == TARGET_INCREMENTAL
+                        or disp.startswith(TARGET_DISPLAY_PREFIX)):
+                    seeded.append(r["port"])
             with open(os.path.join(OUT_DIR, "baseline.json"), "w", encoding="utf-8") as fh:
-                json.dump(sorted(r["port"] for r in rows
-                                 if r["verdict"] == "already_target"), fh)
+                json.dump(sorted(set(seeded)), fh)
         except OSError:
             pass
     if args.list:
@@ -759,6 +782,9 @@ def main():
                 if outcome == "flashed_ok" and not wrong:
                     ledger_add(port)
                     d["ledger_added"] = True
+                    # OOBE 静置会自动关机(常变 0e8d:2046)；在 ADB 仍在线窗口立刻跳过。
+                    if args.with_oobe:
+                        d["oobe_immediate"] = run_oobe_immediate(port)
                 if wrong:
                     log(f"!! target version also present on {wrong} "
                         f"-- wrong-target flash, halting host queue")
@@ -917,8 +943,8 @@ def main():
             log("canary done; stopping queue for review")
             break
     record({"event": "queue_finished", "flashed": flashed})
-    # 刷后设备常因 OOBE 静置掉到 0e8d:2046；开机后必须再跳 OOBE
-    # （刷机内嵌 provision_after_flash 不能替代这一步）。
+    # 单台 flashed_ok 后已立刻跳 OOBE；收尾 watch 只补漏仍未 skipped 的口
+    # （含刷后已掉到 0e8d:2046、需人工开机的机）。
     if args.with_oobe:
         start_oobe_watch(idle_rounds=args.oobe_idle_rounds)
     else:
@@ -927,22 +953,68 @@ def main():
     return 0
 
 
+def _oobe_allowed_products_arg() -> str:
+    """OOBE allowlist must include post-flash product (e.g. MLD-LX3 after LX2→LX3)."""
+    products = set(ALLOWED_PRODUCTS)
+    if "LX3" in TARGET_INCREMENTAL.upper() or "LX3" in TARGET_DISPLAY_PREFIX.upper():
+        products.update({"MLD-LX3", "MLD-LX3-RU"})
+    else:
+        products.update({"MLD-LX2", "MLD-LX2-RU"})
+    return ",".join(sorted(p for p in products if p))
+
+
+def run_oobe_immediate(port: str) -> dict:
+    """Skip OOBE on one port while ADB is still up (before OOBE auto power-off)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    oobe_py = os.path.join(here, "oobe_runner.py")
+    cmd = [sys.executable, "-u", oobe_py, "--port", port,
+           "--target-incremental", TARGET_INCREMENTAL,
+           "--allowed-products", _oobe_allowed_products_arg(),
+           "--out-dir", OUT_DIR]
+    log(f"OOBE immediate start port={port}")
+    try:
+        p = subprocess.run(
+            cmd, cwd=here, capture_output=True, text=True, timeout=180,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "STP_OFFLINE_FLASH_OUT": OUT_DIR})
+        out = ((p.stdout or "") + (p.stderr or "")).strip()
+        for line in out.splitlines()[-8:]:
+            log(f"  oobe|{line}")
+        detail = {"rc": p.returncode, "tail": out[-500:]}
+        record({"event": "oobe_immediate", "port": port, "rc": p.returncode})
+        if p.returncode == 0:
+            log(f"OOBE immediate ok port={port}")
+        else:
+            log(f"OOBE immediate rc={p.returncode} port={port} "
+                f"(will rely on end-of-queue watch / manual power-on)")
+        return detail
+    except subprocess.TimeoutExpired:
+        log(f"OOBE immediate timeout port={port}")
+        record({"event": "oobe_immediate", "port": port, "rc": 124})
+        return {"rc": 124, "error": "timeout"}
+    except OSError as e:
+        log(f"OOBE immediate failed port={port}: {e}")
+        record({"event": "oobe_immediate", "port": port, "error": str(e)})
+        return {"rc": -1, "error": str(e)}
+
+
 def start_oobe_watch(idle_rounds: int = 120) -> None:
-    """Spawn same-serial OOBE watcher; devices may still be 0e8d:2046 until powered on."""
+    """Spawn same-serial OOBE watcher; catch units that missed immediate skip."""
     here = os.path.dirname(os.path.abspath(__file__))
     oobe_py = os.path.join(here, "oobe_runner.py")
     logf = os.path.join(OUT_DIR, "oobe_watch.log")
     cmd = [sys.executable, "-u", oobe_py, "--watch",
            "--idle-rounds", str(idle_rounds), "--interval", "20",
            "--target-incremental", TARGET_INCREMENTAL,
+           "--allowed-products", _oobe_allowed_products_arg(),
            "--out-dir", OUT_DIR]
     with open(logf, "ab", buffering=0) as lf:
         proc = subprocess.Popen(
             cmd, cwd=here, stdout=lf, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True,
             env={**os.environ, "STP_OFFLINE_FLASH_OUT": OUT_DIR})
-    log(f"OOBE watch started pid={proc.pid} log={logf} "
-        f"(power on devices still on 0e8d:2046; do not skip this step)")
+    log(f"OOBE catch-up watch started pid={proc.pid} log={logf} "
+        f"(power on devices still on 0e8d:2046)")
     record({"event": "oobe_watch_started", "pid": proc.pid, "log": logf})
 
 

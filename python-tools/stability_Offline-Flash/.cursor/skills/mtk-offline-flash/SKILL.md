@@ -43,17 +43,23 @@ description: >-
 3. 金丝雀通过后，每台 host 串行执行  
    `python3 flash_runner.py --queue --with-oobe`。
 4. 同一 Agent host 必须串行刷机（脚本 flock）；不得在同 host 并行起多个 `flash_runner`。
-5. 等待各 host `queue_finished`，且 `flashed_ledger.json` 台数等于应刷台数。
-6. 如果出现非 `flashed_ok`，操作者必须停止该 host 队列并分诊，不得盲着重开全队。
+5. `--with-oobe` 时：操作者必须确认每台 `flashed_ok` 后立刻执行单口
+   `oobe_runner.py --port <usb>`（刷机脚本已内嵌）；队列结束还会再起 catch-up
+   `--watch` 补漏。不得再依赖「整队刷完才跳 OOBE」——OOBE 静置会自动关机
+   （常变 `0e8d:2046`），晚跳会漏机。
+6. 等待各 host `queue_finished`，且 `flashed_ledger.json` 台数等于应刷台数。
+7. 如果出现非 `flashed_ok`，操作者必须停止该 host 队列并分诊，不得盲着重开全队。
 
 ## 三、跳过 OOBE（必做收尾）
 
 按顺序执行：
 
-1. 检查 USB：刷后常见 `0e8d:2046`（关机）。
-2. 现场给仍停在 `2046` 的设备开机，直到 `adb devices -l` 出现 `device`。
-3. 如果第 2 节已带 `--with-oobe`，等待 `oobe_watch.log` 中对应口变为 `oobe_skipped`。
-4. 如果未带 `--with-oobe`，执行 `bash finish_oobe.sh --once`（或 `--watch`）。
+1. 优先核对：带 `--with-oobe` 时，每台刷完应已有对应口的 `oobe_skipped`
+   （见 `oobe_results.jsonl` / queue 日志中的 `OOBE immediate`）。
+2. 检查 USB：仍停 `0e8d:2046` 的是自动关机未跳过的机。
+3. 现场给仍停在 `2046` 的设备开机，直到 `adb devices -l` 出现 `device`。
+4. 执行 `bash finish_oobe.sh --watch`（或 `python3 oobe_runner.py --watch`）补漏；
+   队列结束的 catch-up watch 若已退出也必须重跑。
 5. `finish_oobe.sh` 在同串号时必须走 `oobe_runner.py`；在唯一串号时走 `OOBE.sh`
    （步骤对齐 `/data/apk-repo/incoming/OOBE.sh`）。
 6. 对照 `flashed_ledger.json` 与 `oobe_results.jsonl`：`oobe_skipped` 台数必须等于已刷台数。
