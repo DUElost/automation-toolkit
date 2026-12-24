@@ -224,6 +224,8 @@ def main():
         description="Same-serial OOBE skip (adb -t), scoped to flashed target build")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--watch", action="store_true")
+    ap.add_argument("--port",
+                    help="process only this USB sysfs port once (immediate post-flash OOBE)")
     ap.add_argument("--interval", type=int, default=25)
     ap.add_argument("--idle-rounds", type=int, default=24,
                     help="watch 模式连续多少轮没有新设备就退出（默认 24≈10 分钟）")
@@ -246,6 +248,27 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     log(f"config target={TARGET_INCREMENTAL} allowed_products={sorted(ALLOWED_PRODUCTS)} "
         f"out_dir={OUT}")
+
+    if args.port:
+        found = scan()
+        info = found.get(args.port)
+        if not info:
+            log(f"port {args.port}: not reachable on adb; skip")
+            rec({"port": args.port, "outcome": "oobe_not_reachable"})
+            return 2
+        if info.get("incremental") != TARGET_INCREMENTAL or info.get("product") not in ALLOWED_PRODUCTS:
+            log(f"port {args.port}: out of scope product={info.get('product')} "
+                f"incremental={info.get('incremental')}")
+            rec({"port": args.port, "outcome": "oobe_out_of_scope",
+                 "product": info.get("product"), "incremental": info.get("incremental")})
+            return 3
+        if args.port in done_ports():
+            log(f"port {args.port}: already oobe_skipped")
+            return 0
+        r = process(args.port, info)
+        log(f"  {args.port}: {r['outcome']} verify={r.get('verify', {}).get('values')} "
+            f"suw={r.get('on_setupwizard')}")
+        return 0 if r.get("outcome") == "oobe_skipped" else 1
 
     handled = done_ports()
     idle = 0
