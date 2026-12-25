@@ -139,7 +139,7 @@ smali a -o bin/monkey_d2.dex /tmp/monkey_d2_smali
 
 ---
 
-# 控件感知引擎 ControlMonkey（v2，自研）
+# 控件感知引擎 ControlMonkey（v3，自研）
 
 在现有 `monkey_d2` 链路上新增的“副屏控件感知”引擎（不依赖 AIMonkey / aim.jar）：
 通过 UiAutomation 读取 **display 2** 的可访问性节点树，按 `text / content-desc / clickable /
@@ -153,7 +153,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
   （证据：`evidence/a11y_display2_tree_20261224.txt`，探针：`bin/A11yProbe2.dex` / `src/A11yProbe2.smali`）。
 - 不能依赖 `getRootInActiveWindow()`（只返回 display 0 活动窗口）和 `waitForIdle()`
   （本机长期不 idle，会 `TimeoutException`；`uiautomator dump` 也是同因失败）。
-- 副屏常态（封面屏 Presentation）节点：`TextView`（日期/时钟，数字文本归一化成 `#num`）、
+- 副屏常态（封面屏 Presentation）节点：`TextView`（日期保留原文，时间等由数字/`:`/空格/`.` 组成的文本归一化成 `#num`）、
   `ImageView`（content-desc=壁纸名）、`View`（content-desc=`Battery 100 percent`），
   但 `clickable` 全为 false（手势由 `GestureRouter` 处理）；
   副屏相机（`SubScreenCameraActivity`）等 Activity 上有标准控件：
@@ -168,9 +168,10 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ## 用法
 
 ```bash
-./scripts/run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth]
-# 默认: 200 500 20 0 0 12
+./scripts/run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider]
+# 默认: 200 500 20 0 0 12 heuristic
 ./scripts/run_control_d2.sh 15 300 20 777 0 12
+# steps<=0 表示不限步数（仅受 runtimeMin 限制；需同时指定 runtimeMin>0，否则脚本报错退出）
 ```
 
 设备端直接运行（等价）：
@@ -197,7 +198,8 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
    - 计数 ≥5 时执行硬复位：`am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120`，
      副屏若 OFF 则再唤醒，等待 800ms 后计数归零继续（日志 `action=HARD_RESET ...`，计入 `hardResets`）。
 2. 深度优先遍历（默认限深 12），收集 `bounds 宽高>0` 的节点为 `NodeInfo`：
-   `cls / text(数字归一化) / desc / rid / bounds / clickable / scrollable`，签名 = `cls#text#desc#rid`。
+   `cls / text(仅由数字/`:`/空格/`.` 组成的文本归一化为 `#num`，含其他字符保留原文) / desc / rid / bounds / clickable / scrollable`，
+   签名 = `cls#text#desc#rid`。
 3. **页面/元素跟踪（v2）**：用当前节点树的签名序列（`sig;` 拼接）作为页面 key，统计唯一页面数 `pages` 与页面标签；
    记录 `(pageId, 元素签名)` 的已尝试次数 `sTried`，并在同页停留步数 `sSamePageStreak` 超阈值（6）时进入逃逸逻辑。
 4. 选择动作：
@@ -223,6 +225,24 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
    同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets`）写到
    `/data/local/tmp/ControlMonkey/summary.json`，并在每个新页面首次出现时保存 `pages/page-<id>.xml`
    （与 Fastbot 输入相同的 `<node ... bounds="[l,t][r,b]">` 树，限深 25）。
+
+### 复核修复记录（2026-12-25 外部门禁评审）
+
+- **PR #57 评审**：`fbClickBlocked` 分支反转（`visitCount>=4` 或 `triedElem>=2` 才拦截重复点击）；滚动门控概率修正为
+  40%（`scrollGate`，存在未尝试元素时 `rand<40` 拦截）、门控改为惰性计算；XML 快照仅在 `sPages.size()` 增长时写入；
+  `REWAKE`（仅 `streak==3`，不清零计数）与 `HARD_RESET`（`streak>=5`）解耦；`writeText` 改用 `java.nio.file.Files.write`
+  并记录失败日志；`hardReset` 重定向子进程输出并记录异常；dex 推送改为 md5 比对（跨平台）。
+- **PR #54 评审**：`norm` 4 处跳转反转（此前所有非空文本都被归一化为 `#num`）→ 改为仅数字/`:`/空格/`.` 组成的文本归一化，
+  其余保留原文；`weight` 下限钳制 `if-lez`→`if-gtz`（此前试过 1 次权重即塌缩为 1）；`tapNode` 边界判断 `if-le`→`if-gt`
+  （此前恒定点击控件左上 1/8 固定点，现为 1/8 边距内随机点）；`run_control_d2.sh`/`run_monkey_d2.sh` 去除 Bash 4 `mapfile`，
+  兼容 macOS Bash 3.2；`tryWake` 缓存 system Context（`sWakeCtx`）；`steps<=0` 表示不限步数（仅受 `runtimeMin` 限制，
+  脚本在两者同时为 0 时报错退出）。
+- **PR #56 评审**：`findNodeAt` 改为返回包含坐标的**最小面积**候选节点（同面积取 DFS 靠后/最内层），避免子按钮点击被
+  归因给外层全屏容器；`FB_SCROLL_*` 不再调用 `markPointTried`（日志 target=`fb:scroll`，不污染元素覆盖/尝试计数）；
+  `fbInit`/`fastbotAct` 增加异常兜底（`InitAgent` 失败自动回退启发式并关闭 fastbot；`fastbotAct` 异常回退启发式并打印日志）；
+  `FB_FUZZ` 每个 burst 动作后间隔 400ms（降低双击灭屏窗口风险）；启动横幅补充 `decider` 参数。
+- 修复后重建 `bin/ControlMonkey.dex`（20,212 B，md5 `bcff29e3a152731c721283a6f83f388d`），并重跑多种子验证与 A/B
+  以刷新基线数据（见 `evidence/multiseed_validation_20261225.md`、`evidence/p0_hybrid_ab_20261225.md`）。
 
 ## 实测结果（2026-12-24）
 
@@ -257,7 +277,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 150 步：`SUMMARY steps=150 ok=148 fail=2 empty=0 uniqueNodes=18 pages=8`，动作含 `TAP_NODE 83 + LONG_NODE 24 + GESTURE 22 + ESCAPE_LONG 15 + SWIPE_NODE 4 + BACK 2`。
 - 400 步：`SUMMARY steps=390 ok=389 fail=1 empty=10 uniqueNodes=18 pages=7`（`TAP_NODE 221 + GESTURE 79 + LONG_NODE 44 + ESCAPE_LONG 41 + SKIP_NO_WINDOW 10 + SWIPE_NODE 3 + BACK 1 + TAP_RANDOM 1`）。
 - 覆盖到的副屏页面/元素（18 个元素）：
-  - 封面屏（NORMAL）：`home_date`/`home_time_image`（数字文本归一化 `#num`）、`home_static_wallpaper`（ImageView，desc=壁纸名）、`Battery 100 percent`；
+  - 封面屏（NORMAL）：`home_date`/`home_time_image`（该记录采集于复核修复前，`norm` 缺陷使全部非空文本显示 `#num`；修复后日期等保留原文，时间仍为 `#num`）、`home_static_wallpaper`（ImageView，desc=壁纸名）、`Battery 100 percent`；
   - 壁纸选择器（长按封面屏触发，`focused=true`）：`ViewPager(wallpaper_carousel)`、`RecyclerView`、`FrameLayout(wallpaper_carousel_page_root)`（点击应用壁纸回封面屏）；
   - 副屏相机（手势右滑触发）：`Take photo`(sub_screen_shutter)、`Session photos`(sub_screen_thumbnail)、`Beauty mode`(sub_screen_beauty_frosted)、
     `Flash is on`(sub_screen_flash_tip)、`Delete photo`(sub_screen_delete)、`Session photo preview`(sub_screen_review_image)、
@@ -267,21 +287,22 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   （回封面屏后壁纸 desc 变化即产生新元素/新页面）；副屏相机页面窗口为 `NOT_FOCUSABLE`，BACK 键注入无效（仅在焦点窗口如壁纸选择器有效），
   相机页靠手势/点击返回；BACK 紧贴 Activity 启动瞬间偶尔仍失败（重试 1 次后，400 步中仅 1 次）。
 
-### 多种子长跑验证（2026-12-25）
+### 多种子长跑验证（2026-12-25，统一复核修复后刷新）
 
-4 个种子 × 500 步（throttle 200ms、gesture 15%、depth 12，共约 21 分钟；每个种子开始前复位到封面屏）：
-`20261225 / 20261226 / 31415926 / 27182818`。
+4 个种子 × 500 步（throttle 200ms、gesture 15%、depth 12，约 20.5 分钟；每个种子开始前复位到封面屏）：
+`20261225 / 20261226 / 31415926 / 27182818`。引擎 md5 `bcff29e3a152731c721283a6f83f388d`（20,212 B）。
 
-| seed | steps(ok) | fail | empty | uniqueNodes | pages | rewakes |
-|---|---|---|---|---|---|---|
-| 20261225 | 490 | 0 | 10 | 18 | 7 | 0 |
-| 20261226 | 485 | 0 | 15 | 18 | 8 | 0 |
-| 31415926 | 488 | 0 | 12 | 18 | 7 | 0 |
-| 27182818 | 488 | 0 | 12 | 19 | 8 | 0 |
+| seed | steps(ok) | fail | empty | uniqueNodes | pages | rewakes | hardResets |
+|---|---|---|---|---|---|---|---|
+| 20261225 | 485 | 0 | 15 | 16 | 7 | 0 | 0 |
+| 20261226 | 488 | 0 | 12 | 19 | 9 | 0 | 0 |
+| 31415926 | 494 | 0 | 6 | 18 | 9 | 0 | 0 |
+| 27182818 | 479 | 0 | 21 | 18 | 7 | 0 | 0 |
 
-- 合计 2000 次循环 = 1951 次成功注入 + 49 次 `SKIP_NO_WINDOW`（2.45%，副屏 Activity 切换瞬间空档）；`fail=0`、`ok=0` 行 0、`rewakes=0`。
-- 跨种子并集：**19 个元素、9 种页面形态**；种子 27182818 首次覆盖宠物壁纸页
+- 合计 2000 次循环 = 1946 次成功注入 + 54 次 `SKIP_NO_WINDOW`（2.7%，副屏 Activity 切换瞬间空档）；`fail=0`、`ok=0` 行 0、`rewakes=0`。
+- 跨种子并集：**19 个元素、10 种页面形态**（均值 17.75 元素、8.0 页面）；两组（含 A/B fastbot 组）均覆盖宠物壁纸页
   （`ImageView "Corgi pet live wallpaper" (id=pet_wallpaper)`）。
+- `norm` 修复后文本标签正确：`home_date` = `"Fri, Dec 25"`、`delete_title` = `"Delete this photo?"`、`delete_confirm` = `"Delete"`、`delete_cancel` = `"Cancel"`，`home_time_image`（时间）仍为 `#num`。
 - 跑后检查：副屏 `state ON`、ControlMonkey 崩溃 0、残留进程 0、`/data/tombstones` 无新增、副屏应用无 crash/ANR。
 - 完整汇总与元素清单见 `evidence/multiseed_validation_20261225.md`（原始日志在本地 `logs/`，不入库）。
 
@@ -325,11 +346,14 @@ fastbot_local/
 3. 每步 `AiClient.getAction(actId, xml)`：`actId` = `d2_<pageKey.hashCode 十六进制>`（基于页面节点签名，跨种子/跨轮次稳定）；
 4. `Operate` 映射到副屏动作：
    - `CLICK`/`FEED` → 在 `pos=[l,t,r,b]` 内点击（`FEED` 不做文本输入）；`LONG_CLICK` → 720ms 长按；
+     点击/长按后按“包含该坐标的**最小面积**候选节点（同面积取最内层）”记录元素覆盖（`findNodeAt`）；
    - `SCROLL_TOP_DOWN`/`SCROLL_BOTTOM_UP`/`SCROLL_LEFT_RIGHT`/`SCROLL_RIGHT_LEFT` → rect 内对应方向滑动（`SCROLL_BOTTOM_UP_N` 执行 2 次）；
+     滑动只记手势/滚动（日志 target=`fb:scroll`），**不**把中心点处控件计入元素覆盖/尝试计数；
    - `BACK` → 仅副屏有焦点窗口（如壁纸选择器）时执行，否则回退；`NOP` → 空操作；
-   - `FUZZ` → 2~3 次随机手势/点击 burst；
+   - `FUZZ` → 2~3 次随机手势/点击 burst（每个动作后间隔 400ms，避开双击灭屏窗口）；
    - `START`/`RESTART`/`CLEAN_RESTART`/`ACTIVATE`/`SHELL_EVENT`/`CRASH` 等副屏不适用动作 → 回退启发式 `chooseAndAct()`；
-   - `getAction` 返回空/失败时同样回退启发式。
+   - `getAction` 返回空/失败时同样回退启发式；`InitAgent` 或 `fastbotAct` 抛出异常时捕获并回退启发式（打印日志，
+     `InitAgent` 失败还会置 `sUseFastbot=false`，`summary.json` 中 decider 记为 heuristic）。
 5. 模型文件由 Fastbot native 自动维护：`/sdcard/fastbot_externaldisplay_d2.fbm`（跨轮次复用 Q 模型）。
 6. **P0 轻量混合（启发式 + Fastbot）**：对 Fastbot 的提案做两层门控，被拦截则回退启发式 `chooseAndAct()`：
    - 点击类（`CLICK`/`FEED`）：坐标命中节点若全局 `visitCount >= 4` 或本页 `triedElem >= 2` → 拦截（防重复点击）；
@@ -346,34 +370,27 @@ fastbot_local/
 - 启发式默认模式回归通过（5 步 `ok=5 fail=0`）。
 - 备注：Fastbot 冷启动阶段模型探索较保守（短跑会重复点同一控件）；模型文件跨轮次复用，长时间/多轮运行后覆盖应逐步提升。
 
-#### A/B 多种子长跑对比（2026-12-25，4 seed × 500 步，每种子前清 `.fbm`）
+#### A/B 多种子长跑对比（2026-12-25，统一复核修复后重测，4 seed × 500 步，每种子前清 `.fbm`）
 
-- heuristic：`1969 ok + 31 empty`（2000 次循环），`fail=0`；并集 **18 元素 / 9 种页面形态**（均值 15.0 元素、6.75 页面），约 100 步内饱和。
-- fastbot：`1869 ok + 131 empty`，`fail=0`，native 失败 0；并集 **15 元素 / 11 种页面形态**（均值 10.75 元素、9.0 页面），首次覆盖宠物壁纸页，覆盖增长持续到约 300 步。
-- 动作：heuristic 以 `TAP_NODE/GESTURE/LONG_NODE` 为主；fastbot 以 `FB_CLICK`（915）+ 四方向 `FB_SCROLL_*`（738）为主，约 11% 回退启发式。
-- 结论：元素覆盖启发式更优，页面形态探索 Fastbot 更优；后续可做“启发式 + Fastbot 混合/按页面调度”。完整数据见 `evidence/ab_heuristic_vs_fastbot_20261225.md`。
+> 说明：早先“纯 Fastbot（无 P0 门控）”与首版 P0（门控反转）两批数据均采集于含复核缺陷的旧引擎/错误门控，已作废。
+> 下表为 PR #57 评审 + PR #54/#55/#56 统一复核全部修复后的重测（fastbot 决策层含 P0 轻量混合门控；
+> 30 分钟，16:58:56–17:40:18；完整数据见 `evidence/p0_hybrid_ab_20261225.md` 与 `evidence/ab_heuristic_vs_fastbot_20261225.md`）：
 
-#### P0 复测（评审修复后；轻量混合 + 预授权 + XML/JSON 产物 + 硬复位，2026-12-25，4 seed × 500 步）
-
-> PR #57 评审发现首版门控分支/概率反转、XML 快照判定、dex 大小比对、REWAKE 计数耦合等问题，已修复并重编
-> （19,804 B，md5 `a31c3a98771fd4cc065c2903d60362a6`）；修复前 A/B 数据作废。以下为修复后复测
-> （同一 A/B 脚本，每种子前复位并清 `.fbm`；完整数据见 `evidence/p0_hybrid_ab_20261225.md`）：
-
-- heuristic：`1945 ok + 55 empty`（2000 次循环），`fail=0`，`hardResets=0`；uniqueNodes 18/18/18/18（均值 18.0），pages 7/7/7/7（均值 7.0），并集 **18 元素 / 7 页面形态**。
-- fastbot(P0)：`1907 ok + 93 empty`，`fail=0`，`hardResets=0`，native 失败 0；uniqueNodes 18/19/16/19（均值 **18.0**，P0 前 10.75），pages 8/9/8/8（均值 **8.25**），并集 **19 元素 / 8 页面形态**（P0 前并集 15 元素 / 11 页面）。
-- fastbot(P0) 并集为启发式超集：独有元素 `ImageView "Corgi pet live wallpaper" (id=pet_wallpaper)`、独有页面
-  `Corgi pet live wallpaper nodes=9`；元素覆盖与启发式持平（均值 18.0 vs 18.0，并集 19 vs 18），页面形态更高（8.25 vs 7.0）。
-- fastbot 回退启发式占比 52.9%（P0 前约 11%）：修正后的防重复点击门控（`visit>=4` 或 `tried>=2` 拦截）与滚动门控
-  （未尝试元素存在时 40% 拦截）按设计生效，Fastbot 自身动作 `FB_SCROLL_*` 790、`FB_CLICK` 104、`FB_BACK` 4。
-- 硬复位（连续 5 步空窗口）在本轮 A/B 未自然触发（`hardResets=0`），已用反射冒烟测试单独验证 `hardReset()` 设备端 `rc=0`。
+- heuristic：`1946 ok + 54 empty`（2000 次循环），`fail=0`，`hardResets=0`；uniqueNodes 16/19/18/18（均值 17.75），pages 7/9/9/7（均值 8.0），并集 **19 元素 / 10 页面形态**。
+- fastbot(P0)：`1949 ok + 49 empty + 2 fail`（2 次为 seed 20261226 step 431–432 连续两步 nodes=5 过渡窗口的瞬态注入失败，step 433 恢复），`hardResets=0`，native 失败 0；uniqueNodes 19/16/17/19（均值 **17.75**），pages 8/10/9/9（均值 **9.0**），并集 **19 元素 / 8 页面形态**。
+- 元素覆盖两组持平：均值 17.75 vs 17.75、并集 19 vs 19（元素并集完全一致）；两组均覆盖宠物壁纸页。
+  页面形态 fastbot 均值更高（9.0 vs 8.0），启发式并集更多（10 vs 8，独有 `FrameLayout nodes=11/8`）。
+- fastbot 组 1951 步中 Fastbot 自身动作 1046 步（53.6%：`FB_SCROLL_*` 890、`FB_CLICK` 152、`FB_BACK` 4），
+  回退启发式 905 步（46.4%，门控拦截重复点击/部分滚动后由启发式接管）；`FB_SCROLL_*` 仅记手势（target=`fb:scroll`）。
+- 硬复位（连续 5 步空窗口）与 REWAKE 在本轮 A/B 未自然触发（`hardResets=0`、`rewakes=0`），已用反射冒烟单独验证 `hardReset()` 设备端 `rc=0`。
 
 ## 局限与后续
 
 - 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。
-- 数字文本已归一化，但动态文案（如天气、通知）仍会产生新签名，覆盖率数字偏高。
+- 纯数字/时间类文本归一化为 `#num`，但动态文案（如日期 `Fri, Dec 25`、通知）保留原文，跨天/内容变化会产生新签名，覆盖率数字偏高。
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
-- P0 混合门控为固定阈值（visit>=4 / tried>=2 / 滚动 40% 门控），修复后 fastbot 回退启发式约 53%（Fastbot 冷启动重复点击提案多）；
-  页面深度探索（P1：动作回放/按页面调度/弹窗处理、阈值自适应）尚未实现，Fastbot 的页面形态并集存在批次波动。
-- 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）。
+- P0 混合门控为固定阈值（visit>=4 / tried>=2 / 滚动 40% 门控），修复后 fastbot 回退启发式约 46%（Fastbot 冷启动重复点击提案多）；
+  页面深度探索（P1：动作回放/按页面调度/弹窗处理、阈值自适应）尚未实现，fastbot 与启发式的页面形态并集互有差异且存在批次波动。
+- 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（本轮 2/2000 步）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
   `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。

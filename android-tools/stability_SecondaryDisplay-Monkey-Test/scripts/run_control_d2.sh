@@ -10,17 +10,20 @@
 #
 # 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
 # 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/summary.json 与 pages/page-<id>.xml（每个新页面首次出现时快照）
+# 注: steps<=0 表示不限步数（仅受 runtimeMin 限制，需 runtimeMin>0；rt 与 steps 同为 0 时脚本报错退出）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 if [ -z "${ANDROID_SERIAL:-}" ]; then
-  mapfile -t _devs < <(adb devices | awk 'NR>1 && $2=="device"{print $1}')
-  if [ "${#_devs[@]}" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
-  if [ "${#_devs[@]}" -eq 1 ]; then
-    ANDROID_SERIAL="${_devs[0]}"
+  # 兼容 Bash 3.2（macOS 默认）：不用 mapfile
+  _devs=$(adb devices | awk 'NR>1 && $2=="device"{print $1}')
+  _n=$(printf '%s\n' "$_devs" | grep -c . || true)
+  if [ "$_n" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
+  if [ "$_n" -eq 1 ]; then
+    ANDROID_SERIAL="$_devs"
   else
-    for d in "${_devs[@]}"; do
+    for d in $_devs; do
       if adb -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q 'Display id 2'; then
         ANDROID_SERIAL="$d"; break
       fi
@@ -36,6 +39,10 @@ CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
 STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"; DECIDER="${7:-heuristic}"
 FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
+if [ "$STEPS" -le 0 ] && [ "$RT" -le 0 ]; then
+  echo "steps<=0 表示不限步数，需同时指定 runtimeMin>0（当前 steps=$STEPS runtimeMin=$RT 会无限运行）" >&2
+  exit 2
+fi
 
 "${ADB[@]}" get-state >/dev/null
 

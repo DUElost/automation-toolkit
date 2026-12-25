@@ -23,12 +23,14 @@ fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 if [ -z "${ANDROID_SERIAL:-}" ]; then
-  mapfile -t _devs < <(adb devices | awk 'NR>1 && $2=="device"{print $1}')
-  if [ "${#_devs[@]}" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
-  if [ "${#_devs[@]}" -eq 1 ]; then
-    ANDROID_SERIAL="${_devs[0]}"
+  # 兼容 Bash 3.2（macOS 默认）：不用 mapfile
+  _devs=$(adb devices | awk 'NR>1 && $2=="device"{print $1}')
+  _n=$(printf '%s\n' "$_devs" | grep -c . || true)
+  if [ "$_n" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
+  if [ "$_n" -eq 1 ]; then
+    ANDROID_SERIAL="$_devs"
   else
-    for d in "${_devs[@]}"; do
+    for d in $_devs; do
       if adb -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q 'Display id 2'; then
         ANDROID_SERIAL="$d"; break
       fi
