@@ -8,18 +8,22 @@
 #                      不入库；需已放到设备 /data/local/tmp/{monkeyq.jar,fastbot-thirdpart.jar,arm64-v8a/libfastbot_native.so}
 #                      （若设置 FASTBOT_LOCAL_DIR 且设备缺失，会自动从该本地目录推送）
 #
-# 行为: 推 dex -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
+# 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
+# 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/summary.json 与 pages/page-<id>.xml（每个新页面首次出现时快照）
+# 注: steps<=0 表示不限步数（仅受 runtimeMin 限制，需 runtimeMin>0；rt 与 steps 同为 0 时脚本报错退出）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 if [ -z "${ANDROID_SERIAL:-}" ]; then
-  mapfile -t _devs < <(adb devices | awk 'NR>1 && $2=="device"{print $1}')
-  if [ "${#_devs[@]}" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
-  if [ "${#_devs[@]}" -eq 1 ]; then
-    ANDROID_SERIAL="${_devs[0]}"
+  # 兼容 Bash 3.2（macOS 默认）：不用 mapfile
+  _devs=$(adb devices | awk 'NR>1 && $2=="device"{print $1}')
+  _n=$(printf '%s\n' "$_devs" | grep -c . || true)
+  if [ "$_n" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
+  if [ "$_n" -eq 1 ]; then
+    ANDROID_SERIAL="$_devs"
   else
-    for d in "${_devs[@]}"; do
+    for d in $_devs; do
       if adb -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q 'Display id 2'; then
         ANDROID_SERIAL="$d"; break
       fi
@@ -35,15 +39,31 @@ CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
 STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"; DECIDER="${7:-heuristic}"
 FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
+if [ "$STEPS" -le 0 ] && [ "$RT" -le 0 ]; then
+  echo "steps<=0 表示不限步数，需同时指定 runtimeMin>0（当前 steps=$STEPS runtimeMin=$RT 会无限运行）" >&2
+  exit 2
+fi
 
 "${ADB[@]}" get-state >/dev/null
 
+# 设备端 dex 与本地 md5 不一致时重新推送（避免设备残留旧 dex；兼容 GNU/BSD macOS 与 Android md5sum/md5）
+_md5_local() {
+  if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | awk '{print $1}'
+  elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
+  fi
+}
 for pair in "bin/ControlMonkey.dex:$CTL" "bin/RearWake.dex:$WAKE"; do
   src="$ROOT/${pair%%:*}"; dst="${pair##*:}"
-  if ! "${ADB[@]}" shell "[ -f $dst ]" >/dev/null 2>&1; then
+  if [ ! -f "$src" ]; then echo "缺少本地 dex: $src" >&2; exit 1; fi
+  lh=$(_md5_local "$src" || true)
+  rh=$("${ADB[@]}" shell "if command -v md5sum >/dev/null 2>&1; then md5sum $dst 2>/dev/null | awk '{print \$1}'; elif command -v md5 >/dev/null 2>&1; then md5 $dst 2>/dev/null | awk '{print \$1}'; fi" 2>/dev/null | tr -d '\r' || true)
+  if [ -z "$lh" ] || [ "$lh" != "$rh" ]; then
     "${ADB[@]}" push "$src" "$dst" >/dev/null
   fi
 done
+
+# 预授权副屏相关应用的可运行时权限（避免权限弹窗阻塞遍历；不支持/已固定权限的项忽略）
+"${ADB[@]}" shell 'for pkg in com.myos.camera com.android.externaldisplay; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant $pkg $perm 2>/dev/null; done; done; true' >/dev/null 2>&1 || true
 
 CP="$CTL"
 EXTRA_ARG=""
@@ -92,6 +112,9 @@ fi
 
 # 清理上次可能残留的注入触点
 "${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+
+# 清理上一轮运行产物，保证 summary.json / pages 只反映本轮
+"${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 
 echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER ----"
 set +e

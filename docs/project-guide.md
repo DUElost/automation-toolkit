@@ -11,6 +11,8 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：按 PR #54/#55/#56 统一事后复核修复（`norm`/`weight`/`tapNode` 分支与钳制、`findNodeAt` 取最内层、`FB_SCROLL_*` 不记元素覆盖、`fbInit`/`fastbotAct` 异常兜底、`FB_FUZZ` 400ms 间隔、`tryWake` 缓存、`steps<=0` 语义、macOS Bash 3.2 去 `mapfile`）；重建 dex（20,212 B）并重跑多种子与 A/B 刷新基线：并集 19 元素（两组一致），fastbot 页面均值 9.0 vs 启发式 8.0，见 `evidence/p0_hybrid_ab_20261225.md`、`evidence/multiseed_validation_20261225.md` |
+| 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：ControlMonkey v3 P0（轻量混合门控、权限预授、每页 XML 快照 + `summary.json`、连续空窗口硬复位、dex md5 重推）；评审修复（门控分支/概率反转、XML 快照判定、REWAKE 计数耦合、writeText/hardReset 健壮性）后 A/B 复测（后续数据被统一复核修复重测替换，见上条） |
 | 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：ControlMonkey v3 新增可选 Fastbot 决策层（`decider=fastbot`，复用开源 Fastbot AiClient + libfastbot_native.so；按许可工件仅本地/内部使用，不入库） |
 | 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：补充 ControlMonkey v2 多种子长跑验证（4 seed × 500 步，1951 ok / 0 fail，并集 19 元素、9 页面形态），见 `evidence/multiseed_validation_20261225.md` |
 | 2026-12-25 | 新增 android-tools/stability_SecondaryDisplay-Monkey-Test：副屏（Display 2）专用 Monkey（补丁版）与控件感知引擎 ControlMonkey v2（只投副屏、控件识别、页面/元素覆盖统计） |
