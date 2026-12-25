@@ -374,7 +374,7 @@ fastbot_local/
 
 > 说明：早先“纯 Fastbot（无 P0 门控）”与首版 P0（门控反转）两批数据均采集于含复核缺陷的旧引擎/错误门控，已作废。
 > 下表为 PR #57 评审 + PR #54/#55/#56 统一复核全部修复后的重测（fastbot 决策层含 P0 轻量混合门控；
-> 30 分钟，16:58:56–17:40:18；完整数据见 `evidence/p0_hybrid_ab_20261225.md` 与 `evidence/ab_heuristic_vs_fastbot_20261225.md`）：
+> 约 41 分钟，16:58:56–17:40:18；完整数据见 `evidence/p0_hybrid_ab_20261225.md` 与 `evidence/ab_heuristic_vs_fastbot_20261225.md`）：
 
 - heuristic：`1946 ok + 54 empty`（2000 次循环），`fail=0`，`hardResets=0`；uniqueNodes 16/19/18/18（均值 17.75），pages 7/9/9/7（均值 8.0），并集 **19 元素 / 10 页面形态**。
 - fastbot(P0)：`1949 ok + 49 empty + 2 fail`（2 次为 seed 20261226 step 431–432 连续两步 nodes=5 过渡窗口的瞬态注入失败，step 433 恢复），`hardResets=0`，native 失败 0；uniqueNodes 19/16/17/19（均值 **17.75**），pages 8/10/9/9（均值 **9.0**），并集 **19 元素 / 8 页面形态**。
