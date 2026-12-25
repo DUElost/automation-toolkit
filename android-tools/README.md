@@ -13,6 +13,7 @@ Android 测试相关工具集。
 | 测试执行 | [stability_PowerCycle-Test](stability_PowerCycle-Test/) | 开关机专项执行包 |
 | 测试执行 | [stability_Sleep-Test](stability_Sleep-Test/) | 休眠唤醒专项执行包 |
 | 测试执行 | [stability_Mssv-Test](stability_Mssv-Test/) | 展锐 A16 MSSV（Memory / Sleep Reboot / DFS） |
+| 测试执行 | [stability_SecondaryDisplay-Monkey-Test](stability_SecondaryDisplay-Monkey-Test/) | 副屏（Display 2）专用 Monkey 与控件感知引擎（只投副屏、控件树识别、页面/元素覆盖统计） |
 
 ## 目录结构
 
@@ -26,7 +27,8 @@ android-tools/
 ├── stability_MTBF-Test/       # MTBF 执行包
 ├── stability_PowerCycle-Test/ # 开关机执行包
 ├── stability_Sleep-Test/      # 休眠唤醒执行包
-└── stability_Mssv-Test/       # 展锐 A16 MSSV 执行包
+├── stability_Mssv-Test/       # 展锐 A16 MSSV 执行包
+└── stability_SecondaryDisplay-Monkey-Test/ # 副屏（Display 2）Monkey / 控件感知引擎
 ```
 
 ## 快速开始

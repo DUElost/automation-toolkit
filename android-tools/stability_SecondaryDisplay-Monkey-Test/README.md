@@ -1,0 +1,262 @@
+# stability_SecondaryDisplay-Monkey-Test
+
+副屏（Display 2，翻盖机外屏）专用的 Monkey 测试与控件感知测试工具：
+- `bin/monkey_d2.dex`：打补丁的 Android Monkey，只向副屏（logical display 2）注入事件；
+- `bin/ControlMonkey.dex`：自研控件感知引擎（v2），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
+- `bin/RearWake.dex`：副屏唤醒小工具（发送 HonorExternalDisplay 的 REAR_GESTURE_KEY 广播）。
+
+适用设备：`MLY-LX2`（Android 16 / API 36，adb shell 为 root），翻盖机，副屏为
+`HDMI Screen`（logical display id **2**，物理 display id `4619827259835644673`，
+296x240 横屏，rotation 270）。
+
+## 结论
+
+1. **原版 `monkey` 无法指定副屏**：
+   - Android 16 上 `monkey` 没有 `--display` 选项；
+   - `MonkeyTouchEvent` 构造时把 display id 写死为 `0`，随机坐标基于 display 0 的尺寸；
+   - 触摸事件最终走 `libmonkey_jni` 的原生 `VirtualTouchscreen`（uinput 虚拟触摸屏
+     "Monkey touch"），该设备没有绑定到 display 2，事件只会落到默认屏 display 0；
+   - `MonkeyActivityEvent`（app switch）通过 `startActivityAsUserWithFeature` 在 display 0 上拉起 Activity。
+2. 因此采用**给 monkey.jar 打补丁**的方式（不改 /system，从 `/data/local/tmp` 用 `app_process` 运行），
+   把事件注入目标改为 display 2。已实测事件只到达副屏窗口，display 0 不受影响。
+3. 副屏默认亮屏后约 10s 自动休眠（`rear_display_sleep_timeout_sec` 默认 10s），且休眠后
+   触摸窗口为 `NOT_TOUCHABLE`、触摸设备视口 `isActive=[0]`。测试前需要：
+   - `settings put system rear_display_sleep_timeout_sec 0`（0 = 不休眠，实测日志
+     `rear display keep-awake, skip idle sleep`）；
+   - 唤醒副屏：HonorExternalDisplay（`com.android.externaldisplay`，persistent 应用）只接受
+     `REAR_GESTURE_KEY`（KeyEvent ACTION_DOWN + KEYCODE_U=49）广播来唤醒；该广播只能由
+     系统（设备 6 `axs_ts` 的真实手势）发出，`input keyevent -d 2` 不会触发它，所以用
+     app_process 小工具 `RearWake.dex` 直接发带 KeyEvent extra 的广播，走它自己的
+     `wakeRearDisplay()` 完整流程（`PowerManager.wakeUp(displayId=2)` +
+     `DisplayManagerGlobal.requestDisplayPower(2, 2)` + 恢复触摸）。
+
+## 目录
+
+```
+stability_SecondaryDisplay-Monkey-Test/
+├── scripts/
+│   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex → 不休眠 → 唤醒副屏 → 清残留触点 → 运行 → 清理）
+│   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
+├── bin/
+│   ├── ControlMonkey.dex   控件感知引擎（app_process；LControlMonkey + LNodeInfo）
+│   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
+│   ├── RearWake.dex        副屏唤醒小工具
+│   └── A11yProbe2.dex      无障碍节点树验证探针
+├── src/                    smali 源码（ControlMonkey / NodeInfo / RearWake / A11yProbe2）
+├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
+├── tools/build_dex.sh      从 src/ 重新组装 dex（需要 smali）
+├── evidence/               前置验证证据（display 2 节点树 dump）
+└── logs/                   测试运行日志（*.log 已被 .gitignore 忽略）
+```
+
+前置条件：主机 `adb` 在 PATH、bash；设备 adb shell 为 root（本机为工程机）；多设备时脚本自动选择
+带 `Display id 2` 的设备，也可用 `ANDROID_SERIAL=<serial>` 指定。
+
+## 用法
+
+```bash
+./scripts/run_monkey_d2.sh --pct-touch 60 --pct-motion 30 --pct-nav 10 --throttle 300 -v -v 200
+./scripts/run_monkey_d2.sh --pct-touch 100 -s 12345 --throttle 200 -v 500
+```
+
+脚本行为：
+1. 若设备上没有 `/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/RearWake.dex` 则自动 push；
+2. `settings put system rear_display_sleep_timeout_sec 0`（原值未设置，恢复：
+   `adb shell settings delete system rear_display_sleep_timeout_sec`）；
+3. 运行 `RearWake` 唤醒副屏并等待 display 2 状态变为 ON；
+4. `input -d 2 motionevent CANCEL 150 120` 清掉上次可能残留的触点状态；
+5. 执行：
+   `CLASSPATH=/data/local/tmp/monkey_d2.dex app_process /system/bin com.android.commands.monkey.Monkey --pct-appswitch 0 <你的参数>`
+6. 结束后再次发送 CANCEL，避免 monkey 在手势中途结束留下按下的触点。
+
+> 参数会原样拼进设备端 shell 命令行，请只用不含空格/特殊字符的简单 token。
+> 不需要（也不要）加 `-p <包名>`：副屏内容不是普通 Launcher Activity，Monkey 的 app switch
+> 已被补丁屏蔽，加了 `-p` 反而可能因找不到可启动 Activity 而中止。
+
+## 补丁内容（patch/patch_monkey.py）
+
+| # | 类 | 修改 | 原因 |
+|---|----|------|------|
+| 1 | `MonkeyTouchEvent` | 构造时 display id 0 → 2 | 触摸事件目标屏 |
+| 2 | `MonkeyTrackballEvent` | display id -1 → 2 | 同上（trackball） |
+| 3 | `MonkeySourceRandom.generatePointerEvent` | `getRealDisplay(0)` → `getRealDisplay(2)`（用空闲寄存器 v12 传参，不能改共享常量 v4，否则 DOWN 动作/指针 id 会被一起改掉） | 随机坐标按副屏 296x240 生成 |
+| 4 | `Monkey.createMonkeyService` | display 0 → 2 | `--port` 网络模式的屏幕尺寸 |
+| 5 | `MonkeySourceNetworkVars` | display 0 → 2 | 同上（`display.width/height/density` 变量） |
+| 6 | `MonkeyKeyEvent.injectEvent` | 注入前对 KeyEvent 调 `setDisplayId(2)` | 按键只投到副屏 |
+| 7 | `Monkey.<clinit>` | 去掉 `System.loadLibrary("monkey_jni")` | /data/local/tmp 的 classloader 命名空间无法加载 libmonkey_jni（libdl_android 不可达） |
+| 8 | `Monkey.<init>` | 不创建 native `mMonkeyService`（置 null） | 同上；正常注入路径不再依赖它 |
+| 9 | `Monkey.injectEvent` | 触摸事件的 `injectTouchEvent` 分支改为直接走 `MonkeyEvent.injectEvent`，即 `InputManagerGlobal.injectInputEvent(event, WAIT_FOR_FINISH)` | 绕过 uinput "Monkey touch"（它只能到 display 0），使事件携带的 displayId=2 生效 |
+| 10 | `MonkeyActivityEvent.injectEvent` | 屏蔽 `startActivityAsUserWithFeature` 调用 | app switch 会在 display 0 拉起随机 App；补丁版 monkey 只发事件不切应用（输出里的 `:Switch:` 行只是日志，不会真的启动） |
+
+### 重新生成 monkey_d2.dex
+
+```bash
+# 1) 从设备拉取 monkey.jar 并反汇编
+adb pull /system/framework/monkey.jar /tmp/monkey.jar
+unzip -o -q /tmp/monkey.jar classes.dex -d /tmp/monkey_jar
+baksmali d /tmp/monkey_jar/classes.dex -o /tmp/monkey_smali
+# 2) 打补丁（文本替换，输出到 /tmp/monkey_d2_smali）
+python3 patch/patch_monkey.py /tmp/monkey_smali /tmp/monkey_d2_smali
+# 3) 重新组装 dex
+smali a -o bin/monkey_d2.dex /tmp/monkey_d2_smali
+```
+
+其余 dex（ControlMonkey / RearWake / A11yProbe2）可直接用 `tools/build_dex.sh` 从 `src/` 重新组装（需要 smali 2.5+）。
+
+## 实测验证
+
+- 注入结果：`Events injected: N` 且 `Dropped: keys=0 pointers=0 ...`，无 `Injection Failed`。
+- 事件落点（logcat）：
+  ```
+  input_interaction: Interaction with: 9433c1 com.android.externaldisplay, PointerEventDispatcher2
+  GestureRouter: onTouch ... action=ACTION_DOWN x=41.0 y=104.0 ... mode=NORMAL
+  ```
+  坐标与 monkey 输出完全一致（如 `Sending Touch (ACTION_DOWN): 0:(41.0,104.0)`），且只在
+  `PointerEventDispatcher2`（display 2）出现；按键在 `dumpsys input` 的 RecentQueue 中为
+  `KeyEvent(... displayId=2 ...)`。
+- 副屏 UI 确实响应了 monkey 的手势（如左右滑动触发换壁纸 / 打开副屏相机 / 壁纸选择器）。
+- 副屏窗口类型：
+  - 常态：`com.android.externaldisplay` 的 `TYPE_PRESENTATION`(2037) 窗口，`NOT_FOCUSABLE` 但可触摸，
+    事件由其 `GestureRouter` 处理；
+  - 副屏相机 `com.myos.camera/.activity.SubScreenCameraActivity`、壁纸选择器
+    `com.android.externaldisplay/.settings.RearWallpaperPickerActivity` 等也会显示在 display 2，
+    monkey 事件同样会投递给它们。
+  - display 2 `canHostTasks=false`，普通 App 不能直接 `am start --display 2`。
+
+## 注意事项 / 已知问题
+
+- **副屏截图是黑的**：display 2 带 `FLAG_SECURE`，`screencap -d 4619827259835644673` 得到全黑图，
+  验证请用 `logcat`（`GestureRouter`/`MyPresentation`/`input_interaction`）和 `dumpsys input`。
+- **残留触点**：monkey 的 COUNT 可能在一次手势中间结束（最后一个事件是 DOWN），
+  下次注入会报 `Inconsistent event ... pointers already down` 导致第一段手势失败；
+  脚本已通过前后各发一次 `input -d 2 motionevent CANCEL 150 120` 规避（实测清掉后立即恢复）。
+- 若系统设置里副屏总开关被关闭（`rear_display_enabled=false`），唤醒会被
+  HonorExternalDisplay 忽略（日志 `wakeRearDisplay ignored: feature disabled`）。
+- 唤醒依赖 `com.android.externaldisplay` 处于启用/运行状态（persistent 应用，正常都在）。
+- 当前设备上 `rear_display_sleep_timeout_sec` 已被设为 0（测试期间不休眠），
+  恢复默认：`adb shell settings delete system rear_display_sleep_timeout_sec`。
+- 设备上的文件：`/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/RearWake.dex`（可删）。
+
+---
+
+# 控件感知引擎 ControlMonkey（v2，自研）
+
+在现有 `monkey_d2` 链路上新增的“副屏控件感知”引擎（不依赖 AIMonkey / aim.jar）：
+通过 UiAutomation 读取 **display 2** 的可访问性节点树，按 `text / content-desc / clickable /
+scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有一定比例的全屏手势（左/右/上/下滑）。
+
+## 前置验证结论（2026-12-24）
+
+- `UiAutomation.connect()` 后必须把 `AccessibilityServiceInfo.flags` 加上
+  `FLAG_RETRIEVE_INTERACTIVE_WINDOWS(0x40)`（代码里 `|= 0x42`），随后
+  `getWindowsOnAllDisplays().get(2).getRoot()` 可拿到副屏完整节点树
+  （证据：`evidence/a11y_display2_tree_20261224.txt`，探针：`bin/A11yProbe2.dex` / `src/A11yProbe2.smali`）。
+- 不能依赖 `getRootInActiveWindow()`（只返回 display 0 活动窗口）和 `waitForIdle()`
+  （本机长期不 idle，会 `TimeoutException`；`uiautomator dump` 也是同因失败）。
+- 副屏常态（封面屏 Presentation）节点：`TextView`（日期/时钟，数字文本归一化成 `#num`）、
+  `ImageView`（content-desc=壁纸名）、`View`（content-desc=`Battery 100 percent`），
+  但 `clickable` 全为 false（手势由 `GestureRouter` 处理）；
+  副屏相机（`SubScreenCameraActivity`）等 Activity 上有标准控件：
+  `ImageButton` "Take photo"/"Beauty mode"/"Session photos"/"Delete photo"、`ImageView` "Flash is on" 等，`clickable=false` 也带 content-desc。
+- 副屏 `FLAG_SECURE`：截图黑图，因此不做截图，只用节点树 + 日志。
+
+## 文件
+
+引擎与源码：`bin/ControlMonkey.dex`、`src/ControlMonkey.smali`、`src/NodeInfo.smali`；
+运行脚本：`scripts/run_control_d2.sh`（其余文件见上方「目录」）。
+
+## 用法
+
+```bash
+./scripts/run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth]
+# 默认: 200 500 20 0 0 12
+./scripts/run_control_d2.sh 15 300 20 777 0 12
+```
+
+设备端直接运行（等价）：
+
+```bash
+CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey 200 500 20 0 0 12
+```
+
+## 工作流程（每步）
+
+1. `getWindowsOnAllDisplays().get(2)` → 首个窗口 `getRoot()`；无窗口则记 `SKIP_NO_WINDOW` 并等待重试
+   （副屏 Activity 切换瞬间窗口列表可能短暂为空，约 0.5~1s 后自动恢复）。
+   - 连续 3 次无窗口时：用 `DisplayManagerGlobal.getRealDisplay(2).getState()` 判断副屏是否 OFF；
+     仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`），避免在过渡期误发唤醒。
+2. 深度优先遍历（默认限深 12），收集 `bounds 宽高>0` 的节点为 `NodeInfo`：
+   `cls / text(数字归一化) / desc / rid / bounds / clickable / scrollable`，签名 = `cls#text#desc#rid`。
+3. **页面/元素跟踪（v2）**：用当前节点树的签名序列（`sig;` 拼接）作为页面 key，统计唯一页面数 `pages` 与页面标签；
+   记录 `(pageId, 元素签名)` 的已尝试次数 `sTried`，并在同页停留步数 `sSamePageStreak` 超阈值（6）时进入逃逸逻辑。
+4. 选择动作：
+   - **卡页逃逸**（同页 ≥6 步）：有焦点窗口（如壁纸选择器）时 35% `ESCAPE_BACK` / 45% `ESCAPE_LONG` / 20% `GESTURE`；
+     无焦点（封面屏/相机页）时 35% `ESCAPE_LONG` / 65% `GESTURE`；
+   - 正常路径：`gesturePct` 概率全屏手势（右滑=开副屏相机、左滑=换壁纸、上/下滑，四个方向按序列轮换保证都测到）；
+     有焦点窗口时再加 10% `BACK`；
+     否则从候选中选节点：候选 = `text` 或 `desc` 非空 或 `clickable` 或 `scrollable`；
+     权重 = 10 + clickable(8) + scrollable(3) + 有文本/描述(4) + 本页未试过(8) − 3×全局访问次数 − 3×本页元素尝试次数（最小 1，不硬排除）；
+   - 节点动作：可滚动节点 50% 概率在节点内滑动（`SWIPE_NODE`）；否则 20% 长按（`LONG_NODE`，720ms；封面屏长按=换壁纸→打开壁纸选择器）、
+     其余在节点 bounds 内（留 1/8 边距）点击（`TAP_NODE`）；无候选时全屏随机点击（`TAP_RANDOM`）。
+5. 注入：
+   - 触摸：`InputManagerGlobal.injectInputEvent(MotionEvent, WAIT_FOR_FINISH)`，`displayId=2`、坐标即副屏 296x240；
+   - 长按：DOWN → 保持 720ms → UP（返回按 DOWN 或 UP 任一成功计，避免动作已生效但界面切换导致 UP 失败被误记）；
+   - BACK：`KeyEvent(downTime,eventTime,action,KEYCODE_BACK,0,0,-1,0,0,SOURCE_KEYBOARD(0x101))` + `setDisplayId(2)`
+     （注意 `KeyEvent(II)` 构造的 source=UNKNOWN 会被注入拒绝，必须用 10 参构造并设 source=KEYBOARD），失败自动重试 1 次（间隔 150ms）。
+6. 每步间隔 = `max(throttle + random(0..150ms), 350ms)`：副屏 GestureRouter 的“双击灭屏”判定窗口是
+   两次 DOWN 间隔 20~300ms（`getDoubleTapTimeout=300ms`，`rearDoubleTapSleep`），350ms 下限可避免连续点击误触灭屏。
+7. 记录访问次数，打印每步日志：
+   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds>`
+   结束打印：`SUMMARY steps=.. ok=.. fail=.. empty=.. uniqueNodes=.. pages=.. rewakes=..`，
+   随后打印 `PAGES n=..` + 每页标签（`page#k: 首个候选节点信息|nodes=N`）与 `elem: <cls|text|desc|rid> x<访问次数>` 全部元素清单。
+
+## 实测结果（2026-12-24）
+
+- 封面屏常态起步：识别并点击 `TextView`（日期/时钟）、`View "Battery 100 percent"`、`ImageView`（壁纸，content-desc），
+  unique 1→4；随后一次 GESTURE 滑动手势打开副屏相机，自动继续识别
+  `ImageButton "Beauty mode"/"Session photos"/"Take photo"/"Delete photo"` 等并点击，
+  相机界面切换（拍照/预览/删除）后节点树自动跟随。
+- 20 步 / 15 步运行均 `ok=N fail=0`，`SUMMARY uniqueNodes=7~8`。
+- **长跑稳定性（logs/）**：
+  - 500 步（200ms throttle、15% 手势、seed 20261224）：`SUMMARY steps=500 ok=500 fail=0 empty=0 uniqueNodes=11 rewakes=0`，
+    动作分布 `TAP_NODE 418 + GESTURE 82`，无 `TAP_RANDOM`、无崩溃。跑完后副屏 `state ON`，`/data/tombstones` 无新增，
+    `com.android.externaldisplay`/`com.myos.camera` 无 crash/ANR，无残留 ControlMonkey 进程。
+  - **1000 步**（200ms throttle、15% 手势、seed 424242，耗时约 475s，log `logs/control_run_1000_20261224_212516.log`）：
+    `SUMMARY steps=988 ok=988 fail=0 empty=12 uniqueNodes=15 rewakes=0`；
+    动作分布 `TAP_NODE 836 + GESTURE 151 + TAP_RANDOM 1 + SKIP_NO_WINDOW 12`；无 `ok=0`、无 ControlMonkey 崩溃、
+    无残留进程；跑完后副屏 `state ON`、`rear_display_sleep_timeout_sec=0`，`/data/tombstones` 仍只有 12-17/12-21 的旧文件。
+    4 次 `SKIP_NO_WINDOW` 小段（每次 3 步）均紧跟在 GESTURE 之后（手势打开了副屏 Activity，切换瞬间窗口列表短暂为空），数步后自动恢复，
+    `rewakes=0` 说明自愈唤醒未误触发，也没有再发生双击灭屏。
+  - 此前版本的长跑发现并修复了：封面屏连续快速点击被 GestureRouter 判为双击灭屏（`rearDoubleTapSleep`，间隔 20~300ms）导致
+    副屏 OFF 后一直 `SKIP_NO_WINDOW` → 已加 350ms 最小步间隔 + 副屏 OFF 时自愈唤醒（`rewakes`）；
+    “每个节点最多访问 4 次”导致约 60 步后候选耗尽退化为 `TAP_RANDOM` → 改为权重衰减不硬排除。
+    Activity 切换瞬间（GESTURE 后）窗口列表可能短暂为空，数步后自动恢复，计入 `empty`，不是故障。
+- 提醒：引擎会像 monkey 一样把副屏 UI 操作到其它界面（相机、相册预览等），在封面屏与副屏 Activity 间自动切换。
+
+## v2 深度增强（2026-12-24 晚）
+
+目标：尽可能覆盖副屏所有可达页面与元素。相对 v1 增加：
+页面/元素覆盖率统计与清单、长按动作（封面屏长按→壁纸选择器）、BACK（有焦点窗口时）、每页“未试过元素”优先、
+卡页逃逸、手势方向轮换、BACK 重试。
+
+实测（`logs/control_v2_*`）：
+- 150 步：`SUMMARY steps=150 ok=148 fail=2 empty=0 uniqueNodes=18 pages=8`，动作含 `TAP_NODE 83 + LONG_NODE 24 + GESTURE 22 + ESCAPE_LONG 15 + SWIPE_NODE 4 + BACK 2`。
+- 400 步：`SUMMARY steps=390 ok=389 fail=1 empty=10 uniqueNodes=18 pages=7`（`TAP_NODE 221 + GESTURE 79 + LONG_NODE 44 + ESCAPE_LONG 41 + SKIP_NO_WINDOW 10 + SWIPE_NODE 3 + BACK 1 + TAP_RANDOM 1`）。
+- 覆盖到的副屏页面/元素（18 个元素）：
+  - 封面屏（NORMAL）：`home_date`/`home_time_image`（数字文本归一化 `#num`）、`home_static_wallpaper`（ImageView，desc=壁纸名）、`Battery 100 percent`；
+  - 壁纸选择器（长按封面屏触发，`focused=true`）：`ViewPager(wallpaper_carousel)`、`RecyclerView`、`FrameLayout(wallpaper_carousel_page_root)`（点击应用壁纸回封面屏）；
+  - 副屏相机（手势右滑触发）：`Take photo`(sub_screen_shutter)、`Session photos`(sub_screen_thumbnail)、`Beauty mode`(sub_screen_beauty_frosted)、
+    `Flash is on`(sub_screen_flash_tip)、`Delete photo`(sub_screen_delete)、`Session photo preview`(sub_screen_review_image)、
+    `sub_screen_review_layer`、`sub_screen_delete_layer`、`sub_screen_delete_title/cancel/confirm` 等。
+- 副屏 `SecondaryMode` 还有 `CALL/SMS/NOTIFY/MUSIC/GAME` 等模式，需来电/短信/通知/播放音乐/游戏等外部条件才会出现，随机交互不可达。
+- 已知边界：壁纸选择器轮播 5 页在无障碍树中节点签名相同（仅小圆点差异），页面/元素计数不区分轮播页，但滑动会切页、点击卡片会应用不同壁纸
+  （回封面屏后壁纸 desc 变化即产生新元素/新页面）；副屏相机页面窗口为 `NOT_FOCUSABLE`，BACK 键注入无效（仅在焦点窗口如壁纸选择器有效），
+  相机页靠手势/点击返回；BACK 紧贴 Activity 启动瞬间偶尔仍失败（重试 1 次后，400 步中仅 1 次）。
+
+## 局限与后续
+
+- 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。
+- 数字文本已归一化，但动态文案（如天气、通知）仍会产生新签名，覆盖率数字偏高。
+- 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
+- 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
+  `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。
