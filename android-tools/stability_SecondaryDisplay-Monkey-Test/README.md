@@ -253,6 +253,24 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   （回封面屏后壁纸 desc 变化即产生新元素/新页面）；副屏相机页面窗口为 `NOT_FOCUSABLE`，BACK 键注入无效（仅在焦点窗口如壁纸选择器有效），
   相机页靠手势/点击返回；BACK 紧贴 Activity 启动瞬间偶尔仍失败（重试 1 次后，400 步中仅 1 次）。
 
+### 多种子长跑验证（2026-12-25）
+
+4 个种子 × 500 步（throttle 200ms、gesture 15%、depth 12，共约 21 分钟；每个种子开始前复位到封面屏）：
+`20261225 / 20261226 / 31415926 / 27182818`。
+
+| seed | steps(ok) | fail | empty | uniqueNodes | pages | rewakes |
+|---|---|---|---|---|---|---|
+| 20261225 | 490 | 0 | 10 | 18 | 7 | 0 |
+| 20261226 | 485 | 0 | 15 | 18 | 8 | 0 |
+| 31415926 | 488 | 0 | 12 | 18 | 7 | 0 |
+| 27182818 | 488 | 0 | 12 | 19 | 8 | 0 |
+
+- 合计 2000 次循环 = 1951 次成功注入 + 49 次 `SKIP_NO_WINDOW`（2.45%，副屏 Activity 切换瞬间空档）；`fail=0`、`ok=0` 行 0、`rewakes=0`。
+- 跨种子并集：**19 个元素、9 种页面形态**；种子 27182818 首次覆盖宠物壁纸页
+  （`ImageView "Corgi pet live wallpaper" (id=pet_wallpaper)`）。
+- 跑后检查：副屏 `state ON`、ControlMonkey 崩溃 0、残留进程 0、`/data/tombstones` 无新增、副屏应用无 crash/ANR。
+- 完整汇总与元素清单见 `evidence/multiseed_validation_20261225.md`（原始日志在本地 `logs/`，不入库）。
+
 ## 局限与后续
 
 - 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。
