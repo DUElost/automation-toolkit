@@ -161,6 +161,7 @@ def open_timesheet_list(page: Page) -> None:
         else:
             page.evaluate("() => App.WHSubmitView()")
     except Exception:
+        dismiss_bpm_home_overlays(page, wait_for_notice=True)
         try:
             page.evaluate("() => App.WHSubmitView()")
         except Exception as exc2:
@@ -855,7 +856,9 @@ def process_all_timesheets(
             break
 
         missed = pending[0].missed_date
+        dismiss_bpm_home_overlays(page)
         _open_row_by_date(page, missed)
+        dismiss_bpm_home_overlays(page)
         try:
             filled = fill_timesheet_detail(
                 page, reason, missed_date=missed, project=project
@@ -869,10 +872,27 @@ def process_all_timesheets(
             skipped_dates.add(missed)
             _return_to_timesheet_list(page)
             continue
+        except TimesheetError as exc:
+            # Notice overlays can appear mid-list and leave the detail grid empty.
+            print(
+                f"[WARN] [{missed}] timesheet fill failed once ({exc}); "
+                "dismiss overlays and retry",
+                flush=True,
+            )
+            dismiss_bpm_home_overlays(page, wait_for_notice=True)
+            _return_to_timesheet_list(page)
+            dismiss_bpm_home_overlays(page)
+            _open_row_by_date(page, missed)
+            dismiss_bpm_home_overlays(page)
+            filled = fill_timesheet_detail(
+                page, reason, missed_date=missed, project=project
+            )
 
         if allow_submit:
+            dismiss_bpm_home_overlays(page)
             submit_timesheet_detail(page)
             _reload_timesheet_list(page)
+            dismiss_bpm_home_overlays(page)
             print(f"[OK] timesheet submitted date={missed}", flush=True)
         else:
             print(
