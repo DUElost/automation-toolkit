@@ -27,6 +27,7 @@
 .field private static sLastTarget:Ljava/lang/String;
 .field private static sLastOk:I
 .field private static sGestureSeq:I
+.field private static sUseFastbot:Z
 
 # ---------------------------------------------------------------- helpers
 
@@ -1145,6 +1146,584 @@
     return-void
 .end method
 
+# ---------------------------------------------------------------- fastbot decider (optional)
+
+.method private static esc(Ljava/lang/String;)Ljava/lang/String;
+    .registers 4
+    if-nez p0, :not_null
+    const-string v0, ""
+    return-object v0
+    :not_null
+    const-string v0, "&"
+    const-string v1, "&amp;"
+    invoke-virtual {p0, v0, v1}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object p0
+    const-string v0, "<"
+    const-string v1, "&lt;"
+    invoke-virtual {p0, v0, v1}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object p0
+    const-string v0, ">"
+    const-string v1, "&gt;"
+    invoke-virtual {p0, v0, v1}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object p0
+    const-string v0, "\""
+    const-string v1, "&quot;"
+    invoke-virtual {p0, v0, v1}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object p0
+    return-object p0
+.end method
+
+.method private static nodeXml(Landroid/view/accessibility/AccessibilityNodeInfo;ILjava/lang/StringBuilder;I)V
+    .registers 26
+    move-object/from16 v0, p0
+    move/from16 v1, p1
+    move-object/from16 v2, p2
+    move/from16 v3, p3
+    if-eqz v0, :ret
+    const/16 v4, 0x19
+    if-gt v3, v4, :ret
+    const-string v4, "<node index=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v2, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v4, "\" text=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->getText()Ljava/lang/CharSequence;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->esc(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v4, "\" resource-id=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->getViewIdResourceName()Ljava/lang/String;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->esc(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v4, "\" class=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->getClassName()Ljava/lang/CharSequence;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->esc(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v4, "\" package=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->getPackageName()Ljava/lang/CharSequence;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->esc(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v4, "\" content-desc=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->getContentDescription()Ljava/lang/CharSequence;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->esc(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v4, "\" checkable=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isCheckable()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" checked=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isChecked()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" clickable=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isClickable()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" enabled=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isEnabled()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" focusable=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isFocusable()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" focused=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isFocused()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" scrollable=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isScrollable()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" long-clickable=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isLongClickable()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" password=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isPassword()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" selected=\""
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->isSelected()Z
+    move-result v5
+    invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    const-string v4, "\" bounds=\"["
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    new-instance v5, Landroid/graphics/Rect;
+    invoke-direct {v5}, Landroid/graphics/Rect;-><init>()V
+    invoke-virtual {v0, v5}, Landroid/view/accessibility/AccessibilityNodeInfo;->getBoundsInScreen(Landroid/graphics/Rect;)V
+    iget v6, v5, Landroid/graphics/Rect;->left:I
+    invoke-virtual {v2, v6}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v4, ","
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    iget v6, v5, Landroid/graphics/Rect;->top:I
+    invoke-virtual {v2, v6}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v4, "]["
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    iget v6, v5, Landroid/graphics/Rect;->right:I
+    invoke-virtual {v2, v6}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v4, ","
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    iget v6, v5, Landroid/graphics/Rect;->bottom:I
+    invoke-virtual {v2, v6}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v4, "]\">"
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Landroid/view/accessibility/AccessibilityNodeInfo;->getChildCount()I
+    move-result v6
+    const/4 v7, 0x0
+    :cloop
+    if-ge v7, v6, :cdone
+    invoke-virtual {v0, v7}, Landroid/view/accessibility/AccessibilityNodeInfo;->getChild(I)Landroid/view/accessibility/AccessibilityNodeInfo;
+    move-result-object v8
+    add-int/lit8 v9, v3, 0x1
+    invoke-static {v8, v7, v2, v9}, LControlMonkey;->nodeXml(Landroid/view/accessibility/AccessibilityNodeInfo;ILjava/lang/StringBuilder;I)V
+    add-int/lit8 v7, v7, 0x1
+    goto :cloop
+    :cdone
+    const-string v4, "</node>"
+    invoke-virtual {v2, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    :ret
+    return-void
+.end method
+
+.method private static buildPageXml(Landroid/view/accessibility/AccessibilityNodeInfo;)Ljava/lang/String;
+    .registers 4
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    const/4 v1, 0x0
+    const/4 v2, 0x0
+    invoke-static {p0, v1, v0, v2}, LControlMonkey;->nodeXml(Landroid/view/accessibility/AccessibilityNodeInfo;ILjava/lang/StringBuilder;I)V
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v1
+    return-object v1
+.end method
+
+.method private static fbInit()V
+    .registers 4
+    const-string v0, "[ControlMonkey] fastbot decider: InitAgent(Reuse, externaldisplay_d2)"
+    invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
+    sget-object v0, Lcom/bytedance/fastbot/AiClient$AlgorithmType;->Reuse:Lcom/bytedance/fastbot/AiClient$AlgorithmType;
+    const-string v1, "externaldisplay_d2"
+    invoke-static {v0, v1}, Lcom/bytedance/fastbot/AiClient;->InitAgent(Lcom/bytedance/fastbot/AiClient$AlgorithmType;Ljava/lang/String;)V
+    return-void
+.end method
+
+.method private static pageActId()Ljava/lang/String;
+    .registers 4
+    sget-object v0, LControlMonkey;->sLastPage:Ljava/lang/String;
+    if-nez v0, :has
+    const-string v0, "d2_0"
+    return-object v0
+    :has
+    invoke-virtual {v0}, Ljava/lang/String;->hashCode()I
+    move-result v1
+    invoke-static {v1}, Ljava/lang/Integer;->toHexString(I)Ljava/lang/String;
+    move-result-object v1
+    new-instance v2, Ljava/lang/StringBuilder;
+    invoke-direct {v2}, Ljava/lang/StringBuilder;-><init>()V
+    const-string v3, "d2_"
+    invoke-virtual {v2, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v2, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v2}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v1
+    return-object v1
+.end method
+
+.method private static listInt(Ljava/util/List;I)I
+    .registers 4
+    invoke-interface {p0, p1}, Ljava/util/List;->get(I)Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, Ljava/lang/Number;
+    invoke-virtual {v0}, Ljava/lang/Number;->intValue()I
+    move-result v1
+    return v1
+.end method
+
+.method private static findNodeAt(Ljava/util/ArrayList;II)LNodeInfo;
+    .registers 10
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    :floop
+    if-ge v1, v0, :fend
+    invoke-virtual {p0, v1}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v2
+    check-cast v2, LNodeInfo;
+    invoke-static {v2}, LControlMonkey;->isCandidate(LNodeInfo;)Z
+    move-result v3
+    if-eqz v3, :fnext
+    iget-object v3, v2, LNodeInfo;->bounds:Landroid/graphics/Rect;
+    invoke-virtual {v3, p1, p2}, Landroid/graphics/Rect;->contains(II)Z
+    move-result v4
+    if-eqz v4, :fnext
+    return-object v2
+    :fnext
+    add-int/lit8 v1, v1, 0x1
+    goto :floop
+    :fend
+    const/4 v2, 0x0
+    return-object v2
+.end method
+
+.method private static markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    .registers 6
+    invoke-static {p0, p1, p2}, LControlMonkey;->findNodeAt(Ljava/util/ArrayList;II)LNodeInfo;
+    move-result-object v0
+    if-eqz v0, :none
+    invoke-static {v0}, LControlMonkey;->markVisited(LNodeInfo;)V
+    invoke-static {v0}, LControlMonkey;->markElemTried(LNodeInfo;)V
+    invoke-static {v0}, LControlMonkey;->nodeTarget(LNodeInfo;)Ljava/lang/String;
+    move-result-object v1
+    return-object v1
+    :none
+    const-string v1, "fb:rect"
+    return-object v1
+.end method
+
+.method private static tapRect(IIII)Z
+    .registers 14
+    sub-int v4, p2, p0
+    div-int/lit8 v4, v4, 0x8
+    sub-int v5, p3, p1
+    div-int/lit8 v5, v5, 0x8
+    add-int v6, p0, v4
+    sub-int v7, p2, v4
+    if-gt v7, v6, :xok
+    move v7, v6
+    :xok
+    sub-int v8, v7, v6
+    if-lez v8, :xd
+    sget-object v9, LControlMonkey;->sRandom:Ljava/util/Random;
+    invoke-virtual {v9, v8}, Ljava/util/Random;->nextInt(I)I
+    move-result v9
+    add-int/2addr v6, v9
+    :xd
+    add-int v8, p1, v5
+    sub-int v9, p3, v5
+    if-gt v9, v8, :yok
+    move v9, v8
+    :yok
+    sub-int v4, v9, v8
+    if-lez v4, :yd
+    sget-object v5, LControlMonkey;->sRandom:Ljava/util/Random;
+    invoke-virtual {v5, v4}, Ljava/util/Random;->nextInt(I)I
+    move-result v5
+    add-int/2addr v8, v5
+    :yd
+    invoke-static {v6, v8}, LControlMonkey;->tap(II)Z
+    move-result v4
+    return v4
+.end method
+
+.method private static fbSwipeRect(IIIII)Z
+    .registers 16
+    if-gt p2, p0, :rok1
+    const/4 p0, 0x0
+    const/4 p1, 0x0
+    const/16 p2, 0x128
+    const/16 p3, 0xf0
+    :rok1
+    if-gt p3, p1, :rok2
+    const/4 p0, 0x0
+    const/4 p1, 0x0
+    const/16 p2, 0x128
+    const/16 p3, 0xf0
+    :rok2
+    sub-int v0, p2, p0
+    div-int/lit8 v0, v0, 0x8
+    sub-int v1, p3, p1
+    div-int/lit8 v1, v1, 0x8
+    add-int v2, p0, v0
+    sub-int v3, p2, v0
+    add-int v4, p1, v1
+    sub-int v5, p3, v1
+    if-gt v3, v2, :mok1
+    move v2, p0
+    move v3, p2
+    :mok1
+    if-gt v5, v4, :mok2
+    move v4, p1
+    move v5, p3
+    :mok2
+    add-int v6, v2, v3
+    div-int/lit8 v6, v6, 0x2
+    add-int v7, v4, v5
+    div-int/lit8 v7, v7, 0x2
+    move v8, v6
+    move v9, v4
+    move v0, v6
+    move v1, v5
+    const/4 v10, 0x0
+    if-eq p4, v10, :go
+    move v8, v6
+    move v9, v5
+    move v0, v6
+    move v1, v4
+    const/4 v10, 0x1
+    if-eq p4, v10, :go
+    move v8, v2
+    move v9, v7
+    move v0, v3
+    move v1, v7
+    const/4 v10, 0x2
+    if-eq p4, v10, :go
+    move v8, v3
+    move v9, v7
+    move v0, v2
+    move v1, v7
+    :go
+    move v4, v8
+    move v5, v9
+    move v6, v0
+    move v7, v1
+    const/16 v8, 0x8
+    const/16 v9, 0xfa
+    invoke-static/range {v4 .. v9}, LControlMonkey;->swipe(IIIIII)Z
+    move-result v10
+    return v10
+.end method
+
+.method private static fastbotAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;)Z
+    .registers 26
+    move-object/from16 v0, p0
+    move-object/from16 v1, p1
+    invoke-static {v0}, LControlMonkey;->buildPageXml(Landroid/view/accessibility/AccessibilityNodeInfo;)Ljava/lang/String;
+    move-result-object v13
+    invoke-static {}, LControlMonkey;->pageActId()Ljava/lang/String;
+    move-result-object v14
+    invoke-static {v14, v13}, Lcom/bytedance/fastbot/AiClient;->getAction(Ljava/lang/String;Ljava/lang/String;)Lcom/android/commands/monkey/fastbot/client/Operate;
+    move-result-object v2
+    if-nez v2, :has_operate
+    const/4 v15, 0x0
+    return v15
+    :has_operate
+    iget-object v3, v2, Lcom/android/commands/monkey/fastbot/client/Operate;->act:Lcom/android/commands/monkey/fastbot/client/ActionType;
+    if-nez v3, :has_act
+    const/4 v15, 0x0
+    return v15
+    :has_act
+    invoke-virtual {v3}, Ljava/lang/Enum;->name()Ljava/lang/String;
+    move-result-object v3
+    const/4 v4, 0x0
+    const/4 v5, 0x0
+    const/16 v6, 0x128
+    const/16 v7, 0xf0
+    iget-object v13, v2, Lcom/android/commands/monkey/fastbot/client/Operate;->pos:Ljava/util/List;
+    if-eqz v13, :pos_done
+    invoke-interface {v13}, Ljava/util/List;->size()I
+    move-result v14
+    const/4 v15, 0x4
+    if-lt v14, v15, :pos_done
+    const/4 v15, 0x0
+    invoke-static {v13, v15}, LControlMonkey;->listInt(Ljava/util/List;I)I
+    move-result v4
+    const/4 v15, 0x1
+    invoke-static {v13, v15}, LControlMonkey;->listInt(Ljava/util/List;I)I
+    move-result v5
+    const/4 v15, 0x2
+    invoke-static {v13, v15}, LControlMonkey;->listInt(Ljava/util/List;I)I
+    move-result v6
+    const/4 v15, 0x3
+    invoke-static {v13, v15}, LControlMonkey;->listInt(Ljava/util/List;I)I
+    move-result v7
+    :pos_done
+    add-int v8, v4, v6
+    div-int/lit8 v8, v8, 0x2
+    add-int v9, v5, v7
+    div-int/lit8 v9, v9, 0x2
+
+    const-string v13, "CLICK"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_click
+    const-string v13, "FEED"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_click
+    const-string v13, "LONG_CLICK"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_long
+    const-string v13, "SCROLL_TOP_DOWN"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_scroll_td
+    const-string v13, "SCROLL_BOTTOM_UP"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_scroll_bu
+    const-string v13, "SCROLL_LEFT_RIGHT"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_scroll_lr
+    const-string v13, "SCROLL_RIGHT_LEFT"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_scroll_rl
+    const-string v13, "SCROLL_BOTTOM_UP_N"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_scroll_bun
+    const-string v13, "BACK"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_back
+    const-string v13, "NOP"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_nop
+    const-string v13, "FUZZ"
+    invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v14
+    if-nez v14, :do_fuzz
+    const/4 v15, 0x0
+    return v15
+
+    :do_click
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    invoke-static {v4, v5, v6, v7}, LControlMonkey;->tapRect(IIII)Z
+    move-result v12
+    const-string v10, "FB_CLICK"
+    goto :fb_done
+
+    :do_long
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    invoke-static {v8, v9}, LControlMonkey;->longPress(II)Z
+    move-result v12
+    const-string v10, "FB_LONG_CLICK"
+    goto :fb_done
+
+    :do_scroll_td
+    const/4 v13, 0x0
+    invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
+    move-result v12
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    const-string v10, "FB_SCROLL_TD"
+    goto :fb_done
+    :do_scroll_bu
+    const/4 v13, 0x1
+    invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
+    move-result v12
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    const-string v10, "FB_SCROLL_BU"
+    goto :fb_done
+    :do_scroll_lr
+    const/4 v13, 0x2
+    invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
+    move-result v12
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    const-string v10, "FB_SCROLL_LR"
+    goto :fb_done
+    :do_scroll_rl
+    const/4 v13, 0x3
+    invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
+    move-result v12
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    const-string v10, "FB_SCROLL_RL"
+    goto :fb_done
+    :do_scroll_bun
+    const/4 v13, 0x1
+    invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
+    move-result v12
+    const/4 v13, 0x1
+    invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
+    move-result v14
+    and-int/2addr v12, v14
+    invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
+    move-result-object v11
+    const-string v10, "FB_SCROLL_BUN"
+    goto :fb_done
+
+    :do_back
+    sget-boolean v13, LControlMonkey;->sFocused:Z
+    if-eqz v13, :fb_back_na
+    invoke-static {}, LControlMonkey;->backKey()Z
+    move-result v12
+    const-string v13, "BACK"
+    invoke-static {v13}, LControlMonkey;->addTried(Ljava/lang/String;)V
+    const-string v11, "back"
+    const-string v10, "FB_BACK"
+    goto :fb_done
+    :fb_back_na
+    const/4 v15, 0x0
+    return v15
+
+    :do_nop
+    const-string v10, "FB_NOP"
+    const-string v11, "-"
+    const/4 v12, 0x1
+    goto :fb_done
+
+    :do_fuzz
+    const/4 v12, 0x1
+    const/4 v13, 0x0
+    sget-object v14, LControlMonkey;->sRandom:Ljava/util/Random;
+    const/4 v15, 0x2
+    invoke-virtual {v14, v15}, Ljava/util/Random;->nextInt(I)I
+    move-result v14
+    add-int/lit8 v14, v14, 0x2
+    :fuzz_loop
+    if-ge v13, v14, :fuzz_done
+    and-int/lit8 v15, v13, 0x1
+    if-nez v15, :fuzz_tap
+    invoke-static {}, LControlMonkey;->globalGesture()Z
+    move-result v15
+    goto :fuzz_join
+    :fuzz_tap
+    invoke-static {}, LControlMonkey;->randTap()Z
+    move-result v15
+    :fuzz_join
+    and-int/2addr v12, v15
+    add-int/lit8 v13, v13, 0x1
+    goto :fuzz_loop
+    :fuzz_done
+    const-string v10, "FB_FUZZ"
+    const-string v11, "-"
+    goto :fb_done
+
+    :fb_done
+    invoke-static {v10, v11, v12}, LControlMonkey;->setRes(Ljava/lang/String;Ljava/lang/String;I)V
+    const/4 v15, 0x1
+    return v15
+.end method
+
 # ---------------------------------------------------------------- main
 
 .method public static main([Ljava/lang/String;)V
@@ -1211,6 +1790,14 @@
     move-result v0
     sput v0, LControlMonkey;->sMaxDepth:I
     :a5
+    const/4 v4, 0x6
+    if-le v1, v4, :a6
+    aget-object v3, v2, v4
+    const-string v0, "fastbot"
+    invoke-virtual {v0, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    sput-boolean v0, LControlMonkey;->sUseFastbot:Z
+    :a6
     sget-wide v4, LControlMonkey;->sSeed:J
     const-wide/16 v6, 0x0
     cmp-long v0, v4, v6
@@ -1244,6 +1831,10 @@
     const-string v0, "[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth]"
     invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
     invoke-static {}, LControlMonkey;->connect()V
+    sget-boolean v0, LControlMonkey;->sUseFastbot:Z
+    if-eqz v0, :no_fb_init
+    invoke-static {}, LControlMonkey;->fbInit()V
+    :no_fb_init
     invoke-static {}, Landroid/os/SystemClock;->uptimeMillis()J
     move-result-wide v0
     sput-wide v0, LControlMonkey;->sStartTime:J
@@ -1325,7 +1916,15 @@
     move-result v6
     invoke-static {v5}, LControlMonkey;->beginPage(Ljava/util/ArrayList;)I
     move-result v0
+    const/4 v1, 0x0
+    sget-boolean v2, LControlMonkey;->sUseFastbot:Z
+    if-eqz v2, :fb_done
+    invoke-static {v4, v5}, LControlMonkey;->fastbotAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;)Z
+    move-result v1
+    :fb_done
+    if-nez v1, :heur_skip
     invoke-static {v5}, LControlMonkey;->chooseAndAct(Ljava/util/ArrayList;)V
+    :heur_skip
     sget-object v8, LControlMonkey;->sLastLabel:Ljava/lang/String;
     sget-object v9, LControlMonkey;->sLastTarget:Ljava/lang/String;
     sget v10, LControlMonkey;->sLastOk:I

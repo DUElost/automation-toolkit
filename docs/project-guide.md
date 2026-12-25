@@ -11,6 +11,7 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：ControlMonkey v3 新增可选 Fastbot 决策层（`decider=fastbot`，复用开源 Fastbot AiClient + libfastbot_native.so；按许可工件仅本地/内部使用，不入库） |
 | 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：补充 ControlMonkey v2 多种子长跑验证（4 seed × 500 步，1951 ok / 0 fail，并集 19 元素、9 页面形态），见 `evidence/multiseed_validation_20261225.md` |
 | 2026-12-25 | 新增 android-tools/stability_SecondaryDisplay-Monkey-Test：副屏（Display 2）专用 Monkey（补丁版）与控件感知引擎 ControlMonkey v2（只投副屏、控件识别、页面/元素覆盖统计） |
 | 2026-12-15 | 沉淀项目 Skill：`.cursor/skills/jira-stability-batch`（稳定性 Jira 两阶段 dry-run/真实提单） |

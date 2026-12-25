@@ -271,6 +271,70 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 跑后检查：副屏 `state ON`、ControlMonkey 崩溃 0、残留进程 0、`/data/tombstones` 无新增、副屏应用无 crash/ANR。
 - 完整汇总与元素清单见 `evidence/multiseed_validation_20261225.md`（原始日志在本地 `logs/`，不入库）。
 
+## Fastbot 决策层（可选，v3）
+
+> 说明：Fastbot 2.0 已开源（[bytedance/Fastbot_Android](https://github.com/bytedance/Fastbot_Android)，Java + C++），
+> 其许可证为 **Fastbot Revised License**（仅限内部使用，不得向第三方提供/分发，须保留声明）。
+> 因此 **本仓库不包含任何 Fastbot 工件**；工件仅放本地/内部环境，不得提交到公开仓库或对外分发。
+
+ControlMonkey 在 v2 启发式之上增加可选决策层 `decider=fastbot`：
+保留现有 display 2 感知（`getWindowsOnAllDisplays(2)` + `flags|=0x40`）、注入（`displayId=2`）、唤醒/防休眠/自愈与覆盖统计，
+仅把"选什么动作"交给 Fastbot 开源原生决策引擎（`AiClient` + `libfastbot_native.so`）。
+
+### 本地 Fastbot 工件（不入库）
+
+默认目录 `~/fastbot_local/`（可用环境变量 `FASTBOT_LOCAL_DIR` 指定）：
+
+```
+fastbot_local/
+├── monkeyq.jar                              # 含 com.bytedance.fastbot.AiClient / Operate / ActionType
+├── fastbot-thirdpart.jar                    # Gson 依赖
+├── LICENSE-Fastbot                          # Fastbot Revised License 原文（保留）
+└── arm64-v8a/libfastbot_native.so           # 官方预编译 native 引擎
+```
+
+来源：`bytedance/Fastbot_Android` 仓库根目录 `monkeyq.jar`、`fastbot-thirdpart.jar`、`libs/arm64-v8a/libfastbot_native.so`、`LICENSE`。
+脚本在设备缺失工件且本地目录存在时自动推送至：
+`/data/local/tmp/monkeyq.jar`、`/data/local/tmp/fastbot-thirdpart.jar`、`/data/local/tmp/arm64-v8a/libfastbot_native.so`。
+
+### 用法
+
+```bash
+./scripts/run_control_d2.sh 200 500 20 0 0 12 fastbot    # Fastbot 决策层
+./scripts/run_control_d2.sh 200 500 20 0 0 12            # 默认：启发式（heuristic）
+```
+
+### 集成方式（v3）
+
+1. 每步把 display 2 节点树按 Fastbot `TreeBuilder` 格式序列化为 XML（`<node index=... text=... resource-id=... class=... package=... content-desc=... checkable=... checked=... clickable=... enabled=... focusable=... focused=... scrollable=... long-clickable=... password=... selected=... bounds="[l,t][r,b]">...</node>`，含 XML 转义，限深 25）；
+2. 启动时 `AiClient.InitAgent(AlgorithmType.Reuse, "externaldisplay_d2")`；
+3. 每步 `AiClient.getAction(actId, xml)`：`actId` = `d2_<pageKey.hashCode 十六进制>`（基于页面节点签名，跨种子/跨轮次稳定）；
+4. `Operate` 映射到副屏动作：
+   - `CLICK`/`FEED` → 在 `pos=[l,t,r,b]` 内点击（`FEED` 不做文本输入）；`LONG_CLICK` → 720ms 长按；
+   - `SCROLL_TOP_DOWN`/`SCROLL_BOTTOM_UP`/`SCROLL_LEFT_RIGHT`/`SCROLL_RIGHT_LEFT` → rect 内对应方向滑动（`SCROLL_BOTTOM_UP_N` 执行 2 次）；
+   - `BACK` → 仅副屏有焦点窗口（如壁纸选择器）时执行，否则回退；`NOP` → 空操作；
+   - `FUZZ` → 2~3 次随机手势/点击 burst；
+   - `START`/`RESTART`/`CLEAN_RESTART`/`ACTIVATE`/`SHELL_EVENT`/`CRASH` 等副屏不适用动作 → 回退启发式 `chooseAndAct()`；
+   - `getAction` 返回空/失败时同样回退启发式。
+5. 模型文件由 Fastbot native 自动维护：`/sdcard/fastbot_externaldisplay_d2.fbm`（跨轮次复用 Q 模型）。
+
+### 验证（2026-12-25，MLY-LX2 / Android 16）
+
+- 探针：Android 16 `app_process` 下成功加载官方 `libfastbot_native.so`（日志 `fastbot native : library load!`），
+  `InitAgent(Reuse, ...)` 成功，`getAction` 返回 `Operate` JSON（如 `{"act":"CLICK","pos":[0,0,296,240],...}`）。
+- 接入后 15 步 fastbot 模式：`steps=15 ok=15 fail=0`（首步即返回 `FB_CLICK`）；
+  50 步 fastbot 模式：`SUMMARY steps=44 ok=44 fail=0 empty=6 uniqueNodes=6 pages=5`，
+  动作为 `FB_CLICK`（主）、`FB_SCROLL_BU`/`FB_SCROLL_TD`，偶发不支持动作回退为启发式 `TAP_NODE`/`LONG_NODE`。
+- 启发式默认模式回归通过（5 步 `ok=5 fail=0`）。
+- 备注：Fastbot 冷启动阶段模型探索较保守（短跑会重复点同一控件）；模型文件跨轮次复用，长时间/多轮运行后覆盖应逐步提升。
+
+#### A/B 多种子长跑对比（2026-12-25，4 seed × 500 步，每种子前清 `.fbm`）
+
+- heuristic：`1969 ok + 31 empty`（2000 次循环），`fail=0`；并集 **18 元素 / 9 种页面形态**（均值 15.0 元素、6.75 页面），约 100 步内饱和。
+- fastbot：`1869 ok + 131 empty`，`fail=0`，native 失败 0；并集 **15 元素 / 11 种页面形态**（均值 10.75 元素、9.0 页面），首次覆盖宠物壁纸页，覆盖增长持续到约 300 步。
+- 动作：heuristic 以 `TAP_NODE/GESTURE/LONG_NODE` 为主；fastbot 以 `FB_CLICK`（915）+ 四方向 `FB_SCROLL_*`（738）为主，约 11% 回退启发式。
+- 结论：元素覆盖启发式更优，页面形态探索 Fastbot 更优；后续可做“启发式 + Fastbot 混合/按页面调度”。完整数据见 `evidence/ab_heuristic_vs_fastbot_20261225.md`。
+
 ## 局限与后续
 
 - 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。

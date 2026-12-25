@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# 副屏控件感知测试引擎 (ControlMonkey v2)：只针对 display 2（296x240）
-# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth]
-# 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12
+# 副屏控件感知测试引擎 (ControlMonkey v3)：只针对 display 2（296x240）
+# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider]
+# 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12 decider=heuristic
+#   decider=heuristic  使用内置启发式选点（默认）
+#   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
+#                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
+#                      不入库；需已放到设备 /data/local/tmp/{monkeyq.jar,fastbot-thirdpart.jar,arm64-v8a/libfastbot_native.so}
+#                      （若设置 FASTBOT_LOCAL_DIR 且设备缺失，会自动从该本地目录推送）
 #
 # 行为: 推 dex -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
 set -euo pipefail
@@ -28,7 +33,8 @@ fi
 ADB=(adb -s "$ANDROID_SERIAL")
 CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
-STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"
+STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"; DECIDER="${7:-heuristic}"
+FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 
 "${ADB[@]}" get-state >/dev/null
 
@@ -38,6 +44,34 @@ for pair in "bin/ControlMonkey.dex:$CTL" "bin/RearWake.dex:$WAKE"; do
     "${ADB[@]}" push "$src" "$dst" >/dev/null
   fi
 done
+
+CP="$CTL"
+EXTRA_ARG=""
+if [ "$DECIDER" = "fastbot" ]; then
+  FB_JARS_REMOTE="/data/local/tmp/monkeyq.jar:/data/local/tmp/fastbot-thirdpart.jar"
+  # 设备缺失时尝试从本地（不入库）推送
+  for f in /data/local/tmp/monkeyq.jar /data/local/tmp/fastbot-thirdpart.jar /data/local/tmp/arm64-v8a/libfastbot_native.so; do
+    if ! "${ADB[@]}" shell "[ -s $f ]" >/dev/null 2>&1; then
+      case "$f" in
+        /data/local/tmp/monkeyq.jar)          l="$FB_LOCAL/monkeyq.jar" ;;
+        /data/local/tmp/fastbot-thirdpart.jar) l="$FB_LOCAL/fastbot-thirdpart.jar" ;;
+        /data/local/tmp/arm64-v8a/libfastbot_native.so) l="$FB_LOCAL/arm64-v8a/libfastbot_native.so" ;;
+      esac
+      if [ -f "$l" ]; then
+        "${ADB[@]}" shell "mkdir -p /data/local/tmp/arm64-v8a" >/dev/null 2>&1 || true
+        "${ADB[@]}" push "$l" "$f" >/dev/null
+      else
+        echo "fastbot 模式需要设备端 $f；未找到本地副本 $l（可用 FASTBOT_LOCAL_DIR 指定）。Fastbot 工件受内部使用许可约束，未随仓库分发。" >&2
+        exit 1
+      fi
+    fi
+  done
+  CP="$FB_JARS_REMOTE:$CTL"
+  EXTRA_ARG="fastbot"
+elif [ "$DECIDER" != "heuristic" ]; then
+  echo "decider 仅支持 heuristic 或 fastbot：$DECIDER" >&2
+  exit 2
+fi
 
 # 副屏测试期间不自动休眠
 "${ADB[@]}" shell settings put system rear_display_sleep_timeout_sec 0
@@ -59,9 +93,9 @@ fi
 # 清理上次可能残留的注入触点
 "${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH $EXTRA_ARG"
 rc=$?
 set -e
 
