@@ -11,7 +11,7 @@
 
 | 日期 | 变更内容 |
 |------|----------|
-| 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：ControlMonkey v3 P0（轻量混合门控、权限预授、每页 XML 快照 + `summary.json`、连续空窗口硬复位、dex 按大小重推）；A/B 复测 Fastbot 元素覆盖由 15→18 并集（与启发式持平），见 `evidence/p0_hybrid_ab_20261225.md` |
+| 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：ControlMonkey v3 P0（轻量混合门控、权限预授、每页 XML 快照 + `summary.json`、连续空窗口硬复位、dex md5 重推）；评审修复（门控分支/概率反转、XML 快照判定、REWAKE 计数耦合、writeText/hardReset 健壮性）后 A/B 复测 Fastbot 元素并集 15→19、页面形态 8 vs 7，见 `evidence/p0_hybrid_ab_20261225.md` |
 | 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：ControlMonkey v3 新增可选 Fastbot 决策层（`decider=fastbot`，复用开源 Fastbot AiClient + libfastbot_native.so；按许可工件仅本地/内部使用，不入库） |
 | 2026-12-25 | stability_SecondaryDisplay-Monkey-Test：补充 ControlMonkey v2 多种子长跑验证（4 seed × 500 步，1951 ok / 0 fail，并集 19 元素、9 页面形态），见 `evidence/multiseed_validation_20261225.md` |
 | 2026-12-25 | 新增 android-tools/stability_SecondaryDisplay-Monkey-Test：副屏（Display 2）专用 Monkey（补丁版）与控件感知引擎 ControlMonkey v2（只投副屏、控件识别、页面/元素覆盖统计） |

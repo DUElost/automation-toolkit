@@ -180,7 +180,8 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 ```
 
 脚本附加行为（v3 + P0）：
-- 本地 dex 与设备端**大小不一致**时自动重推（避免设备残留旧 dex）；
+- 校验本地 dex 存在；本地与设备端 **md5 不一致**时重推（兼容 GNU `md5sum`、BSD/macOS `md5 -q`、Android `md5sum`/`md5`；
+  无法获取摘要时始终推送）；
 - 运行前对 `com.myos.camera`、`com.android.externaldisplay` 执行 `pm grant` 预授权
   （CAMERA / RECORD_AUDIO / READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ|WRITE_EXTERNAL_STORAGE /
   ACCESS_FINE_LOCATION / POST_NOTIFICATIONS，不支持的项忽略），减少权限弹窗阻塞；
@@ -190,11 +191,11 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 ## 工作流程（每步）
 
 1. `getWindowsOnAllDisplays().get(2)` → 首个窗口 `getRoot()`；无窗口则记 `SKIP_NO_WINDOW` 并等待重试
-   （副屏 Activity 切换瞬间窗口列表可能短暂为空，约 0.5~1s 后自动恢复）。
-   - 连续 3 次无窗口时：用 `DisplayManagerGlobal.getRealDisplay(2).getState()` 判断副屏是否 OFF；
-     仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`），避免在过渡期误发唤醒；
-   - 连续 5 次无窗口时执行硬复位：`am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120`，
-     副屏若 OFF 则再唤醒，等待 800ms 后继续（日志 `action=HARD_RESET ...`，计入 `hardResets`）。
+   （副屏 Activity 切换瞬间窗口列表可能短暂为空，约 0.5~1s 后自动恢复）。连续空窗口计数 `v13` 仅在有窗口时清零：
+   - 计数恰为 3 时：用 `DisplayManagerGlobal.getRealDisplay(2).getState()` 判断副屏是否 OFF；
+     仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`，不重置计数）；
+   - 计数 ≥5 时执行硬复位：`am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120`，
+     副屏若 OFF 则再唤醒，等待 800ms 后计数归零继续（日志 `action=HARD_RESET ...`，计入 `hardResets`）。
 2. 深度优先遍历（默认限深 12），收集 `bounds 宽高>0` 的节点为 `NodeInfo`：
    `cls / text(数字归一化) / desc / rid / bounds / clickable / scrollable`，签名 = `cls#text#desc#rid`。
 3. **页面/元素跟踪（v2）**：用当前节点树的签名序列（`sig;` 拼接）作为页面 key，统计唯一页面数 `pages` 与页面标签；
@@ -352,14 +353,18 @@ fastbot_local/
 - 动作：heuristic 以 `TAP_NODE/GESTURE/LONG_NODE` 为主；fastbot 以 `FB_CLICK`（915）+ 四方向 `FB_SCROLL_*`（738）为主，约 11% 回退启发式。
 - 结论：元素覆盖启发式更优，页面形态探索 Fastbot 更优；后续可做“启发式 + Fastbot 混合/按页面调度”。完整数据见 `evidence/ab_heuristic_vs_fastbot_20261225.md`。
 
-#### P0 复测（轻量混合 + 预授权 + XML/JSON 产物 + 硬复位，2026-12-25，4 seed × 500 步）
+#### P0 复测（评审修复后；轻量混合 + 预授权 + XML/JSON 产物 + 硬复位，2026-12-25，4 seed × 500 步）
 
-同一 A/B 脚本复测（每种子前复位并清 `.fbm`；完整数据见 `evidence/p0_hybrid_ab_20261225.md`）：
+> PR #57 评审发现首版门控分支/概率反转、XML 快照判定、dex 大小比对、REWAKE 计数耦合等问题，已修复并重编
+> （19,804 B，md5 `a31c3a98771fd4cc065c2903d60362a6`）；修复前 A/B 数据作废。以下为修复后复测
+> （同一 A/B 脚本，每种子前复位并清 `.fbm`；完整数据见 `evidence/p0_hybrid_ab_20261225.md`）：
 
-- heuristic：`1940 ok + 60 empty`（2000 次循环），`fail=0`，`hardResets=0`；uniqueNodes 18/17/18/18（均值 17.75），pages 8/7/8/8（均值 7.75），并集 **18 元素 / 8 页面形态**。
-- fastbot(P0)：`1865 ok + 135 empty`，`fail=0`，`hardResets=0`，native 失败 0；uniqueNodes 18/18/18/16（均值 **17.5**，P0 前 10.75），pages 9/8/7/9（均值 8.25），并集 **18 元素 / 9 页面形态**（P0 前并集 15 元素）。
-- 两组元素并集完全一致（18/18）；P0 后 Fastbot 前 50 步 unique 即达 10–15（P0 前仅 5–8）；fastbot 回退启发式占比约 19.3%（P0 前约 11%，增加部分来自门控主动拦截重复点击/滚动）。
-- 页面形态本次两组均未再进入宠物壁纸页（`Corgi pet live wallpaper`），页面并集较上批次略降（Fastbot 11→9），属批次波动；Fastbot(P0) 仍略高于本次启发式（均值 8.25 vs 7.75，并集 9 vs 8）。
+- heuristic：`1945 ok + 55 empty`（2000 次循环），`fail=0`，`hardResets=0`；uniqueNodes 18/18/18/18（均值 18.0），pages 7/7/7/7（均值 7.0），并集 **18 元素 / 7 页面形态**。
+- fastbot(P0)：`1907 ok + 93 empty`，`fail=0`，`hardResets=0`，native 失败 0；uniqueNodes 18/19/16/19（均值 **18.0**，P0 前 10.75），pages 8/9/8/8（均值 **8.25**），并集 **19 元素 / 8 页面形态**（P0 前并集 15 元素 / 11 页面）。
+- fastbot(P0) 并集为启发式超集：独有元素 `ImageView "Corgi pet live wallpaper" (id=pet_wallpaper)`、独有页面
+  `Corgi pet live wallpaper nodes=9`；元素覆盖与启发式持平（均值 18.0 vs 18.0，并集 19 vs 18），页面形态更高（8.25 vs 7.0）。
+- fastbot 回退启发式占比 52.9%（P0 前约 11%）：修正后的防重复点击门控（`visit>=4` 或 `tried>=2` 拦截）与滚动门控
+  （未尝试元素存在时 40% 拦截）按设计生效，Fastbot 自身动作 `FB_SCROLL_*` 790、`FB_CLICK` 104、`FB_BACK` 4。
 - 硬复位（连续 5 步空窗口）在本轮 A/B 未自然触发（`hardResets=0`），已用反射冒烟测试单独验证 `hardReset()` 设备端 `rc=0`。
 
 ## 局限与后续
@@ -367,8 +372,8 @@ fastbot_local/
 - 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。
 - 数字文本已归一化，但动态文案（如天气、通知）仍会产生新签名，覆盖率数字偏高。
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
-- P0 混合门控为固定阈值（visit>=4 / tried>=2 / 滚动 40% 门控）；页面深度探索（P1：动作回放/按页面调度/弹窗处理）尚未实现，
-  Fastbot 的页面形态并集存在批次波动。
+- P0 混合门控为固定阈值（visit>=4 / tried>=2 / 滚动 40% 门控），修复后 fastbot 回退启发式约 53%（Fastbot 冷启动重复点击提案多）；
+  页面深度探索（P1：动作回放/按页面调度/弹窗处理、阈值自适应）尚未实现，Fastbot 的页面形态并集存在批次波动。
 - 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
   `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。

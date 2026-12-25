@@ -8,7 +8,7 @@
 #                      不入库；需已放到设备 /data/local/tmp/{monkeyq.jar,fastbot-thirdpart.jar,arm64-v8a/libfastbot_native.so}
 #                      （若设置 FASTBOT_LOCAL_DIR 且设备缺失，会自动从该本地目录推送）
 #
-# 行为: 推 dex(大小比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
+# 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
 # 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/summary.json 与 pages/page-<id>.xml（每个新页面首次出现时快照）
 set -euo pipefail
 
@@ -39,12 +39,18 @@ FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 
 "${ADB[@]}" get-state >/dev/null
 
-# 设备端 dex 与本地大小不一致时重新推送（避免改了 dex 但设备还是旧版）
+# 设备端 dex 与本地 md5 不一致时重新推送（避免设备残留旧 dex；兼容 GNU/BSD macOS 与 Android md5sum/md5）
+_md5_local() {
+  if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | awk '{print $1}'
+  elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
+  fi
+}
 for pair in "bin/ControlMonkey.dex:$CTL" "bin/RearWake.dex:$WAKE"; do
   src="$ROOT/${pair%%:*}"; dst="${pair##*:}"
-  lsz=$(stat -c %s "$src" 2>/dev/null || echo -1)
-  rsz=$("${ADB[@]}" shell "stat -c %s $dst 2>/dev/null || echo -1" 2>/dev/null | tr -d '\r' || echo -1)
-  if [ "$lsz" != "$rsz" ]; then
+  if [ ! -f "$src" ]; then echo "缺少本地 dex: $src" >&2; exit 1; fi
+  lh=$(_md5_local "$src" || true)
+  rh=$("${ADB[@]}" shell "if command -v md5sum >/dev/null 2>&1; then md5sum $dst 2>/dev/null | awk '{print \$1}'; elif command -v md5 >/dev/null 2>&1; then md5 $dst 2>/dev/null | awk '{print \$1}'; fi" 2>/dev/null | tr -d '\r' || true)
+  if [ -z "$lh" ] || [ "$lh" != "$rh" ]; then
     "${ADB[@]}" push "$src" "$dst" >/dev/null
   fi
 done
