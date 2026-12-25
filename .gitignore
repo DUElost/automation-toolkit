@@ -119,6 +119,7 @@ windows-tools/system_mouse_without_borders/_tinno_mwb_src_backup/
 # stability_Jira-Automation: bundled OpenSSL 1.1.1g (commit .tar.gz, ignore extracted dir)
 python-tools/stability_Jira-Automation/openssl-1.1.1g/
 python-tools/stability_Jira-Automation/**/log/
+android-tools/stability_SecondaryDisplay-Monkey-Test/logs/
 
 # stability log scan data (datasets/reports, 17GB+)
 python-tools/stability_Monkey-Log-Scan-GT&SPRD/data/
