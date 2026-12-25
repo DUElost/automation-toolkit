@@ -61,6 +61,7 @@ build/
 !android-tools/apps/OfflineScriptManager/OfflineScriptManager.apk
 !android-tools/apps/OfflineScriptManager/OfflineScriptManager.apk.original
 !android-tools/stability_Mssv-Test/Mssv_A16V1_250520.apk
+!android-tools/stability_SecondaryDisplay-Monkey-Test/bin/*.dex
 
 # Node.js
 node_modules/

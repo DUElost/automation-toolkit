@@ -11,6 +11,7 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-25 | 新增 android-tools/stability_SecondaryDisplay-Monkey-Test：副屏（Display 2）专用 Monkey（补丁版）与控件感知引擎 ControlMonkey v2（只投副屏、控件识别、页面/元素覆盖统计） |
 | 2026-12-15 | 沉淀项目 Skill：`.cursor/skills/jira-stability-batch`（稳定性 Jira 两阶段 dry-run/真实提单） |
 | 2026-12-15 | Tinno 定级：`Reboot` / `kernel_crash` 等同 `Kernel (KE)`（`>0`→S），并写入定级表显式行 |
 | 2026-12-09 | stability_Offline-Flash：强制 OOBE 收尾（finish_oobe.sh / OOBE.sh）、锁改产物目录；新增模块内 skill `mtk-offline-flash` |
@@ -112,6 +113,7 @@ graph TD
 | [linux-tools/system_Task-Scheduler](../linux-tools/system_Task-Scheduler/) | Bash | systemd 用户定时任务管理器 | 活跃 |
 | [windows-scheduler](../windows-scheduler/) | PowerShell | Windows 任务计划程序定时管理 | 活跃 |
 | [windows-tools/system_mouse_without_borders](../windows-tools/system_mouse_without_borders/) | C# / PowerToys | MWB 定制：单向剪切板修复、传速、1GB 上限 | 活跃 |
+| [android-tools/stability_SecondaryDisplay-Monkey-Test](../android-tools/stability_SecondaryDisplay-Monkey-Test/) | Bash / smali | 副屏（Display 2）专用 Monkey 与控件感知引擎：只投副屏、控件树识别、页面/元素覆盖统计 | 活跃 |
 
 ---
 

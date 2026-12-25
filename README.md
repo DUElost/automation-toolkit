@@ -34,7 +34,8 @@ automation-toolkit/
 │   │   └── PowerCycleManager/             # 开关机 APK 构建
 │   ├── stability_MTBF-Test/               # MTBF 离线老化执行包
 │   ├── stability_PowerCycle-Test/         # 开关机专项执行包
-│   └── stability_Mssv-Test/               # 展锐 A16 MSSV 执行包
+│   ├── stability_Mssv-Test/               # 展锐 A16 MSSV 执行包
+│   └── stability_SecondaryDisplay-Monkey-Test/ # 副屏（Display 2）Monkey / 控件感知引擎
 ├── java-platforms/                        # Java 平台（规划中）
 ├── node-scripts/                          # Node.js 脚本（规划中）
 └── shared/                                # 共享资源
@@ -90,6 +91,7 @@ automation-toolkit/
 | [apps/PowerCycleManager](android-tools/apps/PowerCycleManager/) | 开关机测试 APK 构建 |
 | [stability_PowerCycle-Test](android-tools/stability_PowerCycle-Test/) | 开关机专项执行包 |
 | [stability_Mssv-Test](android-tools/stability_Mssv-Test/) | 展锐 A16 MSSV 执行包（Memory / Sleep Reboot / DFS） |
+| [stability_SecondaryDisplay-Monkey-Test](android-tools/stability_SecondaryDisplay-Monkey-Test/) | 副屏（Display 2）专用 Monkey 与控件感知引擎（只投副屏、控件树识别、页面/元素覆盖统计） |
 
 ## 快速开始
 
