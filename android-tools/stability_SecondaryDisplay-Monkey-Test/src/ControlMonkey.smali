@@ -28,6 +28,7 @@
 .field private static sLastOk:I
 .field private static sGestureSeq:I
 .field private static sUseFastbot:Z
+.field private static sHardResets:I
 
 # ---------------------------------------------------------------- helpers
 
@@ -1514,6 +1515,195 @@
     return v10
 .end method
 
+.method private static fbClickBlocked(LNodeInfo;)Z
+    .registers 4
+    if-eqz p0, :fb_null
+    invoke-static {p0}, LControlMonkey;->visitCount(LNodeInfo;)I
+    move-result v0
+    const/4 v1, 0x4
+    if-ge v0, v1, :fb_chk_elem
+    const/4 v0, 0x1
+    return v0
+    :fb_chk_elem
+    invoke-static {p0}, LControlMonkey;->triedElem(LNodeInfo;)I
+    move-result v0
+    const/4 v1, 0x2
+    if-ge v0, v1, :fb_not_blocked
+    const/4 v0, 0x1
+    return v0
+    :fb_not_blocked
+    :fb_null
+    const/4 v0, 0x0
+    return v0
+.end method
+
+.method private static hasUntried(Ljava/util/ArrayList;)Z
+    .registers 5
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    :hu_loop
+    if-ge v1, v0, :hu_none
+    invoke-virtual {p0, v1}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v2
+    check-cast v2, LNodeInfo;
+    invoke-static {v2}, LControlMonkey;->isCandidate(LNodeInfo;)Z
+    move-result v3
+    if-eqz v3, :hu_next
+    invoke-static {v2}, LControlMonkey;->triedElem(LNodeInfo;)I
+    move-result v3
+    if-nez v3, :hu_next
+    const/4 v3, 0x1
+    return v3
+    :hu_next
+    add-int/lit8 v1, v1, 0x1
+    goto :hu_loop
+    :hu_none
+    const/4 v3, 0x0
+    return v3
+.end method
+
+.method private static hardReset()V
+    .registers 6
+    :hr_try_start
+    const/4 v0, 0x3
+    new-array v0, v0, [Ljava/lang/String;
+    const/4 v1, 0x0
+    const-string v2, "sh"
+    aput-object v2, v0, v1
+    const/4 v1, 0x1
+    const-string v2, "-c"
+    aput-object v2, v0, v1
+    const/4 v1, 0x2
+    const-string v2, "am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120"
+    aput-object v2, v0, v1
+    invoke-static {}, Ljava/lang/Runtime;->getRuntime()Ljava/lang/Runtime;
+    move-result-object v1
+    invoke-virtual {v1, v0}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;
+    move-result-object v0
+    invoke-virtual {v0}, Ljava/lang/Process;->waitFor()I
+    :hr_try_end
+    .catch Ljava/lang/Exception; {:hr_try_start .. :hr_try_end} :hr_catch
+    goto :hr_wake
+    :hr_catch
+    move-exception v0
+    :hr_wake
+    invoke-static {}, LControlMonkey;->isDisplay2On()Z
+    move-result v0
+    if-nez v0, :hr_sleep
+    invoke-static {}, LControlMonkey;->tryWake()V
+    :hr_sleep
+    const-wide/16 v0, 0x320
+    invoke-static {v0, v1}, Landroid/os/SystemClock;->sleep(J)V
+    return-void
+.end method
+
+.method private static writeText(Ljava/lang/String;Ljava/lang/String;)V
+    .registers 8
+    :wt_try_start
+    if-eqz p0, :wt_done
+    new-instance v0, Ljava/io/File;
+    invoke-direct {v0, p0}, Ljava/io/File;-><init>(Ljava/lang/String;)V
+    invoke-virtual {v0}, Ljava/io/File;->getParentFile()Ljava/io/File;
+    move-result-object v1
+    if-eqz v1, :wt_mk
+    invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z
+    :wt_mk
+    new-instance v2, Ljava/io/FileOutputStream;
+    invoke-direct {v2, v0}, Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
+    const-string v3, "UTF-8"
+    invoke-virtual {p1, v3}, Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
+    move-result-object v3
+    invoke-virtual {v2, v3}, Ljava/io/FileOutputStream;->write([B)V
+    invoke-virtual {v2}, Ljava/io/FileOutputStream;->flush()V
+    invoke-virtual {v2}, Ljava/io/FileOutputStream;->close()V
+    :wt_try_end
+    .catch Ljava/lang/Exception; {:wt_try_start .. :wt_try_end} :wt_catch
+    goto :wt_done
+    :wt_catch
+    move-exception v0
+    :wt_done
+    return-void
+.end method
+
+.method private static savePageXml(ILjava/lang/String;)V
+    .registers 5
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    const-string v1, "/data/local/tmp/ControlMonkey/pages/page-"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0, p0}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ".xml"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v0
+    invoke-static {v0, p1}, LControlMonkey;->writeText(Ljava/lang/String;Ljava/lang/String;)V
+    return-void
+.end method
+
+.method private static writeSummaryJson()V
+    .registers 6
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    const-string v1, "{\"decider\":\""
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-boolean v1, LControlMonkey;->sUseFastbot:Z
+    if-eqz v1, :js_heur
+    const-string v1, "fastbot"
+    goto :js_dec
+    :js_heur
+    const-string v1, "heuristic"
+    :js_dec
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v1, "\",\"seed\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-wide v2, LControlMonkey;->sSeed:J
+    invoke-virtual {v0, v2, v3}, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+    const-string v1, ",\"steps\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sStepsDone:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"ok\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sInjectedOk:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"fail\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sInjectedFail:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"empty\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sEmptyTree:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"uniqueNodes\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sVisited:Ljava/util/HashMap;
+    invoke-virtual {v1}, Ljava/util/HashMap;->size()I
+    move-result v1
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"pages\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sPages:Ljava/util/HashMap;
+    invoke-virtual {v1}, Ljava/util/HashMap;->size()I
+    move-result v1
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"rewakes\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sRewakes:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"hardResets\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sHardResets:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, "}"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v1
+    const-string v2, "/data/local/tmp/ControlMonkey/summary.json"
+    invoke-static {v2, v1}, LControlMonkey;->writeText(Ljava/lang/String;Ljava/lang/String;)V
+    return-void
+.end method
+
 .method private static fastbotAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;)Z
     .registers 26
     move-object/from16 v0, p0
@@ -1563,14 +1753,32 @@
     add-int v9, v5, v7
     div-int/lit8 v9, v9, 0x2
 
+    # hybrid gate: click anti-repeat + scroll gate when untried elements exist
+    invoke-static {v1, v8, v9}, LControlMonkey;->findNodeAt(Ljava/util/ArrayList;II)LNodeInfo;
+    move-result-object v12
+    invoke-static {v12}, LControlMonkey;->fbClickBlocked(LNodeInfo;)Z
+    move-result v10
+    const/4 v11, 0x0
+    invoke-static {v1}, LControlMonkey;->hasUntried(Ljava/util/ArrayList;)Z
+    move-result v12
+    if-eqz v12, :gate_done
+    sget-object v12, LControlMonkey;->sRandom:Ljava/util/Random;
+    const/16 v13, 0x64
+    invoke-virtual {v12, v13}, Ljava/util/Random;->nextInt(I)I
+    move-result v12
+    const/16 v13, 0x28
+    if-lt v12, v13, :gate_done
+    const/4 v11, 0x1
+    :gate_done
+
     const-string v13, "CLICK"
     invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v14
-    if-nez v14, :do_click
+    if-nez v14, :chk_click
     const-string v13, "FEED"
     invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v14
-    if-nez v14, :do_click
+    if-nez v14, :chk_click
     const-string v13, "LONG_CLICK"
     invoke-virtual {v13, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v14
@@ -1610,6 +1818,11 @@
     const/4 v15, 0x0
     return v15
 
+    :chk_click
+    if-eqz v10, :do_click
+    const/4 v15, 0x0
+    return v15
+
     :do_click
     invoke-static {v1, v8, v9}, LControlMonkey;->markPointTried(Ljava/util/ArrayList;II)Ljava/lang/String;
     move-result-object v11
@@ -1627,6 +1840,7 @@
     goto :fb_done
 
     :do_scroll_td
+    if-nez v11, :fb_fallback
     const/4 v13, 0x0
     invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
     move-result v12
@@ -1635,6 +1849,7 @@
     const-string v10, "FB_SCROLL_TD"
     goto :fb_done
     :do_scroll_bu
+    if-nez v11, :fb_fallback
     const/4 v13, 0x1
     invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
     move-result v12
@@ -1643,6 +1858,7 @@
     const-string v10, "FB_SCROLL_BU"
     goto :fb_done
     :do_scroll_lr
+    if-nez v11, :fb_fallback
     const/4 v13, 0x2
     invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
     move-result v12
@@ -1651,6 +1867,7 @@
     const-string v10, "FB_SCROLL_LR"
     goto :fb_done
     :do_scroll_rl
+    if-nez v11, :fb_fallback
     const/4 v13, 0x3
     invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
     move-result v12
@@ -1659,6 +1876,7 @@
     const-string v10, "FB_SCROLL_RL"
     goto :fb_done
     :do_scroll_bun
+    if-nez v11, :fb_fallback
     const/4 v13, 0x1
     invoke-static {v4, v5, v6, v7, v13}, LControlMonkey;->fbSwipeRect(IIIII)Z
     move-result v12
@@ -1682,6 +1900,7 @@
     const-string v10, "FB_BACK"
     goto :fb_done
     :fb_back_na
+    :fb_fallback
     const/4 v15, 0x0
     return v15
 
@@ -1879,6 +2098,16 @@
     invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
     invoke-static {}, LControlMonkey;->tryWake()V
     :no_rewake
+    const/4 v1, 0x5
+    if-lt v13, v1, :no_hreset
+    const/4 v13, 0x0
+    sget v0, LControlMonkey;->sHardResets:I
+    add-int/lit8 v0, v0, 0x1
+    sput v0, LControlMonkey;->sHardResets:I
+    const-string v0, "action=HARD_RESET (force-stop camera + cancel touch)"
+    invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
+    invoke-static {}, LControlMonkey;->hardReset()V
+    :no_hreset
     new-instance v0, Ljava/lang/StringBuilder;
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
     const-string v1, "step="
@@ -1916,6 +2145,14 @@
     move-result v6
     invoke-static {v5}, LControlMonkey;->beginPage(Ljava/util/ArrayList;)I
     move-result v0
+    sget-object v1, LControlMonkey;->sPages:Ljava/util/HashMap;
+    invoke-virtual {v1}, Ljava/util/HashMap;->size()I
+    move-result v1
+    if-ne v0, v1, :no_page_xml
+    invoke-static {v4}, LControlMonkey;->buildPageXml(Landroid/view/accessibility/AccessibilityNodeInfo;)Ljava/lang/String;
+    move-result-object v2
+    invoke-static {v0, v2}, LControlMonkey;->savePageXml(ILjava/lang/String;)V
+    :no_page_xml
     const/4 v1, 0x0
     sget-boolean v2, LControlMonkey;->sUseFastbot:Z
     if-eqz v2, :fb_done
@@ -2020,6 +2257,10 @@
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     sget v1, LControlMonkey;->sRewakes:I
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, " hardResets="
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sHardResets:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
     move-result-object v1
     invoke-static {v1}, LControlMonkey;->p(Ljava/lang/String;)V
@@ -2088,6 +2329,7 @@
     invoke-static {v7}, LControlMonkey;->p(Ljava/lang/String;)V
     goto :eloop
     :edone
+    invoke-static {}, LControlMonkey;->writeSummaryJson()V
     const/4 v0, 0x0
     invoke-static {v0}, Ljava/lang/System;->exit(I)V
     return-void

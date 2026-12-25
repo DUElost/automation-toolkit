@@ -8,7 +8,8 @@
 #                      不入库；需已放到设备 /data/local/tmp/{monkeyq.jar,fastbot-thirdpart.jar,arm64-v8a/libfastbot_native.so}
 #                      （若设置 FASTBOT_LOCAL_DIR 且设备缺失，会自动从该本地目录推送）
 #
-# 行为: 推 dex -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
+# 行为: 推 dex(大小比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
+# 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/summary.json 与 pages/page-<id>.xml（每个新页面首次出现时快照）
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,12 +39,18 @@ FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 
 "${ADB[@]}" get-state >/dev/null
 
+# 设备端 dex 与本地大小不一致时重新推送（避免改了 dex 但设备还是旧版）
 for pair in "bin/ControlMonkey.dex:$CTL" "bin/RearWake.dex:$WAKE"; do
   src="$ROOT/${pair%%:*}"; dst="${pair##*:}"
-  if ! "${ADB[@]}" shell "[ -f $dst ]" >/dev/null 2>&1; then
+  lsz=$(stat -c %s "$src" 2>/dev/null || echo -1)
+  rsz=$("${ADB[@]}" shell "stat -c %s $dst 2>/dev/null || echo -1" 2>/dev/null | tr -d '\r' || echo -1)
+  if [ "$lsz" != "$rsz" ]; then
     "${ADB[@]}" push "$src" "$dst" >/dev/null
   fi
 done
+
+# 预授权副屏相关应用的可运行时权限（避免权限弹窗阻塞遍历；不支持/已固定权限的项忽略）
+"${ADB[@]}" shell 'for pkg in com.myos.camera com.android.externaldisplay; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant $pkg $perm 2>/dev/null; done; done; true' >/dev/null 2>&1 || true
 
 CP="$CTL"
 EXTRA_ARG=""
@@ -92,6 +99,9 @@ fi
 
 # 清理上次可能残留的注入触点
 "${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+
+# 清理上一轮运行产物，保证 summary.json / pages 只反映本轮
+"${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 
 echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER ----"
 set +e

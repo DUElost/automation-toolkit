@@ -2,7 +2,7 @@
 
 副屏（Display 2，翻盖机外屏）专用的 Monkey 测试与控件感知测试工具：
 - `bin/monkey_d2.dex`：打补丁的 Android Monkey，只向副屏（logical display 2）注入事件；
-- `bin/ControlMonkey.dex`：自研控件感知引擎（v2），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
+- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
 - `bin/RearWake.dex`：副屏唤醒小工具（发送 HonorExternalDisplay 的 REAR_GESTURE_KEY 广播）。
 
 适用设备：`MLY-LX2`（Android 16 / API 36，adb shell 为 root），翻盖机，副屏为
@@ -35,7 +35,7 @@
 ```
 stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
-│   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex → 不休眠 → 唤醒副屏 → 清残留触点 → 运行 → 清理）
+│   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(大小比较) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
 ├── bin/
 │   ├── ControlMonkey.dex   控件感知引擎（app_process；LControlMonkey + LNodeInfo）
@@ -45,7 +45,7 @@ stability_SecondaryDisplay-Monkey-Test/
 ├── src/                    smali 源码（ControlMonkey / NodeInfo / RearWake / A11yProbe2）
 ├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
 ├── tools/build_dex.sh      从 src/ 重新组装 dex（需要 smali）
-├── evidence/               前置验证证据（display 2 节点树 dump）
+├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0 复测）
 └── logs/                   测试运行日志（*.log 已被 .gitignore 忽略）
 ```
 
@@ -179,12 +179,22 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey 200 500 20 0 0 12
 ```
 
+脚本附加行为（v3 + P0）：
+- 本地 dex 与设备端**大小不一致**时自动重推（避免设备残留旧 dex）；
+- 运行前对 `com.myos.camera`、`com.android.externaldisplay` 执行 `pm grant` 预授权
+  （CAMERA / RECORD_AUDIO / READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ|WRITE_EXTERNAL_STORAGE /
+  ACCESS_FINE_LOCATION / POST_NOTIFICATIONS，不支持的项忽略），减少权限弹窗阻塞；
+- 运行前清理 `/data/local/tmp/ControlMonkey`，运行后设备端留下本轮产物：
+  `summary.json` 与 `pages/page-<id>.xml`（每个新页面首次出现时的节点树快照）。
+
 ## 工作流程（每步）
 
 1. `getWindowsOnAllDisplays().get(2)` → 首个窗口 `getRoot()`；无窗口则记 `SKIP_NO_WINDOW` 并等待重试
    （副屏 Activity 切换瞬间窗口列表可能短暂为空，约 0.5~1s 后自动恢复）。
    - 连续 3 次无窗口时：用 `DisplayManagerGlobal.getRealDisplay(2).getState()` 判断副屏是否 OFF；
-     仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`），避免在过渡期误发唤醒。
+     仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`），避免在过渡期误发唤醒；
+   - 连续 5 次无窗口时执行硬复位：`am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120`，
+     副屏若 OFF 则再唤醒，等待 800ms 后继续（日志 `action=HARD_RESET ...`，计入 `hardResets`）。
 2. 深度优先遍历（默认限深 12），收集 `bounds 宽高>0` 的节点为 `NodeInfo`：
    `cls / text(数字归一化) / desc / rid / bounds / clickable / scrollable`，签名 = `cls#text#desc#rid`。
 3. **页面/元素跟踪（v2）**：用当前节点树的签名序列（`sig;` 拼接）作为页面 key，统计唯一页面数 `pages` 与页面标签；
@@ -206,9 +216,12 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 6. 每步间隔 = `max(throttle + random(0..150ms), 350ms)`：副屏 GestureRouter 的“双击灭屏”判定窗口是
    两次 DOWN 间隔 20~300ms（`getDoubleTapTimeout=300ms`，`rearDoubleTapSleep`），350ms 下限可避免连续点击误触灭屏。
 7. 记录访问次数，打印每步日志：
-   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds>`
-   结束打印：`SUMMARY steps=.. ok=.. fail=.. empty=.. uniqueNodes=.. pages=.. rewakes=..`，
-   随后打印 `PAGES n=..` + 每页标签（`page#k: 首个候选节点信息|nodes=N`）与 `elem: <cls|text|desc|rid> x<访问次数>` 全部元素清单。
+   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW|REWAKE|HARD_RESET|FB_*> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds>`
+   结束打印：`SUMMARY steps=.. ok=.. fail=.. empty=.. uniqueNodes=.. pages=.. rewakes=.. hardResets=..`，
+   随后打印 `PAGES n=..` + 每页标签（`page#k: 首个候选节点信息|nodes=N`）与 `elem: <cls|text|desc|rid> x<访问次数>` 全部元素清单；
+   同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets`）写到
+   `/data/local/tmp/ControlMonkey/summary.json`，并在每个新页面首次出现时保存 `pages/page-<id>.xml`
+   （与 Fastbot 输入相同的 `<node ... bounds="[l,t][r,b]">` 树，限深 25）。
 
 ## 实测结果（2026-12-24）
 
@@ -317,6 +330,10 @@ fastbot_local/
    - `START`/`RESTART`/`CLEAN_RESTART`/`ACTIVATE`/`SHELL_EVENT`/`CRASH` 等副屏不适用动作 → 回退启发式 `chooseAndAct()`；
    - `getAction` 返回空/失败时同样回退启发式。
 5. 模型文件由 Fastbot native 自动维护：`/sdcard/fastbot_externaldisplay_d2.fbm`（跨轮次复用 Q 模型）。
+6. **P0 轻量混合（启发式 + Fastbot）**：对 Fastbot 的提案做两层门控，被拦截则回退启发式 `chooseAndAct()`：
+   - 点击类（`CLICK`/`FEED`）：坐标命中节点若全局 `visitCount >= 4` 或本页 `triedElem >= 2` → 拦截（防重复点击）；
+   - 滚动类（`SCROLL_*`）：当前页存在未尝试候选元素（`triedElem == 0`）时，40% 概率拦截滚动，先触达未尝试元素；
+   - `LONG_CLICK`/`BACK`/`NOP`/`FUZZ` 及其它回退规则不变。
 
 ### 验证（2026-12-25，MLY-LX2 / Android 16）
 
@@ -335,10 +352,23 @@ fastbot_local/
 - 动作：heuristic 以 `TAP_NODE/GESTURE/LONG_NODE` 为主；fastbot 以 `FB_CLICK`（915）+ 四方向 `FB_SCROLL_*`（738）为主，约 11% 回退启发式。
 - 结论：元素覆盖启发式更优，页面形态探索 Fastbot 更优；后续可做“启发式 + Fastbot 混合/按页面调度”。完整数据见 `evidence/ab_heuristic_vs_fastbot_20261225.md`。
 
+#### P0 复测（轻量混合 + 预授权 + XML/JSON 产物 + 硬复位，2026-12-25，4 seed × 500 步）
+
+同一 A/B 脚本复测（每种子前复位并清 `.fbm`；完整数据见 `evidence/p0_hybrid_ab_20261225.md`）：
+
+- heuristic：`1940 ok + 60 empty`（2000 次循环），`fail=0`，`hardResets=0`；uniqueNodes 18/17/18/18（均值 17.75），pages 8/7/8/8（均值 7.75），并集 **18 元素 / 8 页面形态**。
+- fastbot(P0)：`1865 ok + 135 empty`，`fail=0`，`hardResets=0`，native 失败 0；uniqueNodes 18/18/18/16（均值 **17.5**，P0 前 10.75），pages 9/8/7/9（均值 8.25），并集 **18 元素 / 9 页面形态**（P0 前并集 15 元素）。
+- 两组元素并集完全一致（18/18）；P0 后 Fastbot 前 50 步 unique 即达 10–15（P0 前仅 5–8）；fastbot 回退启发式占比约 19.3%（P0 前约 11%，增加部分来自门控主动拦截重复点击/滚动）。
+- 页面形态本次两组均未再进入宠物壁纸页（`Corgi pet live wallpaper`），页面并集较上批次略降（Fastbot 11→9），属批次波动；Fastbot(P0) 仍略高于本次启发式（均值 8.25 vs 7.75，并集 9 vs 8）。
+- 硬复位（连续 5 步空窗口）在本轮 A/B 未自然触发（`hardResets=0`），已用反射冒烟测试单独验证 `hardReset()` 设备端 `rc=0`。
+
 ## 局限与后续
 
 - 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。
 - 数字文本已归一化，但动态文案（如天气、通知）仍会产生新签名，覆盖率数字偏高。
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
+- P0 混合门控为固定阈值（visit>=4 / tried>=2 / 滚动 40% 门控）；页面深度探索（P1：动作回放/按页面调度/弹窗处理）尚未实现，
+  Fastbot 的页面形态并集存在批次波动。
+- 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
   `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。
