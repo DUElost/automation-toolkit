@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # 副屏控件感知测试引擎 (ControlMonkey v3)：只针对 display 2（296x240）
-# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider]
+# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget]
 # 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12 decider=heuristic
+#       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
 #                      不入库；需已放到设备 /data/local/tmp/{monkeyq.jar,fastbot-thirdpart.jar,arm64-v8a/libfastbot_native.so}
 #                      （若设置 FASTBOT_LOCAL_DIR 且设备缺失，会自动从该本地目录推送）
+#   clickVisit/clickTried/scrollGatePct  fastbot 混合门控阈值（P1 阶段 0 参数化）
+#   satSteps/pageBudget                  按页调度参数（M1 仅解析记录，M2 生效）
 #
 # 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
-# 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/summary.json 与 pages/page-<id>.xml（每个新页面首次出现时快照）
+# 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/{summary.json,dialogs.json,pages/page-<id>.xml}
 # 注: steps<=0 表示不限步数（仅受 runtimeMin 限制，需 runtimeMin>0；rt 与 steps 同为 0 时脚本报错退出）
 set -euo pipefail
 
@@ -38,6 +41,7 @@ ADB=(adb -s "$ANDROID_SERIAL")
 CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
 STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"; DECIDER="${7:-heuristic}"
+CLICK_VISIT="${8:-4}"; CLICK_TRIED="${9:-2}"; SCROLL_GATE="${10:-40}"; SAT_STEPS="${11:-20}"; PAGE_BUDGET="${12:-40}"
 FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 if [ "$STEPS" -le 0 ] && [ "$RT" -le 0 ]; then
   echo "steps<=0 表示不限步数，需同时指定 runtimeMin>0（当前 steps=$STEPS runtimeMin=$RT 会无限运行）" >&2
@@ -66,7 +70,7 @@ done
 "${ADB[@]}" shell 'for pkg in com.myos.camera com.android.externaldisplay; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant $pkg $perm 2>/dev/null; done; done; true' >/dev/null 2>&1 || true
 
 CP="$CTL"
-EXTRA_ARG=""
+EXTRA_ARG="$DECIDER"
 if [ "$DECIDER" = "fastbot" ]; then
   FB_JARS_REMOTE="/data/local/tmp/monkeyq.jar:/data/local/tmp/fastbot-thirdpart.jar"
   # 设备缺失时尝试从本地（不入库）推送
@@ -87,7 +91,6 @@ if [ "$DECIDER" = "fastbot" ]; then
     fi
   done
   CP="$FB_JARS_REMOTE:$CTL"
-  EXTRA_ARG="fastbot"
 elif [ "$DECIDER" != "heuristic" ]; then
   echo "decider 仅支持 heuristic 或 fastbot：$DECIDER" >&2
   exit 2
@@ -116,9 +119,9 @@ fi
 # 清理上一轮运行产物，保证 summary.json / pages 只反映本轮
 "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH $EXTRA_ARG"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH $EXTRA_ARG $CLICK_VISIT $CLICK_TRIED $SCROLL_GATE $SAT_STEPS $PAGE_BUDGET"
 rc=$?
 set -e
 
