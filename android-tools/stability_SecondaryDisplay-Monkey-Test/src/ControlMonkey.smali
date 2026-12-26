@@ -51,6 +51,7 @@
 .field private static sKwOk:[Ljava/lang/String;
 .field private static sPgSteps:[I
 .field private static sPgLastNew:[I
+.field private static sPgEnter:[I
 .field private static sPgDone:[I
 .field private static sPgUntried:[I
 .field private static sPageMode:I
@@ -1197,14 +1198,14 @@
     invoke-static {v0, v1, v5}, LControlMonkey;->setRes(Ljava/lang/String;Ljava/lang/String;I)V
     return-void
     :do_long_esc
-    sget v6, LControlMonkey;->sEscapes:I
-    add-int/lit8 v6, v6, 0x1
-    sput v6, LControlMonkey;->sEscapes:I
     invoke-static {p0}, LControlMonkey;->pickCandidate(Ljava/util/ArrayList;)LNodeInfo;
     move-result-object v5
     if-nez v5, :esc_long_ok
     goto :do_gesture
     :esc_long_ok
+    sget v6, LControlMonkey;->sEscapes:I
+    add-int/lit8 v6, v6, 0x1
+    sput v6, LControlMonkey;->sEscapes:I
     invoke-static {v5}, LControlMonkey;->markElemTried(LNodeInfo;)V
     invoke-static {v5}, LControlMonkey;->markVisited(LNodeInfo;)V
     invoke-static {v5}, LControlMonkey;->longPressNode(LNodeInfo;)Z
@@ -2505,6 +2506,8 @@
 
 .method private static adaptThresholds()V
     .registers 14
+    sget-boolean v0, LControlMonkey;->sUseFastbot:Z
+    if-eqz v0, :ret
     sget v0, LControlMonkey;->sSamePageStreak:I
     if-eqz v0, :do_adapt
     sget v0, LControlMonkey;->sCurStep:I
@@ -2530,15 +2533,30 @@
     aget v5, v4, v0
     sget-object v4, LControlMonkey;->sPgLastNew:[I
     aget v6, v4, v0
+    const/4 v12, 0x0
+    if-eqz v6, :ad_use_enter
+    const/4 v12, 0x1
+    goto :ad_have_mark
+    :ad_use_enter
+    sget-object v4, LControlMonkey;->sPgEnter:[I
+    aget v6, v4, v0
+    :ad_have_mark
     sget v7, LControlMonkey;->sCurStep:I
     add-int/lit8 v7, v7, 0x1
     sub-int v8, v7, v6
+    sget v13, LControlMonkey;->sSatSteps:I
+    if-gtz v13, :ad_half_calc
+    const/16 v13, 0xa
+    goto :ad_half_ready
+    :ad_half_calc
+    div-int/lit8 v13, v13, 0x2
+    :ad_half_ready
     sget-object v4, LControlMonkey;->sPgUntried:[I
     aget v9, v4, v0
     const/4 v10, 0x5
     if-lt v5, v10, :chk_tight
-    const/16 v10, 0xa
-    if-gt v8, v10, :chk_tight
+    if-eqz v12, :chk_tight
+    if-ge v8, v13, :chk_tight
     if-lez v1, :skip_rv
     add-int/lit8 v1, v1, 0x1
     const/4 v10, 0x2
@@ -2556,12 +2574,11 @@
     :chk_tight
     sget v10, LControlMonkey;->sSatSteps:I
     if-lez v10, :apply
-    div-int/lit8 v10, v10, 0x2
-    if-lt v8, v10, :apply
+    if-lt v8, v13, :apply
     if-lez v9, :apply
     if-lez v1, :skip_tv
     add-int/lit8 v1, v1, -0x1
-    const/4 v10, 0x2
+    const/4 v10, 0x1
     const/16 v11, 0x8
     invoke-static {v1, v10, v11}, LControlMonkey;->clampInt(III)I
     move-result v1
@@ -2651,9 +2668,12 @@
     sget-object v5, LControlMonkey;->sPgSteps:[I
     const/4 v6, 0x0
     aput v6, v5, v0
-    sget-object v5, LControlMonkey;->sPgLastNew:[I
+    sget-object v5, LControlMonkey;->sPgEnter:[I
     sget v6, LControlMonkey;->sCurStep:I
     add-int/lit8 v6, v6, 0x1
+    aput v6, v5, v0
+    sget-object v5, LControlMonkey;->sPgLastNew:[I
+    const/4 v6, 0x0
     aput v6, v5, v0
     :no_page_change
     sget-object v9, LControlMonkey;->sPgSteps:[I
@@ -2666,6 +2686,12 @@
     aput v10, v9, v0
     sget-object v5, LControlMonkey;->sPgLastNew:[I
     aget v7, v5, v0
+    if-eqz v7, :pg_use_enter
+    goto :pg_have_mark
+    :pg_use_enter
+    sget-object v5, LControlMonkey;->sPgEnter:[I
+    aget v7, v5, v0
+    :pg_have_mark
     sget v6, LControlMonkey;->sCurStep:I
     add-int/lit8 v6, v6, 0x1
     sub-int v11, v6, v7
@@ -3286,6 +3312,8 @@
     new-array v1, v0, [I
     sput-object v1, LControlMonkey;->sPgLastNew:[I
     new-array v1, v0, [I
+    sput-object v1, LControlMonkey;->sPgEnter:[I
+    new-array v1, v0, [I
     sput-object v1, LControlMonkey;->sPgDone:[I
     new-array v1, v0, [I
     sput-object v1, LControlMonkey;->sPgUntried:[I
@@ -3432,6 +3460,10 @@
     const/4 v1, 0x0
     sput v1, LControlMonkey;->sPageMode:I
     invoke-static {v4, v5, v0}, LControlMonkey;->popupAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;I)V
+    sget-object v1, LControlMonkey;->sVisited:Ljava/util/HashMap;
+    invoke-virtual {v1}, Ljava/util/HashMap;->size()I
+    move-result v1
+    sput v1, LControlMonkey;->sPrevVisitedSize:I
     goto :heur_skip
     :no_dlg
     const/4 v1, 0x0

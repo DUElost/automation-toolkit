@@ -223,12 +223,16 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
      动作记 `action=DLG_ALLOW/DLG_DISMISS/DLG_FORCE_DISMISS`，弹窗事件写 `dialogs.json`（`step` 与日志 `step=` 一致，含空窗口步）；
    - **按页调度（P1-M2）**：非弹窗步骤先 `updatePageStats`，按 pageId 维护**本次访问**步数/最近新元素步号（`sCurStep+1`）/DONE/未尝试数：
      页面切换重置本次访问步数与 stale；同页有新元素被访问时更新 lastNew 并清除 DONE。模式：`CLICK(0)`（未尝试>0）；
-     `SCROLL(1)`（未尝试=0 且存在 scrollable 节点）；`ESCAPE(2)`（本次访问步数≥预算 `pageBudget`（DONE 页为 `max(budget/4,4)`），
-     或未尝试=0 且无可滚动节点且 `stale>=satSteps`）。ESCAPE 置 DONE、`satEscapes++`，并令 `sSamePageStreak=6` 走既有逃逸分支；
+     `SCROLL(1)`（未尝试=0 且存在 scrollable 节点；当前仅作为状态观测标记，不改变执行路径/权重，仅避免可滚动页因 stale 提前 ESCAPE）；
+     `ESCAPE(2)`（本次访问步数≥预算 `pageBudget`（DONE 页为 `max(budget/4,4)`），或未尝试=0 且无可滚动节点且 `stale>=satSteps`）。
+     ESCAPE 置 DONE、`satEscapes++`，并令 `sSamePageStreak=6` 走既有逃逸分支；`sPgEnter` 记录进页步号，
+     `sPgLastNew` 仅在该次访问确有新元素被访问时非零（`stale` 取距新元素或进页的步数）；
      `satSteps<=0 && pageBudget<=0` 时关闭调度与自适应。页面/模式变化打印 `[ControlMonkey] PAGE page=.. mode=.. steps=.. untried=.. stale=..`；
-   - **阈值自适应（P1-M2）**：以启动参数为基线（`sBaseVisit/Tried/ScrollPct`），页面切换或每 10 步评估（仅影响 fastbot 门控）：
-     高产页（本次访问 steps≥5 且 stale≤10）→ `visit=base+1`、`tried` 不变、`scrollPct=base-10`；停滞页（`satSteps>0` 且
-     `stale>=satSteps/2` 且 untried>0）→ `visit=base-1`、`tried=base-1`、`scrollPct=base+20`；均夹紧并保留 `base<=0` 禁用语义；
+   - **阈值自适应（P1-M2）**：仅 fastbot 模式执行（`sUseFastbot=0` 直接返回，heuristic 模式不打印 ADAPT/不修改阈值）；
+     以启动参数为基线（`sBaseVisit/Tried/ScrollPct`），页面切换或每 10 步评估，`half = satSteps>0 ? satSteps/2 : 10`：
+     高产页（本次访问确有新元素 `sPgLastNew!=0`、steps≥5 且 `stale < half`）→ `visit=base+1`、`tried` 不变、`scrollPct=base-10`；
+     停滞页（`satSteps>0` 且 `stale >= half` 且 untried>0，与高产条件互斥）→ `visit=base-1`、`tried=base-1`、`scrollPct=base+20`；
+     夹紧范围 visit 1..8 / tried 1..4 / scroll 0..70 并保留 `base<=0` 禁用语义；
      变化时打印 `[ControlMonkey] ADAPT page=.. visit=.. tried=.. scroll=..` 并 `sAdapts++`；
    - **卡页逃逸**（同页 ≥6 步）：有焦点窗口（如壁纸选择器）时 35% `ESCAPE_BACK` / 45% `ESCAPE_LONG` / 20% `GESTURE`；
      无焦点（封面屏/相机页）时 35% `ESCAPE_LONG` / 65% `GESTURE`；
@@ -247,7 +251,8 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
    两次 DOWN 间隔 20~300ms（`getDoubleTapTimeout=300ms`，`rearDoubleTapSleep`），350ms 下限可避免连续点击误触灭屏。
 7. 记录访问次数，打印每步日志：
    `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW|REWAKE|HARD_RESET|DLG_ALLOW|DLG_DISMISS|DLG_FORCE_DISMISS|FB_*> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds> mode=<0|1|2>`
-   （`mode` 为 P1-M2 当前页模式：0=CLICK / 1=SCROLL / 2=ESCAPE；另有 `[ControlMonkey] PAGE ...` 与 `ADAPT ...` 辅助日志）
+   （`mode` 为 P1-M2 当前页模式：0=CLICK / 1=SCROLL（观测标记）/ 2=ESCAPE；另有 `[ControlMonkey] PAGE ...` 与 `ADAPT ...` 辅助日志；
+   `summary.json` 中 `escapes` 仅统计实际执行的 ESCAPE_BACK/ESCAPE_LONG 动作数，`satEscapes` 为调度 ESCAPE 步数（含该步走 GESTURE 的逃逸））
    结束打印：`SUMMARY steps=.. ok=.. fail=.. empty=.. uniqueNodes=.. pages=.. rewakes=.. hardResets=..`，
    随后打印 `PAGES n=..` + 每页标签（`page#k: 首个候选节点信息|nodes=N`）与 `elem: <cls|text|desc|rid> x<访问次数>` 全部元素清单；
    同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets/dialogs/dialogPages/satEscapes/escapes/adapts/thresholds`，
@@ -294,22 +299,26 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ### P1 M2 进展（2026-12-26）：按页调度 + 阈值自适应
 
-- 引擎：`bin/ControlMonkey.dex` 27,448 B，md5 `36cfc0a4cf5353f2e8f76718218feb80`；详细验证见
+- 引擎：`bin/ControlMonkey.dex` 27,564 B，md5 `c0f8bc0a82f203915f76529f4452a3e0`；详细验证见
   `evidence/p1_m2_sched_adapt_20261226.md`。
-- 阶段 2：按 pageId 维护**本次访问**步数/最近新元素（`sCurStep+1`）/DONE/未尝试数（数组上限 256）；页面切换重置本次访问统计，
-  新元素清除 DONE；模式 `CLICK(0)/SCROLL(1)/ESCAPE(2)`（`untried>0` → CLICK；`untried=0 && 可滚动` → SCROLL；预算达到或
-  `untried=0 && 无滚动 && stale>=satSteps` → ESCAPE）；ESCAPE 置 DONE、`satEscapes++` 并走既有逃逸分支；页面/模式变化记录
-  `PAGE` 日志，每步日志追加 `mode=`；`summary.json` 增 `satEscapes/escapes/adapts`；`satSteps<=0 && pageBudget<=0` 关闭调度与自适应。
-- 阶段 3：fastbot 门控阈值以启动参数为基线，按页评估（页面切换或每 10 步）：高产页 `visit+1 / tried 不变 / scroll-10`，
-  停滞页 `visit-1 / tried-1 / scroll+20`（夹紧、`base<=0` 保持禁用），变化时记录 `ADAPT` 日志并 `adapts++`。
-- 最终保守版 A/B（4 seed × 500 步 × 2 组，2026-12-26 16:34–17:16）：
-  - heuristic：`1943 ok + 57 empty`，`fail=0`；uniqueNodes 全为 18（均值 18.0），pages 7/7/8/7（均值 7.25），并集 **18 元素 / 8 页面形态**。
-  - fastbot：`1893 ok + 107 empty`，`fail=0`；uniqueNodes 19/18/19/19（均值 **18.75**），pages 9/10/8/10（均值 **9.25**），
-    并集 **19 元素 / 10 页面形态**（含宠物壁纸页 `Corgi pet live wallpaper nodes=9/10` 与 `FrameLayout nodes=8`）。
+- 阶段 2：按 pageId 维护**本次访问**步数/进页步号 `sPgEnter`/最近新元素 `sPgLastNew`（仅本次访问确有新元素时非零）/DONE/未尝试数（上限 256）；
+  页面切换重置本次访问统计；模式 `CLICK(0)/SCROLL(1)/ESCAPE(2)`（`untried>0` → CLICK；`untried=0 && 可滚动` → SCROLL 观测标记；
+  预算达到或 `untried=0 && 无滚动 && stale>=satSteps` → ESCAPE）；ESCAPE 置 DONE、`satEscapes++` 并走既有逃逸分支；
+  `PAGE` 日志、每步 `mode=`、`summary.json` 增 `satEscapes/escapes/adapts`；`satSteps<=0 && pageBudget<=0` 关闭调度与自适应。
+- 阶段 3：仅 fastbot 模式执行（heuristic 不打印 ADAPT/不修改阈值）；以启动参数为基线，`half = satSteps>0 ? satSteps/2 : 10`：
+  高产页（本次确有新元素、steps≥5 且 `stale < half`）→ `visit+1 / tried 不变 / scroll-10`；
+  停滞页（`satSteps>0` 且 `stale >= half` 且 untried>0，互斥）→ `visit-1 / tried-1 / scroll+20`；夹紧（visit 1..8 / tried 1..4 / scroll 0..70）。
+- **PR #59 复核修复**：`sPgEnter` 与真实新元素区分（零产出不再误判高产）；高产/停滞条件互斥；自适应仅 fastbot；`sEscapes` 仅计实际
+  ESCAPE_BACK/ESCAPE_LONG；弹窗后同步 `sPrevVisitedSize`；tighten 的 visit 下限改 1；README 注明 SCROLL 为观测标记。
+- 最终版 A/B（PR #59 修复后，4 seed × 500 步 × 2 组，2026-12-26 18:38–19:20）：
+  - heuristic：`1940 ok + 60 empty`，`fail=0`，`adapts=0`；uniqueNodes 全 18（均值 18.0），pages 7/7/7/7（均值 7.0），并集 **18 元素 / 8 页面形态（去重标签）**。
+  - fastbot：`1899 ok + 99 empty + 2 fail（seed31415926 step350-351 瞬态）`，`fail` 外其余 0；uniqueNodes 18/18/17/18（均值 17.75），
+    pages（summary 计数）9/11/10/10（均值 **10.0**），并集 **19 元素 / 8 页面形态（去重标签）**（独有 `Corgi pet live wallpaper` 元素与 `nodes=9` 页面）。
+  - 自适应 `ADAPT` 仅 fastbot `(5,2,30)` 6 次 / 基线 6 次（修复前 64/64 对）；收紧 `(3,1,60)` 在 A/B 中 0 次（单测已覆盖）。
   - 与 M1 基线（heuristic 1946/54，unique 17.75、pages 8.0；fastbot 1949/49+2fail，unique 17.75、pages 9.0/并集 8）相比：
-    fastbot 元素均值与页面形态均提升（并集页面 8→10），heuristic 元素更稳定但页面均值略降；fastbot 空窗口占比升高（5.35% vs 2.45%）。
-  - 调优记录：初版累计页统计/强 SCROLL 偏置/大幅放宽（6/3/20）导致回归，已改为按次访问统计并保守调优；M2 关闭对照
-    （`4 2 40 0 0`，2 seed fastbot）为 unique 19/19、pages 9/8、empty 12/30。
+    fastbot unique/pages 标签并集持平，summary pages 均值升（9.0→10.0），空窗口 4.95% vs 2.45%；heuristic unique 更稳定（全 18）、pages 略降（8.0→7.0）。
+  - 调优记录：初版累计页统计/强 SCROLL 偏置/大幅放宽（6/3/20）导致回归，改为按次访问统计并保守调优；M2 关闭对照
+    （`4 2 40 0 0`，2 seed fastbot）unique 19/19、pages 9/8、empty 12/30。
 
 ## 实测结果（2026-12-24）
 
