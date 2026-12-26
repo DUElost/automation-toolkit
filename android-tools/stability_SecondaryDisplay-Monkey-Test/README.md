@@ -2,7 +2,7 @@
 
 副屏（Display 2，翻盖机外屏）专用的 Monkey 测试与控件感知测试工具：
 - `bin/monkey_d2.dex`：打补丁的 Android Monkey，只向副屏（logical display 2）注入事件；
-- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物与 P1-M1 弹窗处理/阈值参数化），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
+- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物、P1-M1 弹窗处理/阈值参数化与 P1-M2 按页调度/阈值自适应），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
 - `bin/RearWake.dex`：副屏唤醒小工具（发送 HonorExternalDisplay 的 REAR_GESTURE_KEY 广播）。
 
 适用设备：`MLY-LX2`（Android 16 / API 36，adb shell 为 root），翻盖机，副屏为
@@ -174,7 +174,8 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # steps<=0 表示不限步数（仅受 runtimeMin 限制；需同时指定 runtimeMin>0，否则脚本报错退出）
 # clickVisit/clickTried/scrollGatePct: fastbot 混合门控阈值（P1-M1 参数化，默认 4/2/40）
 #   clickVisit<=0 或 clickTried<=0 表示禁用对应点击门控；scrollGatePct=0 表示禁用滚动门控
-# satSteps/pageBudget: 按页调度参数（P1-M1 仅解析记录，M2 生效）
+# satSteps/pageBudget: 按页调度/自适应参数（P1-M2 生效，默认 20/40）；两者同时 <=0 时关闭按页调度与自适应
+#   clickVisit/clickTried/scrollGatePct 在 P1-M2 中作为自适应基线（sBase*），仅 fastbot 门控受自适应影响
 ```
 
 设备端直接运行（等价）：
@@ -220,6 +221,15 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
      `GENERIC` 点 `Cancel/取消 → OK/确定 → BACK`；`CONFIRM` 前 2 步按正常流程探索（可覆盖 Delete/Cancel 两分支），
      同签名连续第 3 步起强制取消/BACK；同签名第 4 步起直接 BACK 升级兜底。
      动作记 `action=DLG_ALLOW/DLG_DISMISS/DLG_FORCE_DISMISS`，弹窗事件写 `dialogs.json`（`step` 与日志 `step=` 一致，含空窗口步）；
+   - **按页调度（P1-M2）**：非弹窗步骤先 `updatePageStats`，按 pageId 维护**本次访问**步数/最近新元素步号（`sCurStep+1`）/DONE/未尝试数：
+     页面切换重置本次访问步数与 stale；同页有新元素被访问时更新 lastNew 并清除 DONE。模式：`CLICK(0)`（未尝试>0）；
+     `SCROLL(1)`（未尝试=0 且存在 scrollable 节点）；`ESCAPE(2)`（本次访问步数≥预算 `pageBudget`（DONE 页为 `max(budget/4,4)`），
+     或未尝试=0 且无可滚动节点且 `stale>=satSteps`）。ESCAPE 置 DONE、`satEscapes++`，并令 `sSamePageStreak=6` 走既有逃逸分支；
+     `satSteps<=0 && pageBudget<=0` 时关闭调度与自适应。页面/模式变化打印 `[ControlMonkey] PAGE page=.. mode=.. steps=.. untried=.. stale=..`；
+   - **阈值自适应（P1-M2）**：以启动参数为基线（`sBaseVisit/Tried/ScrollPct`），页面切换或每 10 步评估（仅影响 fastbot 门控）：
+     高产页（本次访问 steps≥5 且 stale≤10）→ `visit=base+1`、`tried` 不变、`scrollPct=base-10`；停滞页（`satSteps>0` 且
+     `stale>=satSteps/2` 且 untried>0）→ `visit=base-1`、`tried=base-1`、`scrollPct=base+20`；均夹紧并保留 `base<=0` 禁用语义；
+     变化时打印 `[ControlMonkey] ADAPT page=.. visit=.. tried=.. scroll=..` 并 `sAdapts++`；
    - **卡页逃逸**（同页 ≥6 步）：有焦点窗口（如壁纸选择器）时 35% `ESCAPE_BACK` / 45% `ESCAPE_LONG` / 20% `GESTURE`；
      无焦点（封面屏/相机页）时 35% `ESCAPE_LONG` / 65% `GESTURE`；
    - 正常路径：`gesturePct` 概率全屏手势（右滑=开副屏相机、左滑=换壁纸、上/下滑，四个方向按序列轮换保证都测到）；
@@ -236,11 +246,12 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 6. 每步间隔 = `max(throttle + random(0..150ms), 350ms)`：副屏 GestureRouter 的“双击灭屏”判定窗口是
    两次 DOWN 间隔 20~300ms（`getDoubleTapTimeout=300ms`，`rearDoubleTapSleep`），350ms 下限可避免连续点击误触灭屏。
 7. 记录访问次数，打印每步日志：
-   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW|REWAKE|HARD_RESET|DLG_ALLOW|DLG_DISMISS|DLG_FORCE_DISMISS|FB_*> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds>`
+   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW|REWAKE|HARD_RESET|DLG_ALLOW|DLG_DISMISS|DLG_FORCE_DISMISS|FB_*> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds> mode=<0|1|2>`
+   （`mode` 为 P1-M2 当前页模式：0=CLICK / 1=SCROLL / 2=ESCAPE；另有 `[ControlMonkey] PAGE ...` 与 `ADAPT ...` 辅助日志）
    结束打印：`SUMMARY steps=.. ok=.. fail=.. empty=.. uniqueNodes=.. pages=.. rewakes=.. hardResets=..`，
    随后打印 `PAGES n=..` + 每页标签（`page#k: 首个候选节点信息|nodes=N`）与 `elem: <cls|text|desc|rid> x<访问次数>` 全部元素清单；
-   同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets/dialogs/dialogPages/thresholds`，
-   其中 `thresholds={visit,tried,scrollPct,satSteps,pageBudget}`）写到 `/data/local/tmp/ControlMonkey/summary.json`，
+   同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets/dialogs/dialogPages/satEscapes/escapes/adapts/thresholds`，
+   其中 `thresholds={visit,tried,scrollPct,satSteps,pageBudget}` 为当前生效阈值）写到 `/data/local/tmp/ControlMonkey/summary.json`，
    弹窗事件写 `/data/local/tmp/ControlMonkey/dialogs.json`（`[{step,type,pkg,sig,pageId,count,action,ok}]`），
    并在每个新页面首次出现时保存 `pages/page-<id>.xml`（与 Fastbot 输入相同的 `<node ... bounds="[l,t][r,b]">` 树，限深 25）。
 
@@ -280,6 +291,25 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 验证：反射单测（`isOverlayPkg` 5 例、`detectDialog` 4 例）通过；5 步启发式冒烟与参数透传通过；权限弹窗端到端
   （`DLG_ALLOW` 后 CAMERA `granted=true`、弹窗关闭、相机页正常）与删除确认弹窗端到端（步 4/5 正常探索 Delete/Cancel，
   步 6 `DLG_FORCE_DISMISS` 取消成功，`dialogs=2 dialogPages=1`）通过；30 步 fastbot `fail=0 empty=0`。
+
+### P1 M2 进展（2026-12-26）：按页调度 + 阈值自适应
+
+- 引擎：`bin/ControlMonkey.dex` 27,448 B，md5 `36cfc0a4cf5353f2e8f76718218feb80`；详细验证见
+  `evidence/p1_m2_sched_adapt_20261226.md`。
+- 阶段 2：按 pageId 维护**本次访问**步数/最近新元素（`sCurStep+1`）/DONE/未尝试数（数组上限 256）；页面切换重置本次访问统计，
+  新元素清除 DONE；模式 `CLICK(0)/SCROLL(1)/ESCAPE(2)`（`untried>0` → CLICK；`untried=0 && 可滚动` → SCROLL；预算达到或
+  `untried=0 && 无滚动 && stale>=satSteps` → ESCAPE）；ESCAPE 置 DONE、`satEscapes++` 并走既有逃逸分支；页面/模式变化记录
+  `PAGE` 日志，每步日志追加 `mode=`；`summary.json` 增 `satEscapes/escapes/adapts`；`satSteps<=0 && pageBudget<=0` 关闭调度与自适应。
+- 阶段 3：fastbot 门控阈值以启动参数为基线，按页评估（页面切换或每 10 步）：高产页 `visit+1 / tried 不变 / scroll-10`，
+  停滞页 `visit-1 / tried-1 / scroll+20`（夹紧、`base<=0` 保持禁用），变化时记录 `ADAPT` 日志并 `adapts++`。
+- 最终保守版 A/B（4 seed × 500 步 × 2 组，2026-12-26 16:34–17:16）：
+  - heuristic：`1943 ok + 57 empty`，`fail=0`；uniqueNodes 全为 18（均值 18.0），pages 7/7/8/7（均值 7.25），并集 **18 元素 / 8 页面形态**。
+  - fastbot：`1893 ok + 107 empty`，`fail=0`；uniqueNodes 19/18/19/19（均值 **18.75**），pages 9/10/8/10（均值 **9.25**），
+    并集 **19 元素 / 10 页面形态**（含宠物壁纸页 `Corgi pet live wallpaper nodes=9/10` 与 `FrameLayout nodes=8`）。
+  - 与 M1 基线（heuristic 1946/54，unique 17.75、pages 8.0；fastbot 1949/49+2fail，unique 17.75、pages 9.0/并集 8）相比：
+    fastbot 元素均值与页面形态均提升（并集页面 8→10），heuristic 元素更稳定但页面均值略降；fastbot 空窗口占比升高（5.35% vs 2.45%）。
+  - 调优记录：初版累计页统计/强 SCROLL 偏置/大幅放宽（6/3/20）导致回归，已改为按次访问统计并保守调优；M2 关闭对照
+    （`4 2 40 0 0`，2 seed fastbot）为 unique 19/19、pages 9/8、empty 12/30。
 
 ## 实测结果（2026-12-24）
 
@@ -426,8 +456,9 @@ fastbot_local/
 - 启发式：不区分界面语义，权重随访问衰减但同一控件仍可能被重复点击；无 FastBot 模型。
 - 纯数字/时间类文本归一化为 `#num`，但动态文案（如日期 `Fri, Dec 25`、通知）保留原文，跨天/内容变化会产生新签名，覆盖率数字偏高。
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
-- P0 混合门控为固定阈值（visit>=4 / tried>=2 / 滚动 40% 门控），修复后 fastbot 回退启发式约 46%（Fastbot 冷启动重复点击提案多）；
-  页面深度探索（P1：动作回放/按页面调度/弹窗处理、阈值自适应）尚未实现，fastbot 与启发式的页面形态并集互有差异且存在批次波动。
-- 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（本轮 2/2000 步）。
+- fastbot 门控在 P1-M2 中按页自适应（高产页 visit+1/scroll-10，停滞页 visit-1/tried-1/scroll+20），但仍为启发式规则；
+  fastbot 在 A/B 中回退启发式约 50%，页面形态并集存在批次波动，空窗口占比 M2 后有所上升（5.35% vs 2.45%），需在后续迭代评估逃逸手势影响。
+- 动作回放/转移图（P1-M3）尚未实现；稳定页面键需排除易变文本（日期等），跨轮次轨迹默认可关闭。
+- 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（历史上 2/2000 步量级）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
   `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。
