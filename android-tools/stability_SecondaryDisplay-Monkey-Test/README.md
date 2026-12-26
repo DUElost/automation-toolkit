@@ -2,7 +2,7 @@
 
 副屏（Display 2，翻盖机外屏）专用的 Monkey 测试与控件感知测试工具：
 - `bin/monkey_d2.dex`：打补丁的 Android Monkey，只向副屏（logical display 2）注入事件；
-- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
+- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物与 P1-M1 弹窗处理/阈值参数化），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
 - `bin/RearWake.dex`：副屏唤醒小工具（发送 HonorExternalDisplay 的 REAR_GESTURE_KEY 广播）。
 
 适用设备：`MLY-LX2`（Android 16 / API 36，adb shell 为 root），翻盖机，副屏为
@@ -168,10 +168,13 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ## 用法
 
 ```bash
-./scripts/run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider]
-# 默认: 200 500 20 0 0 12 heuristic
+./scripts/run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget]
+# 默认: 200 500 20 0 0 12 heuristic 4 2 40 20 40
 ./scripts/run_control_d2.sh 15 300 20 777 0 12
 # steps<=0 表示不限步数（仅受 runtimeMin 限制；需同时指定 runtimeMin>0，否则脚本报错退出）
+# clickVisit/clickTried/scrollGatePct: fastbot 混合门控阈值（P1-M1 参数化，默认 4/2/40）
+#   clickVisit<=0 或 clickTried<=0 表示禁用对应点击门控；scrollGatePct=0 表示禁用滚动门控
+# satSteps/pageBudget: 按页调度参数（P1-M1 仅解析记录，M2 生效）
 ```
 
 设备端直接运行（等价）：
@@ -180,18 +183,20 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey 200 500 20 0 0 12
 ```
 
-脚本附加行为（v3 + P0）：
+脚本附加行为（v3 + P0 + P1-M1）：
 - 校验本地 dex 存在；本地与设备端 **md5 不一致**时重推（兼容 GNU `md5sum`、BSD/macOS `md5 -q`、Android `md5sum`/`md5`；
   无法获取摘要时始终推送）；
 - 运行前对 `com.myos.camera`、`com.android.externaldisplay` 执行 `pm grant` 预授权
   （CAMERA / RECORD_AUDIO / READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ|WRITE_EXTERNAL_STORAGE /
   ACCESS_FINE_LOCATION / POST_NOTIFICATIONS，不支持的项忽略），减少权限弹窗阻塞；
 - 运行前清理 `/data/local/tmp/ControlMonkey`，运行后设备端留下本轮产物：
-  `summary.json` 与 `pages/page-<id>.xml`（每个新页面首次出现时的节点树快照）。
+  `summary.json`、`dialogs.json` 与 `pages/page-<id>.xml`（每个新页面首次出现时的节点树快照）。
 
 ## 工作流程（每步）
 
-1. `getWindowsOnAllDisplays().get(2)` → 首个窗口 `getRoot()`；无窗口则记 `SKIP_NO_WINDOW` 并等待重试
+1. `getWindowsOnAllDisplays().get(2)` 遍历 display 2 各窗口并取 `getRoot()`：优先选择系统弹窗窗口
+   （包名含 `permissioncontroller`/`packageinstaller`，或获得焦点的 `android`/`systemui` 窗口），否则回退第 1 个窗口
+   （P1-M1；实测副屏上权限弹窗在窗口列表第 2 项，旧逻辑只取首个窗口会看不到弹窗）；无窗口则记 `SKIP_NO_WINDOW` 并等待重试
    （副屏 Activity 切换瞬间窗口列表可能短暂为空，约 0.5~1s 后自动恢复）。连续空窗口计数 `v13` 仅在有窗口时清零：
    - 计数恰为 3 时：用 `DisplayManagerGlobal.getRealDisplay(2).getState()` 判断副屏是否 OFF；
      仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`，不重置计数）；
@@ -203,6 +208,18 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 3. **页面/元素跟踪（v2）**：用当前节点树的签名序列（`sig;` 拼接）作为页面 key，统计唯一页面数 `pages` 与页面标签；
    记录 `(pageId, 元素签名)` 的已尝试次数 `sTried`，并在同页停留步数 `sSamePageStreak` 超阈值（6）时进入逃逸逻辑。
 4. 选择动作：
+   - **弹窗优先（P1-M1）**：先检测弹窗（`detectDialog`）：`PERM`（权限弹窗，包名 permissioncontroller/packageinstaller）、
+     `CONFIRM`（rid 含 `sub_screen_delete_confirm/title` 或 Delete+Cancel / 删除+取消按钮对）、
+     `SYSTEM_BLOCK`（android/systemui 聚焦窗口且含 isn't responding/keeps stopping/has stopped/无响应/已停止运行/Close app/关闭应用；
+     `Wait/等待` 仅作为策略优先点击按钮，不作为检测关键词）、`GENERIC`（其他被聚焦的 android/systemui 弹窗）。
+     策略：`PERM` 默认允许（优先用 `AccessibilityNodeInfo.performAction(ACTION_CLICK)` 点击
+     `While using the app/Allow/允许/确定` 等**精确文本匹配**按钮——`findAccessibilityNodeInfosByText` 为子串匹配，
+     必须再校验 `getText()/getContentDescription()` 与关键词 `equalsIgnoreCase`，避免误点 `Don't allow/不允许`；
+     失败再 `tapNode`，再失败 BACK；`dlg=PERM` 时实测副屏 Presentation 窗口层高于权限弹窗导致触摸被遮蔽，a11y 点击可绕过）；
+     `SYSTEM_BLOCK` 点 `Wait/等待` → `Close app/关闭应用` → BACK；
+     `GENERIC` 点 `Cancel/取消 → OK/确定 → BACK`；`CONFIRM` 前 2 步按正常流程探索（可覆盖 Delete/Cancel 两分支），
+     同签名连续第 3 步起强制取消/BACK；同签名第 4 步起直接 BACK 升级兜底。
+     动作记 `action=DLG_ALLOW/DLG_DISMISS/DLG_FORCE_DISMISS`，弹窗事件写 `dialogs.json`（`step` 与日志 `step=` 一致，含空窗口步）；
    - **卡页逃逸**（同页 ≥6 步）：有焦点窗口（如壁纸选择器）时 35% `ESCAPE_BACK` / 45% `ESCAPE_LONG` / 20% `GESTURE`；
      无焦点（封面屏/相机页）时 35% `ESCAPE_LONG` / 65% `GESTURE`；
    - 正常路径：`gesturePct` 概率全屏手势（右滑=开副屏相机、左滑=换壁纸、上/下滑，四个方向按序列轮换保证都测到）；
@@ -219,12 +236,13 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 6. 每步间隔 = `max(throttle + random(0..150ms), 350ms)`：副屏 GestureRouter 的“双击灭屏”判定窗口是
    两次 DOWN 间隔 20~300ms（`getDoubleTapTimeout=300ms`，`rearDoubleTapSleep`），350ms 下限可避免连续点击误触灭屏。
 7. 记录访问次数，打印每步日志：
-   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW|REWAKE|HARD_RESET|FB_*> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds>`
+   `step=<n> action=<TAP_NODE|LONG_NODE|SWIPE_NODE|GESTURE|BACK|ESCAPE_BACK|ESCAPE_LONG|TAP_RANDOM|SKIP_NO_WINDOW|REWAKE|HARD_RESET|DLG_ALLOW|DLG_DISMISS|DLG_FORCE_DISMISS|FB_*> ok=<0|1> nodes=<树节点数> unique=<已覆盖唯一节点数> target=<cls|text|desc|bounds>`
    结束打印：`SUMMARY steps=.. ok=.. fail=.. empty=.. uniqueNodes=.. pages=.. rewakes=.. hardResets=..`，
    随后打印 `PAGES n=..` + 每页标签（`page#k: 首个候选节点信息|nodes=N`）与 `elem: <cls|text|desc|rid> x<访问次数>` 全部元素清单；
-   同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets`）写到
-   `/data/local/tmp/ControlMonkey/summary.json`，并在每个新页面首次出现时保存 `pages/page-<id>.xml`
-   （与 Fastbot 输入相同的 `<node ... bounds="[l,t][r,b]">` 树，限深 25）。
+   同时把 `summary.json`（`decider/seed/steps/ok/fail/empty/uniqueNodes/pages/rewakes/hardResets/dialogs/dialogPages/thresholds`，
+   其中 `thresholds={visit,tried,scrollPct,satSteps,pageBudget}`）写到 `/data/local/tmp/ControlMonkey/summary.json`，
+   弹窗事件写 `/data/local/tmp/ControlMonkey/dialogs.json`（`[{step,type,pkg,sig,pageId,count,action,ok}]`），
+   并在每个新页面首次出现时保存 `pages/page-<id>.xml`（与 Fastbot 输入相同的 `<node ... bounds="[l,t][r,b]">` 树，限深 25）。
 
 ### 复核修复记录（2026-12-25 外部门禁评审）
 
@@ -243,6 +261,25 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   `FB_FUZZ` 每个 burst 动作后间隔 400ms（降低双击灭屏窗口风险）；启动横幅补充 `decider` 参数。
 - 修复后重建 `bin/ControlMonkey.dex`（20,212 B，md5 `bcff29e3a152731c721283a6f83f388d`），并重跑多种子验证与 A/B
   以刷新基线数据（见 `evidence/multiseed_validation_20261225.md`、`evidence/p0_hybrid_ab_20261225.md`）。
+
+### P1 M1 进展（2026-12-26）：弹窗处理 + 参数化/窗口枚举
+
+- 引擎：`bin/ControlMonkey.dex` 25,324 B，md5 `60d46a7d70731c94e2f7f0fd4ca388a7`；详细验证见
+  `evidence/p1_m1_popup_20261226.md`。
+- **PR #58 复核修复**：`a11yClickByTexts` 增加文本/描述精确匹配（防子串误点 `Don't allow/不允许`）；`popupAct` 点击失败回退
+  BACK、同弹窗第 4 步起强制 BACK 升级；`dialogs.json` 的 `step` 改用循环步号 `sCurStep`（与日志一致）；`getRoot2` 回退首个
+  非空根窗口；`fbClickBlocked` 阈值 `<=0` 视为禁用对应门控；`detectDialog` 对 `android`/`systemui` 增加 `sFocused` 校验。
+- 阶段 0：`main` 支持可选参数 8~12（`clickVisit clickTried scrollGatePct satSteps pageBudget`，缺省 4/2/40/20/40），
+  `fbClickBlocked`/`scrollGate` 改用静态阈值；`summary.json` 新增 `dialogs/dialogPages/thresholds`；
+  `getRoot2` 改为遍历 display 2 窗口并优先系统弹窗窗口（`permissioncontroller`/`packageinstaller`，或焦点 `android`/`systemui`），
+  并记录 `sWinCount`/`sRootPkg`。
+- 阶段 1：`detectDialog`（PERM/CONFIRM/SYSTEM_BLOCK/GENERIC）与 `popupAct` 策略；`PERM` 默认允许——
+  副屏实测 Presentation 窗口层（mBaseLayer 31000）高于权限弹窗（21000，无 `canOccludePresentation`），注入触摸被 Presentation
+  遮挡，改用 `AccessibilityNodeInfo.performAction(ACTION_CLICK)` 点击弹窗按钮（失败回退 `tapNode`/BACK），实测权限弹窗允许成功；
+  `CONFIRM` 前 2 步正常探索，连续第 3 步起 `DLG_FORCE_DISMISS`（取消/BACK）；`dialogs.json` 记录弹窗事件。
+- 验证：反射单测（`isOverlayPkg` 5 例、`detectDialog` 4 例）通过；5 步启发式冒烟与参数透传通过；权限弹窗端到端
+  （`DLG_ALLOW` 后 CAMERA `granted=true`、弹窗关闭、相机页正常）与删除确认弹窗端到端（步 4/5 正常探索 Delete/Cancel，
+  步 6 `DLG_FORCE_DISMISS` 取消成功，`dialogs=2 dialogPages=1`）通过；30 步 fastbot `fail=0 empty=0`。
 
 ## 实测结果（2026-12-24）
 
@@ -355,7 +392,7 @@ fastbot_local/
    - `getAction` 返回空/失败时同样回退启发式；`InitAgent` 或 `fastbotAct` 抛出异常时捕获并回退启发式（打印日志，
      `InitAgent` 失败还会置 `sUseFastbot=false`，`summary.json` 中 decider 记为 heuristic）。
 5. 模型文件由 Fastbot native 自动维护：`/sdcard/fastbot_externaldisplay_d2.fbm`（跨轮次复用 Q 模型）。
-6. **P0 轻量混合（启发式 + Fastbot）**：对 Fastbot 的提案做两层门控，被拦截则回退启发式 `chooseAndAct()`：
+6. **P0 轻量混合（启发式 + Fastbot）**：对 Fastbot 的提案做两层门控（阈值可通过脚本第 8~10 参数配置，默认 4/2/40），被拦截则回退启发式 `chooseAndAct()`：
    - 点击类（`CLICK`/`FEED`）：坐标命中节点若全局 `visitCount >= 4` 或本页 `triedElem >= 2` → 拦截（防重复点击）；
    - 滚动类（`SCROLL_*`）：当前页存在未尝试候选元素（`triedElem == 0`）时，40% 概率拦截滚动，先触达未尝试元素；
    - `LONG_CLICK`/`BACK`/`NOP`/`FUZZ` 及其它回退规则不变。

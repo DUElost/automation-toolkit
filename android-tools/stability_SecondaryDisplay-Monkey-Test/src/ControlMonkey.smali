@@ -30,6 +30,25 @@
 .field private static sUseFastbot:Z
 .field private static sHardResets:I
 .field private static sWakeCtx:Landroid/content/Context;
+.field private static sThrVisit:I
+.field private static sThrTried:I
+.field private static sThrScrollPct:I
+.field private static sSatSteps:I
+.field private static sPageBudget:I
+.field private static sWinCount:I
+.field private static sRootPkg:Ljava/lang/String;
+.field private static sDlgSig:Ljava/lang/String;
+.field private static sDlgCount:I
+.field private static sDialogs:I
+.field private static sDlgSeen:Ljava/util/HashSet;
+.field private static sDlgLog:Ljava/lang/StringBuilder;
+.field private static sDlgLogN:I
+.field private static sCurStep:I
+.field private static sKwAllow:[Ljava/lang/String;
+.field private static sKwWait:[Ljava/lang/String;
+.field private static sKwClose:[Ljava/lang/String;
+.field private static sKwCancel:[Ljava/lang/String;
+.field private static sKwOk:[Ljava/lang/String;
 
 # ---------------------------------------------------------------- helpers
 
@@ -649,33 +668,75 @@
 .end method
 
 .method private static getRoot2()Landroid/view/accessibility/AccessibilityNodeInfo;
-    .registers 8
+    .registers 14
     sget-object v0, LControlMonkey;->sUi:Landroid/app/UiAutomation;
     invoke-virtual {v0}, Landroid/app/UiAutomation;->getWindowsOnAllDisplays()Landroid/util/SparseArray;
+    move-result-object v0
+    const/4 v1, 0x2
+    invoke-virtual {v0, v1}, Landroid/util/SparseArray;->get(I)Ljava/lang/Object;
     move-result-object v1
-    const/4 v2, 0x2
-    invoke-virtual {v1, v2}, Landroid/util/SparseArray;->get(I)Ljava/lang/Object;
-    move-result-object v3
-    check-cast v3, Ljava/util/List;
-    if-eqz v3, :null
-    invoke-interface {v3}, Ljava/util/List;->size()I
+    check-cast v1, Ljava/util/List;
+    const/4 v2, 0x0
+    const/4 v3, 0x0
+    const/4 v4, 0x0
+    const/4 v5, 0x0
+    const/4 v6, 0x0
+    if-eqz v1, :store_wc
+    invoke-interface {v1}, Ljava/util/List;->size()I
+    move-result v2
+    const/4 v8, 0x0
+    :wloop
+    if-ge v8, v2, :store_wc
+    invoke-interface {v1, v8}, Ljava/util/List;->get(I)Ljava/lang/Object;
+    move-result-object v9
+    check-cast v9, Landroid/view/accessibility/AccessibilityWindowInfo;
+    invoke-virtual {v9}, Landroid/view/accessibility/AccessibilityWindowInfo;->getRoot()Landroid/view/accessibility/AccessibilityNodeInfo;
+    move-result-object v10
+    if-eqz v10, :wnext
+    invoke-virtual {v10}, Landroid/view/accessibility/AccessibilityNodeInfo;->getPackageName()Ljava/lang/CharSequence;
+    move-result-object v11
+    invoke-static {v11}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v11
+    if-nez v3, :not_w0
+    move-object v3, v10
+    invoke-virtual {v9}, Landroid/view/accessibility/AccessibilityWindowInfo;->isFocused()Z
     move-result v4
-    if-lez v4, :null
-    const/4 v5, 0x0
-    invoke-interface {v3, v5}, Ljava/util/List;->get(I)Ljava/lang/Object;
-    move-result-object v6
-    check-cast v6, Landroid/view/accessibility/AccessibilityWindowInfo;
-    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityWindowInfo;->isFocused()Z
-    move-result v5
-    sput-boolean v5, LControlMonkey;->sFocused:Z
-    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityWindowInfo;->getRoot()Landroid/view/accessibility/AccessibilityNodeInfo;
-    move-result-object v7
-    return-object v7
-    :null
-    const/4 v5, 0x0
-    sput-boolean v5, LControlMonkey;->sFocused:Z
-    const/4 v7, 0x0
-    return-object v7
+    :not_w0
+    invoke-virtual {v9}, Landroid/view/accessibility/AccessibilityWindowInfo;->isFocused()Z
+    move-result v12
+    invoke-static {v11, v12}, LControlMonkey;->isOverlayPkg(Ljava/lang/String;Z)Z
+    move-result v12
+    if-eqz v12, :wnext
+    move-object v5, v10
+    invoke-virtual {v9}, Landroid/view/accessibility/AccessibilityWindowInfo;->isFocused()Z
+    move-result v6
+    goto :store_wc
+    :wnext
+    add-int/lit8 v8, v8, 0x1
+    goto :wloop
+    :store_wc
+    sput v2, LControlMonkey;->sWinCount:I
+    if-eqz v5, :use_w0
+    move-object v10, v5
+    move v13, v6
+    goto :set_state
+    :use_w0
+    move-object v10, v3
+    move v13, v4
+    :set_state
+    sput-boolean v13, LControlMonkey;->sFocused:Z
+    if-eqz v10, :no_root
+    invoke-virtual {v10}, Landroid/view/accessibility/AccessibilityNodeInfo;->getPackageName()Ljava/lang/CharSequence;
+    move-result-object v11
+    invoke-static {v11}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v11
+    sput-object v11, LControlMonkey;->sRootPkg:Ljava/lang/String;
+    return-object v10
+    :no_root
+    const-string v11, ""
+    sput-object v11, LControlMonkey;->sRootPkg:Ljava/lang/String;
+    const/4 v10, 0x0
+    return-object v10
 .end method
 
 # ---------------------------------------------------------------- self-heal wake
@@ -1554,14 +1615,18 @@
 .method private static fbClickBlocked(LNodeInfo;)Z
     .registers 4
     if-eqz p0, :fb_null
+    sget v1, LControlMonkey;->sThrVisit:I
+    if-lez v1, :fb_chk_tried
     invoke-static {p0}, LControlMonkey;->visitCount(LNodeInfo;)I
     move-result v0
-    const/4 v1, 0x4
     if-ge v0, v1, :fb_blocked
+    :fb_chk_tried
+    sget v1, LControlMonkey;->sThrTried:I
+    if-lez v1, :fb_not_blocked
     invoke-static {p0}, LControlMonkey;->triedElem(LNodeInfo;)I
     move-result v0
-    const/4 v1, 0x2
     if-ge v0, v1, :fb_blocked
+    :fb_not_blocked
     const/4 v0, 0x0
     return v0
     :fb_blocked
@@ -1607,7 +1672,7 @@
     const/16 v1, 0x64
     invoke-virtual {v0, v1}, Ljava/util/Random;->nextInt(I)I
     move-result v0
-    const/16 v1, 0x28
+    sget v1, LControlMonkey;->sThrScrollPct:I
     if-ge v0, v1, :sg_no
     const/4 v0, 0x1
     return v0
@@ -1717,6 +1782,644 @@
     return-void
 .end method
 
+
+.method private static isOverlayPkg(Ljava/lang/String;Z)Z
+    .registers 5
+    if-eqz p0, :no
+    const-string v0, "permissioncontroller"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v1
+    if-nez v1, :yes
+    const-string v0, "packageinstaller"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v1
+    if-nez v1, :yes
+    if-eqz p1, :no
+    const-string v0, "android"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :yes
+    const-string v0, "systemui"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v1
+    if-nez v1, :yes
+    :no
+    const/4 v1, 0x0
+    return v1
+    :yes
+    const/4 v1, 0x1
+    return v1
+.end method
+
+.method private static hasExactText(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    .registers 8
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    :he_loop
+    if-ge v1, v0, :he_no
+    invoke-virtual {p0, v1}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v2
+    check-cast v2, LNodeInfo;
+    iget-object v3, v2, LNodeInfo;->text:Ljava/lang/String;
+    invoke-virtual {v3, p1}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v4
+    if-eqz v4, :he_desc
+    const/4 v5, 0x1
+    return v5
+    :he_desc
+    iget-object v3, v2, LNodeInfo;->desc:Ljava/lang/String;
+    invoke-virtual {v3, p1}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v4
+    if-eqz v4, :he_next
+    const/4 v5, 0x1
+    return v5
+    :he_next
+    add-int/lit8 v1, v1, 0x1
+    goto :he_loop
+    :he_no
+    const/4 v5, 0x0
+    return v5
+.end method
+
+.method private static hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    .registers 8
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    :hc_loop
+    if-ge v1, v0, :hc_no
+    invoke-virtual {p0, v1}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v2
+    check-cast v2, LNodeInfo;
+    iget-object v3, v2, LNodeInfo;->text:Ljava/lang/String;
+    invoke-virtual {v3, p1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v4
+    if-eqz v4, :hc_desc
+    const/4 v5, 0x1
+    return v5
+    :hc_desc
+    iget-object v3, v2, LNodeInfo;->desc:Ljava/lang/String;
+    invoke-virtual {v3, p1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v4
+    if-eqz v4, :hc_next
+    const/4 v5, 0x1
+    return v5
+    :hc_next
+    add-int/lit8 v1, v1, 0x1
+    goto :hc_loop
+    :hc_no
+    const/4 v5, 0x0
+    return v5
+.end method
+
+.method private static hasRidContaining(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    .registers 8
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    :hr_loop
+    if-ge v1, v0, :hr_no
+    invoke-virtual {p0, v1}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v2
+    check-cast v2, LNodeInfo;
+    iget-object v3, v2, LNodeInfo;->rid:Ljava/lang/String;
+    invoke-virtual {v3, p1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v4
+    if-eqz v4, :hr_next
+    const/4 v5, 0x1
+    return v5
+    :hr_next
+    add-int/lit8 v1, v1, 0x1
+    goto :hr_loop
+    :hr_no
+    const/4 v5, 0x0
+    return v5
+.end method
+
+.method private static findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    .registers 12
+    array-length v0, p1
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v1
+    const/4 v2, 0x0
+    :fn_kw
+    if-ge v2, v0, :fn_none
+    aget-object v3, p1, v2
+    const/4 v4, 0x0
+    :fn_node
+    if-ge v4, v1, :fn_kwnext
+    invoke-virtual {p0, v4}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v5
+    check-cast v5, LNodeInfo;
+    iget-boolean v6, v5, LNodeInfo;->clickable:Z
+    if-eqz v6, :fn_chkcls
+    goto :fn_okcand
+    :fn_chkcls
+    iget-object v6, v5, LNodeInfo;->cls:Ljava/lang/String;
+    const-string v7, "Button"
+    invoke-virtual {v6, v7}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v6
+    if-eqz v6, :fn_nnext
+    :fn_okcand
+    iget-object v6, v5, LNodeInfo;->text:Ljava/lang/String;
+    invoke-virtual {v6, v3}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v7
+    if-eqz v7, :fn_desc
+    return-object v5
+    :fn_desc
+    iget-object v6, v5, LNodeInfo;->desc:Ljava/lang/String;
+    invoke-virtual {v6, v3}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v7
+    if-eqz v7, :fn_nnext
+    return-object v5
+    :fn_nnext
+    add-int/lit8 v4, v4, 0x1
+    goto :fn_node
+    :fn_kwnext
+    add-int/lit8 v2, v2, 0x1
+    goto :fn_kw
+    :fn_none
+    const/4 v5, 0x0
+    return-object v5
+.end method
+
+.method private static initDlgKeywords()V
+    .registers 4
+    const/16 v0, 0xa
+    new-array v0, v0, [Ljava/lang/String;
+    const/4 v1, 0x0
+    const-string v2, "While using the app"
+    aput-object v2, v0, v1
+    const/4 v1, 0x1
+    const-string v2, "仅在使用该应用时允许"
+    aput-object v2, v0, v1
+    const/4 v1, 0x2
+    const-string v2, "仅在使用时允许"
+    aput-object v2, v0, v1
+    const/4 v1, 0x3
+    const-string v2, "使用时允许"
+    aput-object v2, v0, v1
+    const/4 v1, 0x4
+    const-string v2, "Allow"
+    aput-object v2, v0, v1
+    const/4 v1, 0x5
+    const-string v2, "允许"
+    aput-object v2, v0, v1
+    const/4 v1, 0x6
+    const-string v2, "Only this time"
+    aput-object v2, v0, v1
+    const/4 v1, 0x7
+    const-string v2, "仅此一次"
+    aput-object v2, v0, v1
+    const/16 v1, 0x8
+    const-string v2, "OK"
+    aput-object v2, v0, v1
+    const/16 v1, 0x9
+    const-string v2, "确定"
+    aput-object v2, v0, v1
+    sput-object v0, LControlMonkey;->sKwAllow:[Ljava/lang/String;
+    const/4 v0, 0x2
+    new-array v0, v0, [Ljava/lang/String;
+    const/4 v1, 0x0
+    const-string v2, "Wait"
+    aput-object v2, v0, v1
+    const/4 v1, 0x1
+    const-string v2, "等待"
+    aput-object v2, v0, v1
+    sput-object v0, LControlMonkey;->sKwWait:[Ljava/lang/String;
+    const/4 v0, 0x2
+    new-array v0, v0, [Ljava/lang/String;
+    const/4 v1, 0x0
+    const-string v2, "Close app"
+    aput-object v2, v0, v1
+    const/4 v1, 0x1
+    const-string v2, "关闭应用"
+    aput-object v2, v0, v1
+    sput-object v0, LControlMonkey;->sKwClose:[Ljava/lang/String;
+    const/4 v0, 0x6
+    new-array v0, v0, [Ljava/lang/String;
+    const/4 v1, 0x0
+    const-string v2, "Cancel"
+    aput-object v2, v0, v1
+    const/4 v1, 0x1
+    const-string v2, "取消"
+    aput-object v2, v0, v1
+    const/4 v1, 0x2
+    const-string v2, "Not now"
+    aput-object v2, v0, v1
+    const/4 v1, 0x3
+    const-string v2, "稍后"
+    aput-object v2, v0, v1
+    const/4 v1, 0x4
+    const-string v2, "No"
+    aput-object v2, v0, v1
+    const/4 v1, 0x5
+    const-string v2, "否"
+    aput-object v2, v0, v1
+    sput-object v0, LControlMonkey;->sKwCancel:[Ljava/lang/String;
+    const/4 v0, 0x4
+    new-array v0, v0, [Ljava/lang/String;
+    const/4 v1, 0x0
+    const-string v2, "OK"
+    aput-object v2, v0, v1
+    const/4 v1, 0x1
+    const-string v2, "确定"
+    aput-object v2, v0, v1
+    const/4 v1, 0x2
+    const-string v2, "Yes"
+    aput-object v2, v0, v1
+    const/4 v1, 0x3
+    const-string v2, "是"
+    aput-object v2, v0, v1
+    sput-object v0, LControlMonkey;->sKwOk:[Ljava/lang/String;
+    return-void
+.end method
+
+.method private static detectDialog(Ljava/util/ArrayList;)I
+    .registers 6
+    sget-object v0, LControlMonkey;->sRootPkg:Ljava/lang/String;
+    if-eqz v0, :chk_sys_pkg
+    const-string v1, "permissioncontroller"
+    invoke-virtual {v0, v1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v1
+    if-nez v1, :ret_perm
+    const-string v1, "packageinstaller"
+    invoke-virtual {v0, v1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v1
+    if-nez v1, :ret_perm
+    :chk_sys_pkg
+    sget-boolean v1, LControlMonkey;->sFocused:Z
+    if-eqz v1, :chk_confirm
+    if-eqz v0, :chk_confirm
+    const-string v1, "android"
+    invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :ret_sys
+    const-string v1, "systemui"
+    invoke-virtual {v0, v1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v1
+    if-nez v1, :ret_sys
+    :chk_confirm
+    const-string v2, "sub_screen_delete_confirm"
+    invoke-static {p0, v2}, LControlMonkey;->hasRidContaining(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_confirm
+    const-string v2, "sub_screen_delete_title"
+    invoke-static {p0, v2}, LControlMonkey;->hasRidContaining(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_confirm
+    const-string v2, "Delete"
+    invoke-static {p0, v2}, LControlMonkey;->hasExactText(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-eqz v1, :chk_cn
+    const-string v2, "Cancel"
+    invoke-static {p0, v2}, LControlMonkey;->hasExactText(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_confirm
+    :chk_cn
+    const-string v2, "删除"
+    invoke-static {p0, v2}, LControlMonkey;->hasExactText(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-eqz v1, :ret_none
+    const-string v2, "取消"
+    invoke-static {p0, v2}, LControlMonkey;->hasExactText(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_confirm
+    :ret_none
+    const/4 v1, 0x0
+    return v1
+    :ret_perm
+    const/4 v1, 0x1
+    return v1
+    :ret_confirm
+    const/4 v1, 0x2
+    return v1
+    :ret_sys
+    const-string v2, "isn't responding"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const-string v2, "keeps stopping"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const-string v2, "has stopped"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const-string v2, "无响应"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const-string v2, "已停止运行"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const-string v2, "Close app"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const-string v2, "关闭应用"
+    invoke-static {p0, v2}, LControlMonkey;->hasTextContains(Ljava/util/ArrayList;Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :ret_block
+    const/4 v1, 0x4
+    return v1
+    :ret_block
+    const/4 v1, 0x3
+    return v1
+.end method
+
+.method private static registerDialog()V
+    .registers 4
+    sget-object v0, LControlMonkey;->sLastPage:Ljava/lang/String;
+    if-eqz v0, :no_key
+    invoke-virtual {v0}, Ljava/lang/String;->hashCode()I
+    move-result v0
+    invoke-static {v0}, Ljava/lang/Integer;->toHexString(I)Ljava/lang/String;
+    move-result-object v0
+    goto :sig_ok
+    :no_key
+    const-string v0, "0"
+    :sig_ok
+    sget-object v1, LControlMonkey;->sDlgSig:Ljava/lang/String;
+    if-eqz v1, :new_sig
+    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v2
+    if-eqz v2, :new_sig
+    sget v2, LControlMonkey;->sDlgCount:I
+    add-int/lit8 v2, v2, 0x1
+    sput v2, LControlMonkey;->sDlgCount:I
+    goto :seen_chk
+    :new_sig
+    sput-object v0, LControlMonkey;->sDlgSig:Ljava/lang/String;
+    const/4 v2, 0x1
+    sput v2, LControlMonkey;->sDlgCount:I
+    :seen_chk
+    sget-object v1, LControlMonkey;->sDlgSeen:Ljava/util/HashSet;
+    invoke-virtual {v1, v0}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
+    move-result v2
+    if-nez v2, :ret
+    invoke-virtual {v1, v0}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+    :ret
+    return-void
+.end method
+
+.method private static dialogTypeName(I)Ljava/lang/String;
+    .registers 3
+    const/4 v0, 0x1
+    if-eq p0, v0, :t_perm
+    const/4 v0, 0x2
+    if-eq p0, v0, :t_confirm
+    const/4 v0, 0x3
+    if-eq p0, v0, :t_sys
+    const/4 v0, 0x4
+    if-eq p0, v0, :t_gen
+    const-string v1, "DIALOG"
+    return-object v1
+    :t_perm
+    const-string v1, "PERM"
+    return-object v1
+    :t_confirm
+    const-string v1, "CONFIRM"
+    return-object v1
+    :t_sys
+    const-string v1, "SYSTEM_BLOCK"
+    return-object v1
+    :t_gen
+    const-string v1, "GENERIC"
+    return-object v1
+.end method
+
+.method private static appendDialogEvent(ILjava/lang/String;I)V
+    .registers 10
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    sget v1, LControlMonkey;->sDlgLogN:I
+    if-lez v1, :no_comma
+    const-string v2, ","
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    :no_comma
+    const-string v2, "{\"step\":"
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sCurStep:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v2, ",\"type\":\""
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-static {p0}, LControlMonkey;->dialogTypeName(I)Ljava/lang/String;
+    move-result-object v1
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v2, "\",\"pkg\":\""
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sRootPkg:Ljava/lang/String;
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v2, "\",\"sig\":\""
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sDlgSig:Ljava/lang/String;
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v2, "\",\"pageId\":"
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sCurPageId:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v2, ",\"count\":"
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sDlgCount:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v2, ",\"action\":\""
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v2, "\",\"ok\":"
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0, p2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v2, "}"
+    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sDlgLog:Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v2
+    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sDlgLogN:I
+    add-int/lit8 v1, v1, 0x1
+    sput v1, LControlMonkey;->sDlgLogN:I
+    return-void
+.end method
+
+.method private static a11yClickByTexts(Landroid/view/accessibility/AccessibilityNodeInfo;[Ljava/lang/String;)Z
+    .registers 11
+    if-eqz p0, :no
+    array-length v0, p1
+    const/4 v1, 0x0
+    :ac_kw
+    if-ge v1, v0, :no
+    aget-object v2, p1, v1
+    invoke-virtual {p0, v2}, Landroid/view/accessibility/AccessibilityNodeInfo;->findAccessibilityNodeInfosByText(Ljava/lang/String;)Ljava/util/List;
+    move-result-object v3
+    if-eqz v3, :ac_kwnext
+    invoke-interface {v3}, Ljava/util/List;->size()I
+    move-result v4
+    const/4 v5, 0x0
+    :ac_node
+    if-ge v5, v4, :ac_kwnext
+    invoke-interface {v3, v5}, Ljava/util/List;->get(I)Ljava/lang/Object;
+    move-result-object v6
+    check-cast v6, Landroid/view/accessibility/AccessibilityNodeInfo;
+    if-eqz v6, :ac_nnext
+    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->isClickable()Z
+    move-result v7
+    if-nez v7, :ac_chktext
+    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->getClassName()Ljava/lang/CharSequence;
+    move-result-object v7
+    invoke-static {v7}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v7
+    const-string v8, "Button"
+    invoke-virtual {v7, v8}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v7
+    if-eqz v7, :ac_nnext
+    :ac_chktext
+    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->getText()Ljava/lang/CharSequence;
+    move-result-object v7
+    invoke-static {v7}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v7
+    invoke-virtual {v7, v2}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v7
+    if-eqz v7, :ac_chkdesc
+    goto :ac_ok
+    :ac_chkdesc
+    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->getContentDescription()Ljava/lang/CharSequence;
+    move-result-object v7
+    invoke-static {v7}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v7
+    invoke-virtual {v7, v2}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v7
+    if-eqz v7, :ac_nnext
+    :ac_ok
+    const/16 v7, 0x10
+    invoke-virtual {v6, v7}, Landroid/view/accessibility/AccessibilityNodeInfo;->performAction(I)Z
+    move-result v7
+    if-eqz v7, :ac_nnext
+    const/4 v7, 0x1
+    return v7
+    :ac_nnext
+    add-int/lit8 v5, v5, 0x1
+    goto :ac_node
+    :ac_kwnext
+    add-int/lit8 v1, v1, 0x1
+    goto :ac_kw
+    :no
+    const/4 v7, 0x0
+    return v7
+.end method
+
+.method private static popupAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;I)V
+    .registers 16
+    const/4 v0, 0x0
+    const/4 v1, 0x0
+    const/4 v6, 0x0
+    sget v2, LControlMonkey;->sDlgCount:I
+    const/4 v3, 0x4
+    if-ge v2, v3, :esc_back
+    const/4 v3, 0x3
+    if-lt v2, v3, :normal_policy
+    const-string v2, "DLG_FORCE_DISMISS"
+    sget-object v6, LControlMonkey;->sKwCancel:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    goto :do_action
+    :normal_policy
+    const/4 v3, 0x1
+    if-eq p2, v3, :type_perm
+    const/4 v3, 0x3
+    if-eq p2, v3, :type_sys
+    const/4 v3, 0x4
+    if-eq p2, v3, :type_gen
+    const-string v2, "DLG_FORCE_DISMISS"
+    sget-object v6, LControlMonkey;->sKwCancel:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    goto :do_action
+    :type_perm
+    const-string v2, "DLG_ALLOW"
+    sget-object v6, LControlMonkey;->sKwAllow:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    if-nez v0, :do_action
+    const-string v2, "DLG_DISMISS"
+    goto :do_action
+    :type_sys
+    const-string v2, "DLG_DISMISS"
+    sget-object v6, LControlMonkey;->sKwWait:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    if-nez v0, :do_action
+    sget-object v6, LControlMonkey;->sKwClose:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    goto :do_action
+    :type_gen
+    const-string v2, "DLG_DISMISS"
+    sget-object v6, LControlMonkey;->sKwCancel:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    if-nez v0, :do_action
+    sget-object v6, LControlMonkey;->sKwOk:[Ljava/lang/String;
+    invoke-static {p1, v6}, LControlMonkey;->findNodeByTexts(Ljava/util/ArrayList;[Ljava/lang/String;)LNodeInfo;
+    move-result-object v0
+    goto :do_action
+    :do_action
+    if-eqz v0, :do_back
+    invoke-static {v0}, LControlMonkey;->markVisited(LNodeInfo;)V
+    invoke-static {v0}, LControlMonkey;->markElemTried(LNodeInfo;)V
+    const/4 v1, 0x0
+    if-eqz p0, :tap_path
+    if-eqz v6, :tap_path
+    invoke-static {p0, v6}, LControlMonkey;->a11yClickByTexts(Landroid/view/accessibility/AccessibilityNodeInfo;[Ljava/lang/String;)Z
+    move-result v1
+    if-eqz v1, :tap_path
+    invoke-static {v0}, LControlMonkey;->nodeTarget(LNodeInfo;)Ljava/lang/String;
+    move-result-object v5
+    goto :finish
+    :tap_path
+    invoke-static {v0}, LControlMonkey;->tapNode(LNodeInfo;)Z
+    move-result v1
+    if-eqz v1, :do_back
+    invoke-static {v0}, LControlMonkey;->nodeTarget(LNodeInfo;)Ljava/lang/String;
+    move-result-object v5
+    goto :finish
+    :esc_back
+    const-string v2, "DLG_FORCE_DISMISS"
+    goto :do_back
+    :do_back
+    invoke-static {}, LControlMonkey;->backKey()Z
+    move-result v1
+    const-string v5, "back"
+    :finish
+    sget v4, LControlMonkey;->sDialogs:I
+    add-int/lit8 v4, v4, 0x1
+    sput v4, LControlMonkey;->sDialogs:I
+    invoke-static {p2, v2, v1}, LControlMonkey;->appendDialogEvent(ILjava/lang/String;I)V
+    invoke-static {v2, v5, v1}, LControlMonkey;->setRes(Ljava/lang/String;Ljava/lang/String;I)V
+    return-void
+.end method
+
+.method private static writeDialogsJson()V
+    .registers 4
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    const-string v1, "["
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sDlgLog:Ljava/lang/StringBuilder;
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v1
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v1, "]"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v1
+    const-string v2, "/data/local/tmp/ControlMonkey/dialogs.json"
+    invoke-static {v2, v1}, LControlMonkey;->writeText(Ljava/lang/String;Ljava/lang/String;)V
+    return-void
+.end method
+
 .method private static writeSummaryJson()V
     .registers 6
     new-instance v0, Ljava/lang/StringBuilder;
@@ -1771,7 +2474,37 @@
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     sget v1, LControlMonkey;->sHardResets:I
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
-    const-string v1, "}"
+    const-string v1, ",\"dialogs\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sDialogs:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"dialogPages\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v1, LControlMonkey;->sDlgSeen:Ljava/util/HashSet;
+    invoke-virtual {v1}, Ljava/util/HashSet;->size()I
+    move-result v1
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"thresholds\":{\"visit\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sThrVisit:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"tried\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sThrTried:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"scrollPct\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sThrScrollPct:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"satSteps\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sSatSteps:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"pageBudget\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sPageBudget:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, "}}"
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
     move-result-object v1
@@ -2058,6 +2791,16 @@
     sput v0, LControlMonkey;->sMaxDepth:I
     const-wide/16 v0, 0x0
     sput-wide v0, LControlMonkey;->sSeed:J
+    const/4 v0, 0x4
+    sput v0, LControlMonkey;->sThrVisit:I
+    const/4 v0, 0x2
+    sput v0, LControlMonkey;->sThrTried:I
+    const/16 v0, 0x28
+    sput v0, LControlMonkey;->sThrScrollPct:I
+    const/16 v0, 0x14
+    sput v0, LControlMonkey;->sSatSteps:I
+    const/16 v0, 0x28
+    sput v0, LControlMonkey;->sPageBudget:I
     move-object/from16 v2, p0
     array-length v1, v2
     if-lez v1, :a0
@@ -2116,6 +2859,41 @@
     move-result v0
     sput-boolean v0, LControlMonkey;->sUseFastbot:Z
     :a6
+    const/4 v4, 0x7
+    if-le v1, v4, :a7
+    aget-object v3, v2, v4
+    invoke-static {v3}, Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+    move-result v0
+    sput v0, LControlMonkey;->sThrVisit:I
+    :a7
+    const/16 v4, 0x8
+    if-le v1, v4, :a8
+    aget-object v3, v2, v4
+    invoke-static {v3}, Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+    move-result v0
+    sput v0, LControlMonkey;->sThrTried:I
+    :a8
+    const/16 v4, 0x9
+    if-le v1, v4, :a9
+    aget-object v3, v2, v4
+    invoke-static {v3}, Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+    move-result v0
+    sput v0, LControlMonkey;->sThrScrollPct:I
+    :a9
+    const/16 v4, 0xa
+    if-le v1, v4, :a10
+    aget-object v3, v2, v4
+    invoke-static {v3}, Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+    move-result v0
+    sput v0, LControlMonkey;->sSatSteps:I
+    :a10
+    const/16 v4, 0xb
+    if-le v1, v4, :a11
+    aget-object v3, v2, v4
+    invoke-static {v3}, Ljava/lang/Integer;->parseInt(Ljava/lang/String;)I
+    move-result v0
+    sput v0, LControlMonkey;->sPageBudget:I
+    :a11
     sget-wide v4, LControlMonkey;->sSeed:J
     const-wide/16 v6, 0x0
     cmp-long v0, v4, v6
@@ -2140,13 +2918,27 @@
     new-instance v0, Ljava/util/HashMap;
     invoke-direct {v0}, Ljava/util/HashMap;-><init>()V
     sput-object v0, LControlMonkey;->sTried:Ljava/util/HashMap;
+    new-instance v0, Ljava/util/HashSet;
+    invoke-direct {v0}, Ljava/util/HashSet;-><init>()V
+    sput-object v0, LControlMonkey;->sDlgSeen:Ljava/util/HashSet;
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    sput-object v0, LControlMonkey;->sDlgLog:Ljava/lang/StringBuilder;
+    const-string v0, ""
+    sput-object v0, LControlMonkey;->sRootPkg:Ljava/lang/String;
+    invoke-static {}, LControlMonkey;->initDlgKeywords()V
     const/4 v0, 0x0
     sput-object v0, LControlMonkey;->sLastPage:Ljava/lang/String;
     sput v0, LControlMonkey;->sSamePageStreak:I
     sput v0, LControlMonkey;->sCurPageId:I
     sput-boolean v0, LControlMonkey;->sFocused:Z
     sput v0, LControlMonkey;->sGestureSeq:I
-    const-string v0, "[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth decider]"
+    sput v0, LControlMonkey;->sWinCount:I
+    sput-object v0, LControlMonkey;->sDlgSig:Ljava/lang/String;
+    sput v0, LControlMonkey;->sDlgCount:I
+    sput v0, LControlMonkey;->sDialogs:I
+    sput v0, LControlMonkey;->sDlgLogN:I
+    const-string v0, "[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth decider clickVisit clickTried scrollGatePct satSteps pageBudget]"
     invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
     invoke-static {}, LControlMonkey;->connect()V
     sget-boolean v0, LControlMonkey;->sUseFastbot:Z
@@ -2164,6 +2956,7 @@
     if-lt v12, v0, :body
     goto :done
     :body
+    sput v12, LControlMonkey;->sCurStep:I
     sget-wide v17, LControlMonkey;->sRuntimeMs:J
     const-wide/16 v19, 0x0
     cmp-long v0, v17, v19
@@ -2255,6 +3048,24 @@
     move-result-object v2
     invoke-static {v0, v2}, LControlMonkey;->savePageXml(ILjava/lang/String;)V
     :no_page_xml
+    invoke-static {v5}, LControlMonkey;->detectDialog(Ljava/util/ArrayList;)I
+    move-result v0
+    if-eqz v0, :no_dlg
+    invoke-static {}, LControlMonkey;->registerDialog()V
+    const/4 v1, 0x2
+    if-ne v0, v1, :dlg_popup
+    sget v1, LControlMonkey;->sDlgCount:I
+    const/4 v2, 0x3
+    if-ge v1, v2, :dlg_popup
+    goto :normal_choose
+    :dlg_popup
+    invoke-static {v4, v5, v0}, LControlMonkey;->popupAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;I)V
+    goto :heur_skip
+    :no_dlg
+    const/4 v1, 0x0
+    sput-object v1, LControlMonkey;->sDlgSig:Ljava/lang/String;
+    sput v1, LControlMonkey;->sDlgCount:I
+    :normal_choose
     const/4 v1, 0x0
     sget-boolean v2, LControlMonkey;->sUseFastbot:Z
     if-eqz v2, :fb_done
@@ -2432,6 +3243,7 @@
     goto :eloop
     :edone
     invoke-static {}, LControlMonkey;->writeSummaryJson()V
+    invoke-static {}, LControlMonkey;->writeDialogsJson()V
     const/4 v0, 0x0
     invoke-static {v0}, Ljava/lang/System;->exit(I)V
     return-void
