@@ -173,6 +173,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ./scripts/run_control_d2.sh 15 300 20 777 0 12
 # steps<=0 表示不限步数（仅受 runtimeMin 限制；需同时指定 runtimeMin>0，否则脚本报错退出）
 # clickVisit/clickTried/scrollGatePct: fastbot 混合门控阈值（P1-M1 参数化，默认 4/2/40）
+#   clickVisit<=0 或 clickTried<=0 表示禁用对应点击门控；scrollGatePct=0 表示禁用滚动门控
 # satSteps/pageBudget: 按页调度参数（P1-M1 仅解析记录，M2 生效）
 ```
 
@@ -209,13 +210,16 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 4. 选择动作：
    - **弹窗优先（P1-M1）**：先检测弹窗（`detectDialog`）：`PERM`（权限弹窗，包名 permissioncontroller/packageinstaller）、
      `CONFIRM`（rid 含 `sub_screen_delete_confirm/title` 或 Delete+Cancel / 删除+取消按钮对）、
-     `SYSTEM_BLOCK`（android/systemui 窗口含无响应/停止运行/Wait/Close app 等）、`GENERIC`（其他系统弹窗）。
+     `SYSTEM_BLOCK`（android/systemui 聚焦窗口且含 isn't responding/keeps stopping/has stopped/无响应/已停止运行/Close app/关闭应用；
+     `Wait/等待` 仅作为策略优先点击按钮，不作为检测关键词）、`GENERIC`（其他被聚焦的 android/systemui 弹窗）。
      策略：`PERM` 默认允许（优先用 `AccessibilityNodeInfo.performAction(ACTION_CLICK)` 点击
-     `While using the app/Allow/允许/确定` 等按钮，失败再 `tapNode`，再失败 BACK；`dlg=PERM` 时
-     实测副屏 Presentation 窗口层高于权限弹窗导致触摸被遮蔽，a11y 点击可绕过）；`SYSTEM_BLOCK` 点 `Wait/等待` → `Close app/关闭应用` → BACK；
+     `While using the app/Allow/允许/确定` 等**精确文本匹配**按钮——`findAccessibilityNodeInfosByText` 为子串匹配，
+     必须再校验 `getText()/getContentDescription()` 与关键词 `equalsIgnoreCase`，避免误点 `Don't allow/不允许`；
+     失败再 `tapNode`，再失败 BACK；`dlg=PERM` 时实测副屏 Presentation 窗口层高于权限弹窗导致触摸被遮蔽，a11y 点击可绕过）；
+     `SYSTEM_BLOCK` 点 `Wait/等待` → `Close app/关闭应用` → BACK；
      `GENERIC` 点 `Cancel/取消 → OK/确定 → BACK`；`CONFIRM` 前 2 步按正常流程探索（可覆盖 Delete/Cancel 两分支），
-     同签名连续第 3 步起强制取消/BACK。同弹窗签名连续 ≥3 步触发 `DLG_FORCE_DISMISS`；动作记 `action=DLG_ALLOW/DLG_DISMISS/DLG_FORCE_DISMISS`，
-     弹窗事件写 `dialogs.json`；
+     同签名连续第 3 步起强制取消/BACK；同签名第 4 步起直接 BACK 升级兜底。
+     动作记 `action=DLG_ALLOW/DLG_DISMISS/DLG_FORCE_DISMISS`，弹窗事件写 `dialogs.json`（`step` 与日志 `step=` 一致，含空窗口步）；
    - **卡页逃逸**（同页 ≥6 步）：有焦点窗口（如壁纸选择器）时 35% `ESCAPE_BACK` / 45% `ESCAPE_LONG` / 20% `GESTURE`；
      无焦点（封面屏/相机页）时 35% `ESCAPE_LONG` / 65% `GESTURE`；
    - 正常路径：`gesturePct` 概率全屏手势（右滑=开副屏相机、左滑=换壁纸、上/下滑，四个方向按序列轮换保证都测到）；
@@ -260,8 +264,11 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ### P1 M1 进展（2026-12-26）：弹窗处理 + 参数化/窗口枚举
 
-- 引擎：`bin/ControlMonkey.dex` 25,208 B，md5 `2a26ad84dc5ef160c97351ea8be42d7c`；详细验证见
+- 引擎：`bin/ControlMonkey.dex` 25,324 B，md5 `60d46a7d70731c94e2f7f0fd4ca388a7`；详细验证见
   `evidence/p1_m1_popup_20261226.md`。
+- **PR #58 复核修复**：`a11yClickByTexts` 增加文本/描述精确匹配（防子串误点 `Don't allow/不允许`）；`popupAct` 点击失败回退
+  BACK、同弹窗第 4 步起强制 BACK 升级；`dialogs.json` 的 `step` 改用循环步号 `sCurStep`（与日志一致）；`getRoot2` 回退首个
+  非空根窗口；`fbClickBlocked` 阈值 `<=0` 视为禁用对应门控；`detectDialog` 对 `android`/`systemui` 增加 `sFocused` 校验。
 - 阶段 0：`main` 支持可选参数 8~12（`clickVisit clickTried scrollGatePct satSteps pageBudget`，缺省 4/2/40/20/40），
   `fbClickBlocked`/`scrollGate` 改用静态阈值；`summary.json` 新增 `dialogs/dialogPages/thresholds`；
   `getRoot2` 改为遍历 display 2 窗口并优先系统弹窗窗口（`permissioncontroller`/`packageinstaller`，或焦点 `android`/`systemui`），

@@ -43,6 +43,7 @@
 .field private static sDlgSeen:Ljava/util/HashSet;
 .field private static sDlgLog:Ljava/lang/StringBuilder;
 .field private static sDlgLogN:I
+.field private static sCurStep:I
 .field private static sKwAllow:[Ljava/lang/String;
 .field private static sKwWait:[Ljava/lang/String;
 .field private static sKwClose:[Ljava/lang/String;
@@ -696,7 +697,7 @@
     move-result-object v11
     invoke-static {v11}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
     move-result-object v11
-    if-nez v8, :not_w0
+    if-nez v3, :not_w0
     move-object v3, v10
     invoke-virtual {v9}, Landroid/view/accessibility/AccessibilityWindowInfo;->isFocused()Z
     move-result v4
@@ -1614,14 +1615,18 @@
 .method private static fbClickBlocked(LNodeInfo;)Z
     .registers 4
     if-eqz p0, :fb_null
+    sget v1, LControlMonkey;->sThrVisit:I
+    if-lez v1, :fb_chk_tried
     invoke-static {p0}, LControlMonkey;->visitCount(LNodeInfo;)I
     move-result v0
-    sget v1, LControlMonkey;->sThrVisit:I
     if-ge v0, v1, :fb_blocked
+    :fb_chk_tried
+    sget v1, LControlMonkey;->sThrTried:I
+    if-lez v1, :fb_not_blocked
     invoke-static {p0}, LControlMonkey;->triedElem(LNodeInfo;)I
     move-result v0
-    sget v1, LControlMonkey;->sThrTried:I
     if-ge v0, v1, :fb_blocked
+    :fb_not_blocked
     const/4 v0, 0x0
     return v0
     :fb_blocked
@@ -2044,6 +2049,8 @@
     move-result v1
     if-nez v1, :ret_perm
     :chk_sys_pkg
+    sget-boolean v1, LControlMonkey;->sFocused:Z
+    if-eqz v1, :chk_confirm
     if-eqz v0, :chk_confirm
     const-string v1, "android"
     invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
@@ -2196,7 +2203,7 @@
     :no_comma
     const-string v2, "{\"step\":"
     invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-    sget v1, LControlMonkey;->sStepsDone:I
+    sget v1, LControlMonkey;->sCurStep:I
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
     const-string v2, ",\"type\":\""
     invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
@@ -2259,13 +2266,30 @@
     if-eqz v6, :ac_nnext
     invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->isClickable()Z
     move-result v7
-    if-nez v7, :ac_ok
+    if-nez v7, :ac_chktext
     invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->getClassName()Ljava/lang/CharSequence;
     move-result-object v7
     invoke-static {v7}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
     move-result-object v7
     const-string v8, "Button"
     invoke-virtual {v7, v8}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v7
+    if-eqz v7, :ac_nnext
+    :ac_chktext
+    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->getText()Ljava/lang/CharSequence;
+    move-result-object v7
+    invoke-static {v7}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v7
+    invoke-virtual {v7, v2}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
+    move-result v7
+    if-eqz v7, :ac_chkdesc
+    goto :ac_ok
+    :ac_chkdesc
+    invoke-virtual {v6}, Landroid/view/accessibility/AccessibilityNodeInfo;->getContentDescription()Ljava/lang/CharSequence;
+    move-result-object v7
+    invoke-static {v7}, LControlMonkey;->cs(Ljava/lang/CharSequence;)Ljava/lang/String;
+    move-result-object v7
+    invoke-virtual {v7, v2}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z
     move-result v7
     if-eqz v7, :ac_nnext
     :ac_ok
@@ -2292,6 +2316,8 @@
     const/4 v1, 0x0
     const/4 v6, 0x0
     sget v2, LControlMonkey;->sDlgCount:I
+    const/4 v3, 0x4
+    if-ge v2, v3, :esc_back
     const/4 v3, 0x3
     if-lt v2, v3, :normal_policy
     const-string v2, "DLG_FORCE_DISMISS"
@@ -2355,9 +2381,13 @@
     :tap_path
     invoke-static {v0}, LControlMonkey;->tapNode(LNodeInfo;)Z
     move-result v1
+    if-eqz v1, :do_back
     invoke-static {v0}, LControlMonkey;->nodeTarget(LNodeInfo;)Ljava/lang/String;
     move-result-object v5
     goto :finish
+    :esc_back
+    const-string v2, "DLG_FORCE_DISMISS"
+    goto :do_back
     :do_back
     invoke-static {}, LControlMonkey;->backKey()Z
     move-result v1
@@ -2926,6 +2956,7 @@
     if-lt v12, v0, :body
     goto :done
     :body
+    sput v12, LControlMonkey;->sCurStep:I
     sget-wide v17, LControlMonkey;->sRuntimeMs:J
     const-wide/16 v19, 0x0
     cmp-long v0, v17, v19
