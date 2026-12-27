@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # 副屏控件感知测试引擎 (ControlMonkey v3)：只针对 display 2（296x240）
-# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget]
+# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget] [replay] [replayLoad]
 # 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12 decider=heuristic
-#       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40
+#       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40 replay=1 replayLoad=0
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
 #                      不入库；需已放到设备 /data/local/tmp/{monkeyq.jar,fastbot-thirdpart.jar,arm64-v8a/libfastbot_native.so}
 #                      （若设置 FASTBOT_LOCAL_DIR 且设备缺失，会自动从该本地目录推送）
 #   clickVisit/clickTried/scrollGatePct  fastbot 混合门控阈值（P1 阶段 0 参数化）
-#   satSteps/pageBudget                  按页调度参数（M1 仅解析记录，M2 生效）
+#   satSteps/pageBudget                  按页调度/自适应参数（M2 生效）
+#   replay                               1=启用卡页转移回放（默认 1）；0=关闭
+#   replayLoad                           1=启动时加载上一轮 transitions.txt（跨轮次复用，默认 0）
+#                                        （replayLoad=0 时脚本运行前会清空 ControlMonkey 目录含旧 transitions.txt）
 #
-# 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 运行 ControlMonkey -> 清残留触点
-# 产物(设备端, 每次运行覆盖): /data/local/tmp/ControlMonkey/{summary.json,dialogs.json,pages/page-<id>.xml}
+# 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 清产物 -> 运行 ControlMonkey -> 清残留触点
+# 产物(设备端): /data/local/tmp/ControlMonkey/{summary.json,dialogs.json,pages/page-<id>.xml,transitions.txt}
+#   （transitions.txt 为稳定页面键转移图 TSV；replayLoad=1 时保留并加载，否则每次运行重建）
 # 注: steps<=0 表示不限步数（仅受 runtimeMin 限制，需 runtimeMin>0；rt 与 steps 同为 0 时脚本报错退出）
 set -euo pipefail
 
@@ -42,6 +46,7 @@ CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
 STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"; DECIDER="${7:-heuristic}"
 CLICK_VISIT="${8:-4}"; CLICK_TRIED="${9:-2}"; SCROLL_GATE="${10:-40}"; SAT_STEPS="${11:-20}"; PAGE_BUDGET="${12:-40}"
+REPLAY="${13:-1}"; REPLAY_LOAD="${14:-0}"
 FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 if [ "$STEPS" -le 0 ] && [ "$RT" -le 0 ]; then
   echo "steps<=0 表示不限步数，需同时指定 runtimeMin>0（当前 steps=$STEPS runtimeMin=$RT 会无限运行）" >&2
@@ -116,12 +121,16 @@ fi
 # 清理上次可能残留的注入触点
 "${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
 
-# 清理上一轮运行产物，保证 summary.json / pages 只反映本轮
-"${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
+# 清理上一轮运行产物，保证 summary.json / pages 只反映本轮；replayLoad=1 时保留 transitions.txt 供跨轮次加载
+if [ "$REPLAY_LOAD" = "1" ]; then
+  "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey/pages; rm -f /data/local/tmp/ControlMonkey/summary.json /data/local/tmp/ControlMonkey/dialogs.json" >/dev/null 2>&1 || true
+else
+  "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
+fi
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH $EXTRA_ARG $CLICK_VISIT $CLICK_TRIED $SCROLL_GATE $SAT_STEPS $PAGE_BUDGET"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH $EXTRA_ARG $CLICK_VISIT $CLICK_TRIED $SCROLL_GATE $SAT_STEPS $PAGE_BUDGET $REPLAY $REPLAY_LOAD"
 rc=$?
 set -e
 
