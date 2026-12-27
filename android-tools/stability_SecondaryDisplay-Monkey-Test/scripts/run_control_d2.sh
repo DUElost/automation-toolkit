@@ -11,7 +11,7 @@
 #   clickVisit/clickTried/scrollGatePct  fastbot 混合门控阈值（P1 阶段 0 参数化）
 #   satSteps/pageBudget                  按页调度/自适应参数（M2 生效）
 #   replay                               1=启用卡页转移回放（默认 1）；0=关闭
-#   replayLoad                           1=启动时加载上一轮 transitions.txt（跨轮次复用，默认 0）
+#   replayLoad                           非 0=启动时加载上一轮 transitions.txt（跨轮次复用，默认 0/关闭）
 #                                        （replayLoad=0 时脚本运行前会清空 ControlMonkey 目录含旧 transitions.txt）
 #
 # 行为: 推 dex(md5 比较) -> 预授权权限 -> 设副屏不休眠 -> 唤醒副屏 -> 清残留触点 -> 清产物 -> 运行 ControlMonkey -> 清残留触点
@@ -122,7 +122,7 @@ fi
 "${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
 
 # 清理上一轮运行产物，保证 summary.json / pages 只反映本轮；replayLoad=1 时保留 transitions.txt 供跨轮次加载
-if [ "$REPLAY_LOAD" = "1" ]; then
+if [ "$REPLAY_LOAD" != "0" ]; then
   "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey/pages; rm -f /data/local/tmp/ControlMonkey/summary.json /data/local/tmp/ControlMonkey/dialogs.json" >/dev/null 2>&1 || true
 else
   "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true

@@ -177,7 +177,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # satSteps/pageBudget: 按页调度/自适应参数（P1-M2 生效，默认 20/40）；两者同时 <=0 时关闭按页调度与自适应
 #   clickVisit/clickTried/scrollGatePct 在 P1-M2 中作为自适应基线（sBase*），仅 fastbot 门控受自适应影响
 # replay: 1=启用卡页转移回放（P1-M3 默认 1）；0=关闭
-# replayLoad: 1=启动加载上一轮 transitions.txt（跨轮次复用，默认 0）；0=运行前清空目录并重建轨迹
+# replayLoad: 非 0=启动加载上一轮 transitions.txt（跨轮次复用，默认 0）；0=运行前清空目录并重建轨迹
 ```
 
 设备端直接运行（等价）：
@@ -192,7 +192,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 运行前对 `com.myos.camera`、`com.android.externaldisplay` 执行 `pm grant` 预授权
   （CAMERA / RECORD_AUDIO / READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ|WRITE_EXTERNAL_STORAGE /
   ACCESS_FINE_LOCATION / POST_NOTIFICATIONS，不支持的项忽略），减少权限弹窗阻塞；
-- 运行前清理产物：`replayLoad=0` 时删除整个 `/data/local/tmp/ControlMonkey`；`replayLoad=1` 时保留 `transitions.txt`
+- 运行前清理产物：`replayLoad=0` 时删除整个 `/data/local/tmp/ControlMonkey`；`replayLoad` 非 0 时保留 `transitions.txt`
   仅清理 `pages/`、`summary.json`、`dialogs.json`；运行后设备端留下本轮产物：
   `summary.json`、`dialogs.json`、`pages/page-<id>.xml`（每新页面首次快照）与 `transitions.txt`（稳定页面键转移图 TSV，上限 200 条）。
 
@@ -238,12 +238,18 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
      夹紧范围 visit 1..8 / tried 1..4 / scroll 0..70 并保留 `base<=0` 禁用语义；
      变化时打印 `[ControlMonkey] ADAPT page=.. visit=.. tried=.. scroll=..` 并 `sAdapts++`；
    - **转移记录与回放（P1-M3）**：每步 `computeStableKey` 计算稳定页面键 `sCurStableKey`（由节点 `cls|desc|rid;` 拼接后 hashCode
-     十六进制，排除易变 `text`）；动作后 `setPendingAction` 记录动作类别（`TAP/LONG/SWIPE/GESTURE/BACK/RANDOM`）与目标键
-     （`D:<desc>`/`C:<cls>`/`-`），下一步 `recordTransition` 在页面变化时写入转移表
-     `sTrans["<srcStable>|<kind>|<targetKey>"]="<dstStable>"`（上限 200 条，`transitions.txt` TSV）；
+     十六进制，排除易变 `text`）；动作后 `setPendingAction` 记录动作类别（`TAP_NODE/REPLAY_TAP/FB_CLICK→TAP`、
+     `LONG_NODE/ESCAPE_LONG/REPLAY_LONG/FB_LONG_CLICK→LONG`、`SWIPE_NODE/REPLAY_SWIPE→SWIPE`、
+     `BACK/ESCAPE_BACK/REPLAY_BACK/FB_BACK→BACK`；`GESTURE/TAP_RANDOM/FB_SCROLL_*/FB_NOP/FB_FUZZ/DLG_*` 不记）
+     与动作执行时缓存的目标键 `sLastTargetKey`（`nodeTarget` 按 `R:<rid>` > `D:<desc>` > `C:<cls>` 生成并清洗 `|`/Tab/CR/LF 为 `_`；
+     `TAP/LONG/SWIPE` 需 `sLastOk!=0` 且目标有效（非 `-`/`fb:rect`/`back`/空），否则清空 pending；`BACK` 目标 `-`）；
+     下一步 `recordTransition` 在页面稳定键变化且 dst≠src 时写入
+     `sTrans["<srcStable>|<kind>|<targetKey>"]="<dstStable>"`（上限 200 条，`transitions.txt` TSV）；`REWAKE`/`HARD_RESET` 清空 pending；
      卡页时（`sPageMode==2` 或 `sSamePageStreak>=6`）`tryReplay` 选取当前页未尝试的转移边回放（`TAP/LONG/SWIPE/BACK`，
-     节点键匹配 `findNodeByKey`，每页连续回放上限 2），执行动作 `REPLAY_TAP/REPLAY_LONG/REPLAY_SWIPE/REPLAY_BACK` 并计入 `replays`；
-     `replay=0` 关闭回放；`replayLoad=1` 启动时从 `transitions.txt` 加载轨迹（默认关闭，避免跨轮次污染 A/B）。
+     `findNodeByKey` 支持 `R:`/`D:`/`C:` 且所有命中必须 `isCandidate`；当前页无未尝试边时清空该页前缀的 tried 记录实现轮转复用；
+     `execReplay` 返回 1=成功 / 2=暂不可执行（如 `BACK` 时无焦点窗口，移除 tried 待后续重试）/ 0=失败），
+     执行动作 `REPLAY_TAP/REPLAY_LONG/REPLAY_SWIPE/REPLAY_BACK` 并计入 `replays`；每页连续回放上限 2，切页时重置该计数；
+     `replay=0` 关闭回放；`replayLoad` 非 0 时启动从 `transitions.txt` 加载轨迹（默认关闭，避免跨轮次污染 A/B）。
    - **卡页逃逸**（同页 ≥6 步）：有焦点窗口（如壁纸选择器）时 35% `ESCAPE_BACK` / 45% `ESCAPE_LONG` / 20% `GESTURE`；
      无焦点（封面屏/相机页）时 35% `ESCAPE_LONG` / 65% `GESTURE`；
    - 正常路径：`gesturePct` 概率全屏手势（右滑=开副屏相机、左滑=换壁纸、上/下滑，四个方向按序列轮换保证都测到）；
@@ -331,23 +337,35 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - 调优记录：初版累计页统计/强 SCROLL 偏置/大幅放宽（6/3/20）导致回归，改为按次访问统计并保守调优；M2 关闭对照
     （`4 2 40 0 0`，2 seed fastbot）unique 19/19、pages 9/8、empty 12/30。
 
-### P1 M3 进展（2026-12-27）：稳定页面键 + 转移图/卡页回放
+### P1 M3 进展（2026-12-27；PR #60 复核修复重测 2026-12-28）：稳定页面键 + 转移图/卡页回放
 
-- 引擎：`bin/ControlMonkey.dex` 31,168 B，md5 `24504b1d4e723c2c756b7c0aa7d859db`；详细验证见
+- 引擎：`bin/ControlMonkey.dex` 31,888 B，md5 `aef9bb95e3c46e5d424cc59aa0d26f49`；详细验证见
   `evidence/p1_m3_replay_20261227.md`。
 - 稳定页面键 `sCurStableKey` = hash(`cls|desc|rid;`)，排除易变 `text`；每步 `computeStableKey` + `recordTransition`
-  在页面变化时记录 `sTrans["srcStable|kind|targetKey"]="dstStable"`（kind `TAP/LONG/SWIPE/GESTURE/BACK/RANDOM`，
-  targetKey `D:<desc>`/`C:<cls>`/`-`，上限 200 条）；动作后 `setPendingAction` 生成待记录转移。
-- 卡页（`mode==2` 或 `sSamePageStreak>=6`）时 `tryReplay` 回放当前页未尝试转移边（`REPLAY_TAP/LONG/SWIPE/BACK`，
-  `findNodeByKey` 定位节点，每页连续回放上限 2），`replays` 计数；`replay=0` 关闭。
-- 结束时写 `transitions.txt`（TSV）；`replayLoad=1` 启动时加载（默认 0 关闭）；`replayLoad=1` 时脚本保留该文件。
-- 最终 A/B（4 seed × 500 步 × 2 组，2026-12-27 20:25–21:08，默认 `replay=1 replayLoad=0`）：
-  - heuristic：`1916 ok + 84 empty`，`fail=0`，replays 31；uniqueNodes 16/19/18/18（均值 17.75），pages 7/8/7/8（均值 7.5），
-    并集 **19 元素 / 8 页面形态**（Corgi 页回归）；
-  - fastbot：`1891 ok + 109 empty`，`fail=0`，replays 42；uniqueNodes 20/18/18/18（均值 **18.5**），pages 10/10/9/9（均值 9.5），
-    并集 **20 元素 / 8 页面形态**（新增 `android.widget.FrameLayout###` 元素；与 heuristic 均覆盖 Corgi 页）；
+  在页面变化且 dst≠src 时记录 `sTrans["srcStable|kind|targetKey"]="dstStable"`（上限 200 条）；
+  kind 映射 `TAP_NODE/REPLAY_TAP/FB_CLICK→TAP`、`LONG_NODE/ESCAPE_LONG/REPLAY_LONG/FB_LONG_CLICK→LONG`、
+  `SWIPE_NODE/REPLAY_SWIPE→SWIPE`、`BACK/ESCAPE_BACK/REPLAY_BACK/FB_BACK→BACK`（`GESTURE/TAP_RANDOM/FB_SCROLL_*/FB_NOP/FB_FUZZ/DLG_*` 不记）；
+  目标键由 `nodeTarget` 生成并缓存 `sLastTargetKey`（`R:<rid>` > `D:<desc>` > `C:<cls>`，清洗 `|`/Tab/CR/LF 为 `_`）；
+  无效目标/`sLastOk=0` 清空 pending，`REWAKE`/`HARD_RESET` 后清 pending。
+- 卡页（`mode==2` 或 `sSamePageStreak>=6`）时 `tryReplay` 回放当前页未尝试转移边（`REPLAY_TAP/LONG/SWIPE/BACK`）：
+  `findNodeByKey` 支持 `R:`/`D:`/`C:` 且仅命中候选节点（`isCandidate`，不误点非候选根容器）；
+  `execReplay` 返回 1=成功 / 2=暂缓（`BACK` 无焦点时移除 tried 待后续重试）/ 0=失败；当前页边耗尽时清空该页前缀 tried 实现轮转复用；
+  每页连续回放上限 2（切页重置计数）；`replay=0` 关闭；`replays` 计数。
+- 结束时写 `transitions.txt`（TSV，`split("\\|", 3)`）；`replayLoad` 非 0 时启动加载（默认 0 关闭），此时脚本保留该文件。
+- PR #60 复核修复：P1-1 目标键 `R>`D>`C` + `findNodeByKey` 强制 `isCandidate`；P1-2 切页重置 `sReplayPage/sReplayCnt`；
+  P1-3 补 `FB_CLICK/FB_LONG_CLICK/FB_BACK` 映射；P2-1 去 `GESTURE/TAP_RANDOM`；P2-2 tried 轮转与 `BACK` 暂缓重试；
+  P2-3 分隔符清洗 / `sLastOk` 校验 / 硬复位清 pending / 脚本 `REPLAY_LOAD != "0"` 口径统一。
+- 最终 A/B（4 seed × 500 步 × 2 组，2026-12-28 01:06–01:47，默认 `replay=1 replayLoad=0`）：
+  - heuristic：`1921 ok + 79 empty`，`fail=0`，replays 126；uniqueNodes 16/19/18/18（均值 17.75），pages 7/9/10/7（均值 8.25），
+    并集 **19 元素 / 10 页面标签**（含空标签与 nodes 数变体；覆盖 Corgi/Dark beach/确认弹窗）；
+  - fastbot：`1904 ok + 94 empty + 2 fail`（seed 20261225 step 99/100 `FB_SCROLL_*` 瞬态），replays 156；
+    uniqueNodes 18/18/19/12（均值 **16.75**；seed 27182818 仅 12），pages 8/8/9/8（均值 8.25），
+    并集 **19 元素 / 9 页面标签**（与 heuristic 并集元素完全一致）；
+  - **两组并集均 19 个候选元素且集合一致，无 `android.widget.FrameLayout###` 非候选根容器**；
+    2026-12-27 初版的“fastbot 并集 20 新增 `FrameLayout###`”为 P1-1 缺陷造成的统计污染，已作废并由本轮替换；
   - 与 M2 基线（fastbot unique 17.75/并集 19、pages 10.0/8；heuristic 18.0/18、pages 7.0/8）相比：
-    fastbot 元素均值与并集创新高（+1 元素），两边页面标签并集持平 8、均覆盖宠物壁纸页；空窗口略增（heuristic 4.2% / fastbot 5.45%）。
+    heuristic 并集 18→19（补齐 Corgi 元素）、fastbot 并集持平 19；pages 标签并集 10 / 9（含空标签与节点数变体）；
+    空窗口 3.95% / 4.7%（基线 3.0% / 4.95%）；回放 126 / 156 次全部 `ok=1`。
   - 本轮未单独跑 `replay=0` 消融对照（基线取 M2 A/B），见证据文件结论。
 
 ## 实测结果（2026-12-24）
@@ -497,7 +515,7 @@ fastbot_local/
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
 - fastbot 门控在 P1-M2 中按页自适应（高产页 visit+1/scroll-10，停滞页 visit-1/tried-1/scroll+20），但仍为启发式规则；
   fastbot 在 A/B 中回退启发式约 50%，页面形态并集存在批次波动，空窗口占比 M2 后有所上升（5.35% vs 2.45%），需在后续迭代评估逃逸手势影响。
-- 动作回放/转移图（P1-M3）已实现：回放触发于卡页（mode=2 或同页 ≥6 步），每页连续回放上限 2；跨轮次 `replayLoad` 默认关闭（0），`replay=0` 可关闭回放；本轮未单独做 `replay=0` 消融对照。
+- 动作回放/转移图（P1-M3）已实现：回放触发于卡页（mode=2 或同页 ≥6 步），每页连续回放上限 2（切页重置），未尝试边耗尽后按页前缀轮转复用；目标键 `R:`>`D:`>`C:` 且 `findNodeByKey` 仅命中候选节点；跨轮次 `replayLoad` 默认关闭（0），`replay=0` 可关闭回放；本轮未单独做 `replay=0` 消融对照。fastbot 在 2026-12-28 重测中 seed 27182818 仅覆盖 12 元素，覆盖波动仍需后续观察。
 - 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（历史上 2/2000 步量级）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
   `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。

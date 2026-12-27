@@ -69,6 +69,7 @@
 .field private static sPendingSrc:Ljava/lang/String;
 .field private static sPendingKind:Ljava/lang/String;
 .field private static sPendingTarget:Ljava/lang/String;
+.field private static sLastTargetKey:Ljava/lang/String;
 .field private static sTrans:Ljava/util/HashMap;
 .field private static sTransTried:Ljava/util/HashSet;
 .field private static sReplays:I
@@ -902,7 +903,40 @@
 .end method
 
 .method private static nodeTarget(LNodeInfo;)Ljava/lang/String;
-    .registers 6
+    .registers 8
+    const/4 v0, 0x0
+    iget-object v1, p0, LNodeInfo;->rid:Ljava/lang/String;
+    if-eqz v1, :nt_chk_desc
+    invoke-virtual {v1}, Ljava/lang/String;->length()I
+    move-result v2
+    if-lez v2, :nt_chk_desc
+    const-string v2, "R:"
+    invoke-virtual {v2, v1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    goto :nt_have_key
+    :nt_chk_desc
+    iget-object v1, p0, LNodeInfo;->desc:Ljava/lang/String;
+    if-eqz v1, :nt_chk_cls
+    invoke-virtual {v1}, Ljava/lang/String;->length()I
+    move-result v2
+    if-lez v2, :nt_chk_cls
+    const-string v2, "D:"
+    invoke-virtual {v2, v1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    goto :nt_have_key
+    :nt_chk_cls
+    iget-object v1, p0, LNodeInfo;->cls:Ljava/lang/String;
+    if-eqz v1, :nt_have_key
+    invoke-virtual {v1}, Ljava/lang/String;->length()I
+    move-result v2
+    if-lez v2, :nt_have_key
+    const-string v2, "C:"
+    invoke-virtual {v2, v1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    :nt_have_key
+    invoke-static {v0}, LControlMonkey;->sanitizeKey(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    sput-object v0, LControlMonkey;->sLastTargetKey:Ljava/lang/String;
     new-instance v0, Ljava/lang/StringBuilder;
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
     iget-object v1, p0, LNodeInfo;->cls:Ljava/lang/String;
@@ -2686,6 +2720,9 @@
     sget-object v5, LControlMonkey;->sPgLastNew:[I
     const/4 v6, 0x0
     aput v6, v5, v0
+    const/4 v6, 0x0
+    sput-object v6, LControlMonkey;->sReplayPage:Ljava/lang/String;
+    sput v6, LControlMonkey;->sReplayCnt:I
     :no_page_change
     sget-object v9, LControlMonkey;->sPgSteps:[I
     aget v7, v9, v0
@@ -2841,6 +2878,10 @@
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
     if-nez v1, :kf_tap
+    const-string v0, "FB_CLICK"
+    invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :kf_tap
     const-string v0, "LONG_NODE"
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
@@ -2853,6 +2894,10 @@
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
     if-nez v1, :kf_long
+    const-string v0, "FB_LONG_CLICK"
+    invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :kf_long
     const-string v0, "SWIPE_NODE"
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
@@ -2861,10 +2906,6 @@
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
     if-nez v1, :kf_swipe
-    const-string v0, "GESTURE"
-    invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-    move-result v1
-    if-nez v1, :kf_gesture
     const-string v0, "BACK"
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
@@ -2877,10 +2918,10 @@
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
     if-nez v1, :kf_back
-    const-string v0, "TAP_RANDOM"
+    const-string v0, "FB_BACK"
     invoke-virtual {v0, p0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
-    if-nez v1, :kf_random
+    if-nez v1, :kf_back
     :kf_null
     const/4 v0, 0x0
     return-object v0
@@ -2893,55 +2934,15 @@
     :kf_swipe
     const-string v0, "SWIPE"
     return-object v0
-    :kf_gesture
-    const-string v0, "GESTURE"
-    return-object v0
     :kf_back
     const-string v0, "BACK"
-    return-object v0
-    :kf_random
-    const-string v0, "RANDOM"
-    return-object v0
-.end method
-
-.method private static targetKeyFromNodeTarget(Ljava/lang/String;)Ljava/lang/String;
-    .registers 8
-    const-string v0, "-"
-    if-eqz p0, :tk_ret
-    invoke-virtual {p0, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-    move-result v1
-    if-nez v1, :tk_ret
-    const-string v2, "back"
-    invoke-virtual {p0, v2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-    move-result v1
-    if-nez v1, :tk_ret
-    const-string v2, "\\|"
-    invoke-virtual {p0, v2}, Ljava/lang/String;->split(Ljava/lang/String;)[Ljava/lang/String;
-    move-result-object v2
-    array-length v3, v2
-    const/4 v4, 0x3
-    if-lt v3, v4, :tk_ret
-    const/4 v3, 0x2
-    aget-object v3, v2, v3
-    invoke-virtual {v3}, Ljava/lang/String;->length()I
-    move-result v4
-    if-lez v4, :tk_use_cls
-    const-string v4, "D:"
-    invoke-virtual {v4, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
-    move-result-object v0
-    return-object v0
-    :tk_use_cls
-    const/4 v3, 0x0
-    aget-object v3, v2, v3
-    const-string v4, "C:"
-    invoke-virtual {v4, v3}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
-    move-result-object v0
-    :tk_ret
     return-object v0
 .end method
 
 .method private static setPendingAction()V
     .registers 8
+    sget v0, LControlMonkey;->sLastOk:I
+    if-eqz v0, :sp_clear
     sget-object v0, LControlMonkey;->sCurStableKey:Ljava/lang/String;
     if-eqz v0, :sp_ret
     sget-object v1, LControlMonkey;->sLastLabel:Ljava/lang/String;
@@ -2967,8 +2968,11 @@
     if-eqz v3, :sp_have_target
     :sp_target
     sget-object v3, LControlMonkey;->sLastTarget:Ljava/lang/String;
-    invoke-static {v3}, LControlMonkey;->targetKeyFromNodeTarget(Ljava/lang/String;)Ljava/lang/String;
-    move-result-object v2
+    invoke-static {v3}, LControlMonkey;->validNodeTarget(Ljava/lang/String;)Z
+    move-result v3
+    if-eqz v3, :sp_clear
+    sget-object v2, LControlMonkey;->sLastTargetKey:Ljava/lang/String;
+    if-eqz v2, :sp_clear
     :sp_have_target
     sput-object v0, LControlMonkey;->sPendingSrc:Ljava/lang/String;
     sput-object v1, LControlMonkey;->sPendingKind:Ljava/lang/String;
@@ -3026,7 +3030,7 @@
 .end method
 
 .method private static findNodeByKey(Ljava/util/ArrayList;Ljava/lang/String;)LNodeInfo;
-    .registers 10
+    .registers 12
     if-eqz p1, :fk_none
     invoke-virtual {p1}, Ljava/lang/String;->length()I
     move-result v0
@@ -3034,10 +3038,35 @@
     if-lt v0, v1, :fk_none
     invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
     move-result v2
+    const-string v3, "R:"
+    invoke-virtual {p1, v3}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v4
+    if-eqz v4, :fk_chk_d
+    const/4 v0, 0x2
+    invoke-virtual {p1, v0}, Ljava/lang/String;->substring(I)Ljava/lang/String;
+    move-result-object v1
+    const/4 v3, 0x0
+    :fk_rloop
+    if-ge v3, v2, :fk_none
+    invoke-virtual {p0, v3}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v4
+    check-cast v4, LNodeInfo;
+    iget-object v5, v4, LNodeInfo;->rid:Ljava/lang/String;
+    invoke-virtual {v5, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v5
+    if-eqz v5, :fk_rnext
+    invoke-static {v4}, LControlMonkey;->isCandidate(LNodeInfo;)Z
+    move-result v6
+    if-eqz v6, :fk_rnext
+    return-object v4
+    :fk_rnext
+    add-int/lit8 v3, v3, 0x1
+    goto :fk_rloop
+    :fk_chk_d
     const-string v3, "D:"
     invoke-virtual {p1, v3}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
-    move-result v0
-    if-eqz v0, :fk_chk_c
+    move-result v4
+    if-eqz v4, :fk_chk_c
     const/4 v0, 0x2
     invoke-virtual {p1, v0}, Ljava/lang/String;->substring(I)Ljava/lang/String;
     move-result-object v1
@@ -3051,6 +3080,9 @@
     invoke-virtual {v5, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v5
     if-eqz v5, :fk_dnext
+    invoke-static {v4}, LControlMonkey;->isCandidate(LNodeInfo;)Z
+    move-result v6
+    if-eqz v6, :fk_dnext
     return-object v4
     :fk_dnext
     add-int/lit8 v3, v3, 0x1
@@ -3058,8 +3090,8 @@
     :fk_chk_c
     const-string v3, "C:"
     invoke-virtual {p1, v3}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
-    move-result v0
-    if-eqz v0, :fk_none
+    move-result v4
+    if-eqz v4, :fk_none
     const/4 v0, 0x2
     invoke-virtual {p1, v0}, Ljava/lang/String;->substring(I)Ljava/lang/String;
     move-result-object v1
@@ -3073,6 +3105,9 @@
     invoke-virtual {v5, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v5
     if-eqz v5, :fk_cnext
+    invoke-static {v4}, LControlMonkey;->isCandidate(LNodeInfo;)Z
+    move-result v6
+    if-eqz v6, :fk_cnext
     return-object v4
     :fk_cnext
     add-int/lit8 v3, v3, 0x1
@@ -3082,10 +3117,11 @@
     return-object v4
 .end method
 
-.method private static execReplay(Ljava/util/ArrayList;Ljava/lang/String;Ljava/lang/String;)Z
+.method private static execReplay(Ljava/util/ArrayList;Ljava/lang/String;Ljava/lang/String;)I
     .registers 14
     const-string v0, "\\|"
-    invoke-virtual {p1, v0}, Ljava/lang/String;->split(Ljava/lang/String;)[Ljava/lang/String;
+    const/4 v3, 0x3
+    invoke-virtual {p1, v0, v3}, Ljava/lang/String;->split(Ljava/lang/String;I)[Ljava/lang/String;
     move-result-object v0
     array-length v1, v0
     const/4 v2, 0x3
@@ -3099,7 +3135,7 @@
     move-result v4
     if-eqz v4, :er_chk_tap
     sget-boolean v3, LControlMonkey;->sFocused:Z
-    if-eqz v3, :er_no
+    if-eqz v3, :er_retry
     invoke-static {}, LControlMonkey;->backKey()Z
     move-result v5
     const-string v6, "REPLAY_BACK"
@@ -3176,6 +3212,9 @@
     invoke-static {v6, v7, v5}, LControlMonkey;->setRes(Ljava/lang/String;Ljava/lang/String;I)V
     const/4 v3, 0x1
     return v3
+    :er_retry
+    const/4 v3, 0x2
+    return v3
     :er_no
     const/4 v3, 0x0
     return v3
@@ -3218,6 +3257,57 @@
     move-result-object v4
     invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
     move-result-object v4
+    const/4 v5, 0x0
+    :tr_chk_loop
+    invoke-interface {v4}, Ljava/util/Iterator;->hasNext()Z
+    move-result v6
+    if-eqz v6, :tr_chk_done
+    invoke-interface {v4}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    move-result-object v6
+    check-cast v6, Ljava/util/Map$Entry;
+    invoke-interface {v6}, Ljava/util/Map$Entry;->getKey()Ljava/lang/Object;
+    move-result-object v7
+    check-cast v7, Ljava/lang/String;
+    invoke-virtual {v7, v3}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v8
+    if-eqz v8, :tr_chk_next
+    sget-object v8, LControlMonkey;->sTransTried:Ljava/util/HashSet;
+    invoke-virtual {v8, v7}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
+    move-result v8
+    if-nez v8, :tr_chk_next
+    invoke-interface {v6}, Ljava/util/Map$Entry;->getValue()Ljava/lang/Object;
+    move-result-object v8
+    check-cast v8, Ljava/lang/String;
+    if-eqz v8, :tr_chk_next
+    invoke-virtual {v8, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v8
+    if-nez v8, :tr_chk_next
+    const/4 v5, 0x1
+    goto :tr_chk_done
+    :tr_chk_next
+    goto :tr_chk_loop
+    :tr_chk_done
+    if-nez v5, :tr_scan_start
+    sget-object v6, LControlMonkey;->sTransTried:Ljava/util/HashSet;
+    invoke-virtual {v6}, Ljava/util/HashSet;->iterator()Ljava/util/Iterator;
+    move-result-object v6
+    :tr_clr_loop
+    invoke-interface {v6}, Ljava/util/Iterator;->hasNext()Z
+    move-result v7
+    if-eqz v7, :tr_scan_start
+    invoke-interface {v6}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    move-result-object v7
+    check-cast v7, Ljava/lang/String;
+    invoke-virtual {v7, v3}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v8
+    if-eqz v8, :tr_clr_loop
+    invoke-interface {v6}, Ljava/util/Iterator;->remove()V
+    goto :tr_clr_loop
+    :tr_scan_start
+    invoke-virtual {v1}, Ljava/util/HashMap;->entrySet()Ljava/util/Set;
+    move-result-object v4
+    invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
+    move-result-object v4
     :tr_loop
     invoke-interface {v4}, Ljava/util/Iterator;->hasNext()Z
     move-result v5
@@ -3243,11 +3333,17 @@
     move-result v9
     if-nez v9, :tr_loop
     invoke-virtual {v7, v6}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
-    invoke-static {p0, v6, v8}, LControlMonkey;->execReplay(Ljava/util/ArrayList;Ljava/lang/String;Ljava/lang/String;)Z
+    invoke-static {p0, v6, v8}, LControlMonkey;->execReplay(Ljava/util/ArrayList;Ljava/lang/String;Ljava/lang/String;)I
     move-result v9
-    if-eqz v9, :tr_loop
+    const/4 v10, 0x1
+    if-ne v9, v10, :tr_not_exec
     const/4 v9, 0x1
     return v9
+    :tr_not_exec
+    const/4 v10, 0x2
+    if-ne v9, v10, :tr_loop
+    invoke-virtual {v7, v6}, Ljava/util/HashSet;->remove(Ljava/lang/Object;)Z
+    goto :tr_loop
     :tr_ret0
     const/4 v9, 0x0
     return v9
@@ -3356,7 +3452,8 @@
     move-result-object v3
     check-cast v3, Ljava/lang/String;
     const-string v4, "\\|"
-    invoke-virtual {v3, v4}, Ljava/lang/String;->split(Ljava/lang/String;)[Ljava/lang/String;
+    const/4 v5, 0x3
+    invoke-virtual {v3, v4, v5}, Ljava/lang/String;->split(Ljava/lang/String;I)[Ljava/lang/String;
     move-result-object v3
     array-length v4, v3
     const/4 v5, 0x3
@@ -3389,6 +3486,75 @@
     move-result-object v0
     const-string v1, "/data/local/tmp/ControlMonkey/transitions.txt"
     invoke-static {v1, v0}, LControlMonkey;->writeText(Ljava/lang/String;Ljava/lang/String;)V
+    return-void
+.end method
+
+
+.method private static sanitizeKey(Ljava/lang/String;)Ljava/lang/String;
+    .registers 8
+    if-eqz p0, :sk_null
+    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+    invoke-virtual {p0}, Ljava/lang/String;->length()I
+    move-result v1
+    const/4 v2, 0x0
+    :sk_loop
+    if-ge v2, v1, :sk_done
+    invoke-virtual {p0, v2}, Ljava/lang/String;->charAt(I)C
+    move-result v3
+    const/16 v4, 0x7c
+    if-eq v3, v4, :sk_rep
+    const/16 v4, 0x9
+    if-eq v3, v4, :sk_rep
+    const/16 v4, 0xa
+    if-eq v3, v4, :sk_rep
+    const/16 v4, 0xd
+    if-eq v3, v4, :sk_rep
+    invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(C)Ljava/lang/StringBuilder;
+    goto :sk_next
+    :sk_rep
+    const/16 v4, 0x5f
+    invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(C)Ljava/lang/StringBuilder;
+    :sk_next
+    add-int/lit8 v2, v2, 0x1
+    goto :sk_loop
+    :sk_done
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v0
+    return-object v0
+    :sk_null
+    const/4 v0, 0x0
+    return-object v0
+.end method
+
+.method private static validNodeTarget(Ljava/lang/String;)Z
+    .registers 4
+    if-eqz p0, :vt_no
+    const-string v0, "-"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :vt_no
+    const-string v0, "fb:rect"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :vt_no
+    const-string v0, "back"
+    invoke-virtual {p0, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :vt_no
+    const/4 v1, 0x1
+    return v1
+    :vt_no
+    const/4 v1, 0x0
+    return v1
+.end method
+
+.method private static clearPending()V
+    .registers 2
+    const/4 v0, 0x0
+    sput-object v0, LControlMonkey;->sPendingSrc:Ljava/lang/String;
+    sput-object v0, LControlMonkey;->sPendingKind:Ljava/lang/String;
+    sput-object v0, LControlMonkey;->sPendingTarget:Ljava/lang/String;
     return-void
 .end method
 
@@ -4052,6 +4218,7 @@
     const-string v0, "action=REWAKE (send REAR_GESTURE_KEY)"
     invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
     invoke-static {}, LControlMonkey;->tryWake()V
+    invoke-static {}, LControlMonkey;->clearPending()V
     :no_rewake
     const/4 v1, 0x5
     if-lt v13, v1, :no_hreset
@@ -4062,6 +4229,7 @@
     const-string v0, "action=HARD_RESET (force-stop camera + cancel touch)"
     invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
     invoke-static {}, LControlMonkey;->hardReset()V
+    invoke-static {}, LControlMonkey;->clearPending()V
     :no_hreset
     new-instance v0, Ljava/lang/StringBuilder;
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
