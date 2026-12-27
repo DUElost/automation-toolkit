@@ -49,6 +49,22 @@
 .field private static sKwClose:[Ljava/lang/String;
 .field private static sKwCancel:[Ljava/lang/String;
 .field private static sKwOk:[Ljava/lang/String;
+.field private static sPgSteps:[I
+.field private static sPgLastNew:[I
+.field private static sPgEnter:[I
+.field private static sPgDone:[I
+.field private static sPgUntried:[I
+.field private static sPageMode:I
+.field private static sSatEscapes:I
+.field private static sEscapes:I
+.field private static sAdapts:I
+.field private static sBaseVisit:I
+.field private static sBaseTried:I
+.field private static sBaseScrollPct:I
+.field private static sPrevVisitedSize:I
+.field private static sLastActPageId:I
+.field private static sLogPage:I
+.field private static sLogMode:I
 
 # ---------------------------------------------------------------- helpers
 
@@ -1170,6 +1186,9 @@
     if-lt v2, v4, :do_long_esc
     goto :do_gesture
     :do_back_esc
+    sget v6, LControlMonkey;->sEscapes:I
+    add-int/lit8 v6, v6, 0x1
+    sput v6, LControlMonkey;->sEscapes:I
     invoke-static {}, LControlMonkey;->backKey()Z
     move-result v5
     const-string v6, "BACK"
@@ -1184,6 +1203,9 @@
     if-nez v5, :esc_long_ok
     goto :do_gesture
     :esc_long_ok
+    sget v6, LControlMonkey;->sEscapes:I
+    add-int/lit8 v6, v6, 0x1
+    sput v6, LControlMonkey;->sEscapes:I
     invoke-static {v5}, LControlMonkey;->markElemTried(LNodeInfo;)V
     invoke-static {v5}, LControlMonkey;->markVisited(LNodeInfo;)V
     invoke-static {v5}, LControlMonkey;->longPressNode(LNodeInfo;)Z
@@ -2420,6 +2442,345 @@
     return-void
 .end method
 
+
+.method private static clampInt(III)I
+    .registers 4
+    if-ge p0, p1, :chk_hi
+    move v0, p1
+    return v0
+    :chk_hi
+    if-gt p0, p2, :use_hi
+    move v0, p0
+    return v0
+    :use_hi
+    move v0, p2
+    return v0
+.end method
+
+.method private static countUntried(Ljava/util/ArrayList;)I
+    .registers 8
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    const/4 v2, 0x0
+    :cu_loop
+    if-ge v2, v0, :cu_done
+    invoke-virtual {p0, v2}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v3
+    check-cast v3, LNodeInfo;
+    invoke-static {v3}, LControlMonkey;->isCandidate(LNodeInfo;)Z
+    move-result v4
+    if-eqz v4, :cu_next
+    invoke-static {v3}, LControlMonkey;->triedElem(LNodeInfo;)I
+    move-result v4
+    if-nez v4, :cu_next
+    add-int/lit8 v1, v1, 0x1
+    :cu_next
+    add-int/lit8 v2, v2, 0x1
+    goto :cu_loop
+    :cu_done
+    return v1
+.end method
+
+.method private static hasScrollable(Ljava/util/ArrayList;)Z
+    .registers 7
+    invoke-virtual {p0}, Ljava/util/ArrayList;->size()I
+    move-result v0
+    const/4 v1, 0x0
+    :hs_loop
+    if-ge v1, v0, :hs_no
+    invoke-virtual {p0, v1}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    move-result-object v2
+    check-cast v2, LNodeInfo;
+    iget-boolean v3, v2, LNodeInfo;->scrollable:Z
+    if-eqz v3, :hs_next
+    const/4 v4, 0x1
+    return v4
+    :hs_next
+    add-int/lit8 v1, v1, 0x1
+    goto :hs_loop
+    :hs_no
+    const/4 v4, 0x0
+    return v4
+.end method
+
+.method private static adaptThresholds()V
+    .registers 14
+    sget-boolean v0, LControlMonkey;->sUseFastbot:Z
+    if-eqz v0, :ret
+    sget v0, LControlMonkey;->sSamePageStreak:I
+    if-eqz v0, :do_adapt
+    sget v0, LControlMonkey;->sCurStep:I
+    const/16 v1, 0xa
+    rem-int/lit8 v0, v0, 0xa
+    if-eqz v0, :do_adapt
+    goto :ret
+    :do_adapt
+    sget v0, LControlMonkey;->sSatSteps:I
+    if-gtz v0, :ad_go
+    sget v0, LControlMonkey;->sPageBudget:I
+    if-gtz v0, :ad_go
+    goto :ret
+    :ad_go
+    sget v0, LControlMonkey;->sCurPageId:I
+    if-lez v0, :ret
+    const/16 v1, 0x100
+    if-ge v0, v1, :ret
+    sget v1, LControlMonkey;->sBaseVisit:I
+    sget v2, LControlMonkey;->sBaseTried:I
+    sget v3, LControlMonkey;->sBaseScrollPct:I
+    sget-object v4, LControlMonkey;->sPgSteps:[I
+    aget v5, v4, v0
+    sget-object v4, LControlMonkey;->sPgLastNew:[I
+    aget v6, v4, v0
+    const/4 v12, 0x0
+    if-eqz v6, :ad_use_enter
+    const/4 v12, 0x1
+    goto :ad_have_mark
+    :ad_use_enter
+    sget-object v4, LControlMonkey;->sPgEnter:[I
+    aget v6, v4, v0
+    :ad_have_mark
+    sget v7, LControlMonkey;->sCurStep:I
+    add-int/lit8 v7, v7, 0x1
+    sub-int v8, v7, v6
+    sget v13, LControlMonkey;->sSatSteps:I
+    if-gtz v13, :ad_half_calc
+    const/16 v13, 0xa
+    goto :ad_half_ready
+    :ad_half_calc
+    div-int/lit8 v13, v13, 0x2
+    :ad_half_ready
+    sget-object v4, LControlMonkey;->sPgUntried:[I
+    aget v9, v4, v0
+    const/4 v10, 0x5
+    if-lt v5, v10, :chk_tight
+    if-eqz v12, :chk_tight
+    if-ge v8, v13, :chk_tight
+    if-lez v1, :skip_rv
+    add-int/lit8 v1, v1, 0x1
+    const/4 v10, 0x2
+    const/16 v11, 0x8
+    invoke-static {v1, v10, v11}, LControlMonkey;->clampInt(III)I
+    move-result v1
+    :skip_rv
+    if-lez v3, :apply
+    add-int/lit8 v3, v3, -0xa
+    const/4 v10, 0x0
+    const/16 v11, 0x46
+    invoke-static {v3, v10, v11}, LControlMonkey;->clampInt(III)I
+    move-result v3
+    goto :apply
+    :chk_tight
+    sget v10, LControlMonkey;->sSatSteps:I
+    if-lez v10, :apply
+    if-lt v8, v13, :apply
+    if-lez v9, :apply
+    if-lez v1, :skip_tv
+    add-int/lit8 v1, v1, -0x1
+    const/4 v10, 0x1
+    const/16 v11, 0x8
+    invoke-static {v1, v10, v11}, LControlMonkey;->clampInt(III)I
+    move-result v1
+    :skip_tv
+    if-lez v2, :skip_tt
+    add-int/lit8 v2, v2, -0x1
+    const/4 v10, 0x1
+    const/4 v11, 0x4
+    invoke-static {v2, v10, v11}, LControlMonkey;->clampInt(III)I
+    move-result v2
+    :skip_tt
+    if-lez v3, :apply
+    add-int/lit8 v3, v3, 0x14
+    const/4 v10, 0x0
+    const/16 v11, 0x46
+    invoke-static {v3, v10, v11}, LControlMonkey;->clampInt(III)I
+    move-result v3
+    :apply
+    const/4 v10, 0x0
+    sget v11, LControlMonkey;->sThrVisit:I
+    if-eq v1, v11, :chk_tried_upd
+    sput v1, LControlMonkey;->sThrVisit:I
+    const/4 v10, 0x1
+    :chk_tried_upd
+    sget v11, LControlMonkey;->sThrTried:I
+    if-eq v2, v11, :chk_scroll_upd
+    sput v2, LControlMonkey;->sThrTried:I
+    const/4 v10, 0x1
+    :chk_scroll_upd
+    sget v11, LControlMonkey;->sThrScrollPct:I
+    if-eq v3, v11, :chk_changed
+    sput v3, LControlMonkey;->sThrScrollPct:I
+    const/4 v10, 0x1
+    :chk_changed
+    if-eqz v10, :ret
+    sget v11, LControlMonkey;->sAdapts:I
+    add-int/lit8 v11, v11, 0x1
+    sput v11, LControlMonkey;->sAdapts:I
+    new-instance v10, Ljava/lang/StringBuilder;
+    invoke-direct {v10}, Ljava/lang/StringBuilder;-><init>()V
+    const-string v11, "[ControlMonkey] ADAPT page="
+    invoke-virtual {v10, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v10, v0}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v11, " visit="
+    invoke-virtual {v10, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v10, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v11, " tried="
+    invoke-virtual {v10, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v10, v2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v11, " scroll="
+    invoke-virtual {v10, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v10, v3}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    invoke-virtual {v10}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v11
+    invoke-static {v11}, LControlMonkey;->p(Ljava/lang/String;)V
+    :ret
+    return-void
+.end method
+
+.method private static updatePageStats(Ljava/util/ArrayList;)V
+    .registers 14
+    sget v0, LControlMonkey;->sCurPageId:I
+    if-lez v0, :pg_ret
+    const/16 v1, 0x100
+    if-ge v0, v1, :pg_ret
+    sget-object v1, LControlMonkey;->sVisited:Ljava/util/HashMap;
+    invoke-virtual {v1}, Ljava/util/HashMap;->size()I
+    move-result v1
+    sget v2, LControlMonkey;->sPrevVisitedSize:I
+    if-le v1, v2, :no_vis_novel
+    sget v3, LControlMonkey;->sLastActPageId:I
+    if-lez v3, :upd_vis_size
+    const/16 v4, 0x100
+    if-ge v3, v4, :upd_vis_size
+    sget-object v5, LControlMonkey;->sPgLastNew:[I
+    sget v6, LControlMonkey;->sCurStep:I
+    add-int/lit8 v6, v6, 0x1
+    aput v6, v5, v3
+    sget-object v5, LControlMonkey;->sPgDone:[I
+    const/4 v6, 0x0
+    aput v6, v5, v3
+    :upd_vis_size
+    sput v1, LControlMonkey;->sPrevVisitedSize:I
+    :no_vis_novel
+    sget v2, LControlMonkey;->sSamePageStreak:I
+    if-nez v2, :no_page_change
+    sget-object v5, LControlMonkey;->sPgSteps:[I
+    const/4 v6, 0x0
+    aput v6, v5, v0
+    sget-object v5, LControlMonkey;->sPgEnter:[I
+    sget v6, LControlMonkey;->sCurStep:I
+    add-int/lit8 v6, v6, 0x1
+    aput v6, v5, v0
+    sget-object v5, LControlMonkey;->sPgLastNew:[I
+    const/4 v6, 0x0
+    aput v6, v5, v0
+    :no_page_change
+    sget-object v9, LControlMonkey;->sPgSteps:[I
+    aget v7, v9, v0
+    add-int/lit8 v7, v7, 0x1
+    aput v7, v9, v0
+    invoke-static {p0}, LControlMonkey;->countUntried(Ljava/util/ArrayList;)I
+    move-result v10
+    sget-object v9, LControlMonkey;->sPgUntried:[I
+    aput v10, v9, v0
+    sget-object v5, LControlMonkey;->sPgLastNew:[I
+    aget v7, v5, v0
+    if-eqz v7, :pg_use_enter
+    goto :pg_have_mark
+    :pg_use_enter
+    sget-object v5, LControlMonkey;->sPgEnter:[I
+    aget v7, v5, v0
+    :pg_have_mark
+    sget v6, LControlMonkey;->sCurStep:I
+    add-int/lit8 v6, v6, 0x1
+    sub-int v11, v6, v7
+    sget v7, LControlMonkey;->sPageBudget:I
+    if-lez v7, :calc_budget
+    sget-object v9, LControlMonkey;->sPgDone:[I
+    aget v12, v9, v0
+    if-eqz v12, :calc_budget
+    div-int/lit8 v7, v7, 0x4
+    const/4 v12, 0x4
+    if-ge v7, v12, :calc_budget
+    move v7, v12
+    :calc_budget
+    const/4 v12, 0x0
+    sget v8, LControlMonkey;->sSatSteps:I
+    if-gtz v8, :sched_proceed
+    sget v8, LControlMonkey;->sPageBudget:I
+    if-gtz v8, :sched_proceed
+    goto :mode_ready
+    :sched_proceed
+    if-lez v7, :cg_untried
+    sget-object v9, LControlMonkey;->sPgSteps:[I
+    aget v8, v9, v0
+    if-lt v8, v7, :cg_untried
+    goto :set_escape
+    :cg_untried
+    if-gtz v10, :mode_ready
+    invoke-static {p0}, LControlMonkey;->hasScrollable(Ljava/util/ArrayList;)Z
+    move-result v8
+    if-eqz v8, :cg_scroll
+    const/4 v12, 0x1
+    goto :mode_ready
+    :cg_scroll
+    sget v8, LControlMonkey;->sSatSteps:I
+    if-lez v8, :mode_ready
+    if-lt v11, v8, :mode_ready
+    goto :set_escape
+    :set_escape
+    const/4 v12, 0x2
+    :mode_ready
+    sput v12, LControlMonkey;->sPageMode:I
+    const/4 v8, 0x2
+    if-ne v12, v8, :not_escape
+    sget-object v9, LControlMonkey;->sPgDone:[I
+    const/4 v8, 0x1
+    aput v8, v9, v0
+    sget v8, LControlMonkey;->sSatEscapes:I
+    add-int/lit8 v8, v8, 0x1
+    sput v8, LControlMonkey;->sSatEscapes:I
+    :not_escape
+    sput v0, LControlMonkey;->sLastActPageId:I
+    sget v8, LControlMonkey;->sLogPage:I
+    if-ne v0, v8, :do_log
+    sget v8, LControlMonkey;->sLogMode:I
+    if-eq v12, v8, :skip_log
+    :do_log
+    sput v0, LControlMonkey;->sLogPage:I
+    sput v12, LControlMonkey;->sLogMode:I
+    new-instance v4, Ljava/lang/StringBuilder;
+    invoke-direct {v4}, Ljava/lang/StringBuilder;-><init>()V
+    const-string v5, "[ControlMonkey] PAGE page="
+    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v5, " mode="
+    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v4, v12}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v5, " steps="
+    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget-object v5, LControlMonkey;->sPgSteps:[I
+    aget v5, v5, v0
+    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v5, " untried="
+    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v4, v10}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v5, " stale="
+    invoke-virtual {v4, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v4, v11}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    invoke-virtual {v4}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v5
+    invoke-static {v5}, LControlMonkey;->p(Ljava/lang/String;)V
+    :skip_log
+    invoke-static {}, LControlMonkey;->adaptThresholds()V
+    return-void
+    :pg_ret
+    const/4 v1, 0x0
+    sput v1, LControlMonkey;->sPageMode:I
+    return-void
+.end method
+
 .method private static writeSummaryJson()V
     .registers 6
     new-instance v0, Ljava/lang/StringBuilder;
@@ -2483,6 +2844,18 @@
     sget-object v1, LControlMonkey;->sDlgSeen:Ljava/util/HashSet;
     invoke-virtual {v1}, Ljava/util/HashSet;->size()I
     move-result v1
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"satEscapes\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sSatEscapes:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"escapes\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sEscapes:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    const-string v1, ",\"adapts\":"
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sAdapts:I
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
     const-string v1, ",\"thresholds\":{\"visit\":"
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
@@ -2894,6 +3267,12 @@
     move-result v0
     sput v0, LControlMonkey;->sPageBudget:I
     :a11
+    sget v0, LControlMonkey;->sThrVisit:I
+    sput v0, LControlMonkey;->sBaseVisit:I
+    sget v0, LControlMonkey;->sThrTried:I
+    sput v0, LControlMonkey;->sBaseTried:I
+    sget v0, LControlMonkey;->sThrScrollPct:I
+    sput v0, LControlMonkey;->sBaseScrollPct:I
     sget-wide v4, LControlMonkey;->sSeed:J
     const-wide/16 v6, 0x0
     cmp-long v0, v4, v6
@@ -2927,6 +3306,17 @@
     const-string v0, ""
     sput-object v0, LControlMonkey;->sRootPkg:Ljava/lang/String;
     invoke-static {}, LControlMonkey;->initDlgKeywords()V
+    const/16 v0, 0x100
+    new-array v1, v0, [I
+    sput-object v1, LControlMonkey;->sPgSteps:[I
+    new-array v1, v0, [I
+    sput-object v1, LControlMonkey;->sPgLastNew:[I
+    new-array v1, v0, [I
+    sput-object v1, LControlMonkey;->sPgEnter:[I
+    new-array v1, v0, [I
+    sput-object v1, LControlMonkey;->sPgDone:[I
+    new-array v1, v0, [I
+    sput-object v1, LControlMonkey;->sPgUntried:[I
     const/4 v0, 0x0
     sput-object v0, LControlMonkey;->sLastPage:Ljava/lang/String;
     sput v0, LControlMonkey;->sSamePageStreak:I
@@ -2938,6 +3328,14 @@
     sput v0, LControlMonkey;->sDlgCount:I
     sput v0, LControlMonkey;->sDialogs:I
     sput v0, LControlMonkey;->sDlgLogN:I
+    sput v0, LControlMonkey;->sPageMode:I
+    sput v0, LControlMonkey;->sSatEscapes:I
+    sput v0, LControlMonkey;->sEscapes:I
+    sput v0, LControlMonkey;->sAdapts:I
+    sput v0, LControlMonkey;->sPrevVisitedSize:I
+    sput v0, LControlMonkey;->sLastActPageId:I
+    sput v0, LControlMonkey;->sLogPage:I
+    sput v0, LControlMonkey;->sLogMode:I
     const-string v0, "[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth decider clickVisit clickTried scrollGatePct satSteps pageBudget]"
     invoke-static {v0}, LControlMonkey;->p(Ljava/lang/String;)V
     invoke-static {}, LControlMonkey;->connect()V
@@ -3059,13 +3457,23 @@
     if-ge v1, v2, :dlg_popup
     goto :normal_choose
     :dlg_popup
+    const/4 v1, 0x0
+    sput v1, LControlMonkey;->sPageMode:I
     invoke-static {v4, v5, v0}, LControlMonkey;->popupAct(Landroid/view/accessibility/AccessibilityNodeInfo;Ljava/util/ArrayList;I)V
+    sget-object v1, LControlMonkey;->sVisited:Ljava/util/HashMap;
+    invoke-virtual {v1}, Ljava/util/HashMap;->size()I
+    move-result v1
+    sput v1, LControlMonkey;->sPrevVisitedSize:I
     goto :heur_skip
     :no_dlg
     const/4 v1, 0x0
     sput-object v1, LControlMonkey;->sDlgSig:Ljava/lang/String;
     sput v1, LControlMonkey;->sDlgCount:I
     :normal_choose
+    invoke-static {v5}, LControlMonkey;->updatePageStats(Ljava/util/ArrayList;)V
+    sget v1, LControlMonkey;->sPageMode:I
+    const/4 v2, 0x2
+    if-eq v1, v2, :sched_escape
     const/4 v1, 0x0
     sget-boolean v2, LControlMonkey;->sUseFastbot:Z
     if-eqz v2, :fb_done
@@ -3073,6 +3481,11 @@
     move-result v1
     :fb_done
     if-nez v1, :heur_skip
+    invoke-static {v5}, LControlMonkey;->chooseAndAct(Ljava/util/ArrayList;)V
+    goto :heur_skip
+    :sched_escape
+    const/4 v1, 0x6
+    sput v1, LControlMonkey;->sSamePageStreak:I
     invoke-static {v5}, LControlMonkey;->chooseAndAct(Ljava/util/ArrayList;)V
     :heur_skip
     sget-object v8, LControlMonkey;->sLastLabel:Ljava/lang/String;
@@ -3115,6 +3528,10 @@
     const-string v1, " target="
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     invoke-virtual {v0, v9}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v1, " mode="
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    sget v1, LControlMonkey;->sPageMode:I
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
     move-result-object v1
     invoke-static {v1}, LControlMonkey;->p(Ljava/lang/String;)V
