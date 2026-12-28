@@ -49,7 +49,8 @@ final class Config {
                     value = body.substring(eq + 1);
                 } else {
                     key = body;
-                    if (i + 1 >= args.length) {
+                    if (i + 1 >= args.length
+                            || (args[i + 1] != null && args[i + 1].startsWith("--"))) {
                         throw new IllegalArgumentException("missing value for --" + key);
                     }
                     value = args[++i];
@@ -68,7 +69,21 @@ final class Config {
         return cfg;
     }
 
+    private static boolean parseDecider(String value) {
+        if ("heuristic".equals(value)) {
+            return false;
+        }
+        if ("fastbot".equals(value)) {
+            return true;
+        }
+        throw new IllegalArgumentException("invalid decider value: " + value + " (expected heuristic|fastbot)");
+    }
+
     private void applyPositional(List<String> p) {
+        if (p.size() > POSITIONAL_COUNT) {
+            throw new IllegalArgumentException("too many positional arguments: " + p.size()
+                    + " (max " + POSITIONAL_COUNT + ")");
+        }
         if (p.size() > 0) {
             steps = Integer.parseInt(p.get(0));
         }
@@ -88,7 +103,7 @@ final class Config {
             depth = Integer.parseInt(p.get(5));
         }
         if (p.size() > 6) {
-            useFastbot = "fastbot".equals(p.get(6));
+            useFastbot = parseDecider(p.get(6));
         }
         if (p.size() > 7) {
             clickVisit = Integer.parseInt(p.get(7));
@@ -127,7 +142,7 @@ final class Config {
         } else if (key.equals("depth")) {
             depth = Integer.parseInt(value);
         } else if (key.equals("decider")) {
-            useFastbot = "fastbot".equals(value);
+            useFastbot = parseDecider(value);
         } else if (key.equals("click-visit")) {
             clickVisit = Integer.parseInt(value);
         } else if (key.equals("click-tried")) {

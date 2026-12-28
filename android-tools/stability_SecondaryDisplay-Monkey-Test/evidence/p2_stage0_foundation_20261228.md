@@ -1,7 +1,7 @@
 # ControlMonkey P2 阶段 0 验证：Java 源码 + javac/d8 + 入库单测 + 命名参数（2026-12-28）
 
 - 设备：`MLY-LX2`（Android 16 / API 36，root），副屏 logical display id = 2（296x240）
-- 引擎：`bin/ControlMonkey.dex` 46,972 B，md5 `0d902356561e7af18dec7bb767205944`（Java 源码经 `javac -source 8 -target 8` + `d8 --min-api 26` 构建）
+- 引擎：`bin/ControlMonkey.dex` 47,552 B，md5 `3d04f7ab4b87ce6e4525ef988eeaba63`（Java 源码经 `javac -source 8 -target 8` + `d8 --min-api 26` 构建；含 PR #63 复核 P2 修复）
 - 行为基线：`main@b24cee0`（原 smali dex 31,888 B，md5 `aef9bb95e3c46e5d424cc59aa0d26f49`）
 - 依据：Issue #62 规划者裁决 **路线 A**（先完成工程复利底座，再做精简版 P2）；本文件只记录阶段 0，未改变 P2-M1/M2 行为。
 
@@ -37,15 +37,15 @@
 
 ### 单测入库（`tests/java/controlmonkey/`）
 
-- `SelfTestCore.java`：纯逻辑断言（212 checks），覆盖 `Util`（norm/esc/clamp/sanitize/kind/dialogType）、`Bounds`/`NodeOps`
+- `SelfTestCore.java`：纯逻辑断言（215 checks），覆盖 `Util`（norm/esc/clamp/sanitize/kind/dialogType）、`Bounds`/`NodeOps`
   （候选/权重/点击门控/目标键/`findNodeAt` 小面积优先/`findNodeByKey` R:D:C + isCandidate/文本匹配/未试计数/scrollGate）、
   `Pages`（beginPage/稳定键/updatePageStats 模式与切页重置/adaptThresholds 高产与停滞及夹紧/setPendingAction/recordTransition 上限与更新）、
   `Dialogs`（关键词/检测/登记/JSON）、`Config`（默认/14 位置参数/命名参数/错误分支）、`Artifacts`（summary JSON 与读写文本）。
-- `HostTests.java`：宿主 JVM 入口，不依赖 Android SDK：`./tools/run_tests.sh host` → `HOST_TESTS_OK checks=212`。
+- `HostTests.java`：宿主 JVM 入口，不依赖 Android SDK：`./tools/run_tests.sh host` → `HOST_TESTS_OK checks=215`。
 - `DeviceSelfTest.java`：设备端入口（`app_process`，与 `ControlMonkey.dex` 同 classloader），在 `SelfTestCore` 上追加
   transitions/summary/dialogs/page XML 文件 I/O、`Platform.isDisplay2On()`、`A11yTree.connect()+getRoot2()+collectNodes`
   以及无注入的 `Replay.tryReplay` 规则（无触发/未聚焦 BACK 暂缓、缺失节点保留 tried、同页边跳过并旋转 tried、每页连续上限）：
-  `./tools/run_tests.sh device` → `DEVICE_TESTS_OK checks=226`（`SELF_TEST_CORE_OK 212`、`DEVICE_TREE_NODES=13 WINS=1`）。
+  `./tools/run_tests.sh device` → `DEVICE_TESTS_OK checks=231`（`SELF_TEST_CORE_OK 215`、`DEVICE_TREE_NODES=13 WINS=1`）。
   `./tools/run_tests.sh all` 实测通过。
 
 ### 命名参数契约
@@ -63,7 +63,7 @@
 ### 旧/新 dex 同状态同 seed 逐步对照
 
 - 条件：同一设备、清相机/BACK 后相同初始副屏页、`seed=555 throttle=500 gesture=20 depth=12 heuristic`、位置参数直跑 20 步。
-- 结果：旧 dex（`aef9bb95…`）与新 dex（`0d902356…`）完整输出日志 **0 行差异**（逐字节一致，含 `[ControlMonkey] PAGE/ADAPT`、
+- 结果：旧 dex（`aef9bb95…`）与新 dex（`0d902356…`，`816d3c9`；P2 修复后重建为 `3d04f7ab…`）完整输出日志 **0 行差异**（逐字节一致，含 `[ControlMonkey] PAGE/ADAPT`、
   每步 `action/ok/nodes/unique/target/mode`、SUMMARY、PAGES、元素清单）；两份日志 sha256 均为
   `266f3675bc2239299d964ed220fa8ed13a8f30be90f4d0b6bade01b8c50b4d89`，完整日志见 `evidence/stage0_equiv_seed555.txt`。
 - 冒烟：
@@ -118,10 +118,26 @@
   `rear_display_sleep_timeout_sec=0`。（11:32 的 1 条 crash 为旧 smali dex 直跑命名参数时旧解析器 `parseInt("--steps=25")` 失败，属于旧二进制预期行为，
   不参与本轮回归。）
 
+## PR #63 复核 P2 修复（第二轮）
+
+- **P2-1 测试产物隔离**：`Artifacts` 基础目录改为包级可变 `sBaseDir`（默认仍 `/data/local/tmp/ControlMonkey`）；
+  `DeviceSelfTest` 在 `/data/local/tmp/ControlMonkeyTest` 运行产物 I/O 测试并在 `finally` 递归清理、恢复默认目录；
+  `SelfTestCore` 临时文件改用 `java.io.tmpdir`。实测跑完 `run_tests.sh device` 后正式目录 sentinel 保持不变、测试目录不存在。
+- **P2-2 `run_tests.sh device` 不覆写 `bin/ControlMonkey.dex`**：改为将 `build/device_main_classes` 直接经 d8 输出到
+  `build/device_main_dex/classes.dex` 推送；实测 device 测试前后 `bin/ControlMonkey.dex` md5 不变（`3d04f7ab…`）。
+- **P2-3 `Config` 校验**：`--decider` 仅允许 `heuristic|fastbot`（位置与命名参数一致校验）；拒绝 >14 位置参数；
+  空格取值拒绝以 `--` 开头的 token。设备端直跑验证：`--decider=fastbott` 输出 `invalid decider value` 且退出码 2；
+  `--steps --depth=7` 输出 `missing value for --steps`；新增 3 项单测（212→215 checks）。
+- **P2-4 工具链/CI**：`tools/toolchain.sh` 增补 `$HOME/Library/Android/sdk` 发现路径；新增
+  `.github/workflows/stability-secondary-display-monkey.yml`（PR/push 路径过滤，JDK 17，`bash -n` + `./tools/run_tests.sh host`）。
+- 修复后重建 `bin/ControlMonkey.dex`（47,552 B，md5 `3d04f7ab4b87ce6e4525ef988eeaba63`）；host 215 checks / device 231 checks 通过；
+  15 步 heuristic 命名参数冒烟 `steps=15 ok=15 fail=0 empty=0 uniqueNodes=10 pages=3`；等价性与 4×500×2 A/B 结论沿用前面
+  `816d3c9` 验证（P2 修复只涉及参数校验与测试目录/构建脚本，不改变有效参数路径行为）。
+
 ## 结论
 
 1. ControlMonkey/NodeInfo 已从 4,510 行手写 Smali 迁至模块化 Java 源码并经 `javac+d8` 可复现构建；隐藏 API 集中反射桥、
    Fastbot 通过反射适配（无工件入库）；`tools/build_dex.sh` / `tools/toolchain.sh` / `tools/run_tests.sh` 可用。
-2. 单测已入库：宿主 JVM 212 checks、设备端 226 checks 全绿；`--key=value` 命名参数在引擎与脚本均生效，14 位置参数保持兼容。
+2. 单测已入库：宿主 JVM 215 checks、设备端 231 checks 全绿；`--key=value` 命名参数在引擎与脚本均生效，14 位置参数保持兼容。
 3. 旧/新 dex 同 seed 20 步日志逐字节一致；4×500×2 回归 A/B 无覆盖/稳定性回归（并集 19/19，`fail` 0/2 瞬态，`rewakes/hardResets` 0），
    阶段 0 验收通过；后续阶段 1 按 Issue #62 精简版 P2-M1（动态比率 `--replay=auto`）与 P2-M2（空窗口观测/安全滑动重试/硬复位 E2E）实施。

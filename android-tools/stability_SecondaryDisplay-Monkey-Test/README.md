@@ -416,20 +416,21 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ### P2 阶段 0 工程复利底座（2026-12-28）：Java 源码 + javac/d8 + 入库单测 + 命名参数
 
-- 引擎：`bin/ControlMonkey.dex` 46,972 B，md5 `0d902356561e7af18dec7bb767205944`（由 `src/java/` 经 `javac -source 8 -target 8` + `d8` 构建）。
+- 引擎：`bin/ControlMonkey.dex` 47,552 B，md5 `3d04f7ab4b87ce6e4525ef988eeaba63`（由 `src/java/` 经 `javac -source 8 -target 8` + `d8` 构建）。
 - 源码拆分（`src/java/controlmonkey/`）：`Engine`（主循环/入口）、`Config`（命名+位置参数解析）、`State`、`NodeInfo`/`Bounds`、
   `Util`、`NodeOps`、`Pages`（页面/调度/阈值/转移）、`Replay`、`Dialogs`、`Actions`、`A11yTree`、`Input`、
   `Platform`（隐藏 API 反射桥，集中 `UiAutomation`/`InputManagerGlobal`/`DisplayManagerGlobal`/隐藏事件构造）、`Fastbot`（反射适配，仓库不含 Fastbot API/工件）、`Artifacts`；
   默认包 `ControlMonkey` 仅保留兼容 `app_process /system/bin ControlMonkey` 的入口。
 - 构建：`tools/build_dex.sh control`（`tools/toolchain.sh` 自动发现 JDK/d8/android.jar，支持 `JAVAC/JAVA/D8/ANDROID_JAR/ANDROID_HOME` 覆盖）；
   `RearWake`/`A11yProbe2` 仍用 smali 构建；原 `src/ControlMonkey.smali`、`src/NodeInfo.smali` 已移除。
-- 单测入库：`tools/run_tests.sh host`（纯逻辑 `SelfTestCore`，212 checks 通过，无需 Android SDK）、
-  `tools/run_tests.sh device`（`tests/java/controlmonkey/DeviceSelfTest.java`：纯逻辑 + 隐藏 API 桥 + 产物 I/O，226 checks 通过）。
+- 单测入库：`tools/run_tests.sh host`（纯逻辑 `SelfTestCore`，215 checks 通过，无需 Android SDK）、
+  `tools/run_tests.sh device`（`tests/java/controlmonkey/DeviceSelfTest.java`：纯逻辑 + 隐藏 API 桥 + 产物 I/O（临时目录 + 清理），231 checks 通过）。
 - 命名参数契约：`--steps --throttle-ms --gesture-pct --seed --runtime-min --depth --decider --click-visit --click-tried
   --scroll-gate-pct --sat-steps --page-budget --replay=off|legacy|auto --replay-load=0|1 --empty-retry=N`；
   仅保留原 14 个位置参数向后兼容；脚本内部已改用命名参数调用引擎。`--replay=auto` 与 `--empty-retry` 为阶段 1 预留（阶段 0 分别等同 legacy/忽略）。
-- 等价性：与 `main@b24cee0`（smali dex 31,888 B md5 `aef9bb95…`）在相同 seed=555、20 步 heuristic 直接运行下完整日志 **0 差异**（逐字节一致，含 PAGE/步骤/SUMMARY/PAGES/elements）；
+- 等价性：与 `main@b24cee0`（smali dex 31,888 B md5 `aef9bb95…`）在相同 seed=555、20 步 heuristic 直接运行下完整日志 **0 差异**（逐字节一致，含 PAGE/步骤/SUMMARY/PAGES/elements；在 `816d3c9` 验证）；
   fastbot 25 步冒烟通过（含 `FB_CLICK/FB_SCROLL_*` 经反射适配正常）。
+- PR #63 复核 P2 修复：`DeviceSelfTest` 改用独立临时产物目录 `/data/local/tmp/ControlMonkeyTest` 并在 `finally` 清理（不污染 `--replay-load=1` 正式产物），`SelfTestCore` 临时文件改用 `java.io.tmpdir`；`tools/run_tests.sh device` 直接 d8 测试用主 dex 到 `build/` 推送，不再覆写版本控制的 `bin/ControlMonkey.dex`；`Config` 校验 `--decider=heuristic|fastbot`、拒绝 >14 位置参数及以 `--` 开头的空格取值；`toolchain.sh` 增加 macOS SDK 路径并新增 GitHub Actions host 单测 CI（`.github/workflows/stability-secondary-display-monkey.yml`）。
 - 4×500×2 回归 A/B（2026-12-28 11:36–12:17，默认 `replay=1/legacy`）：heuristic `1967 ok + 33 empty`、`fail=0`，
   unique 18/19/18/18（均值 18.25）/并集 19，pages 7/8/8/6（均值 7.25）/标签并集 8，replays 107；
   fastbot `1929 ok + 69 empty + 2 fail`（瞬态 FB_SCROLL），unique 全 19（均值 19.0）/并集 19，pages 10/9/11/10（均值 10.0）/标签并集 8，replays 149；

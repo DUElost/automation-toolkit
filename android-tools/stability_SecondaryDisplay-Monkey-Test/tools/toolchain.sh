@@ -26,7 +26,7 @@ _find_d8() {
   if [ -n "${D8:-}" ]; then printf '%s\n' "$D8"; return 0; fi
   if command -v d8 >/dev/null 2>&1; then command -v d8; return 0; fi
   local base cand
-  for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/ai-coding-build/sdk" "$HOME/Android/Sdk"; do
+  for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/ai-coding-build/sdk" "$HOME/Android/Sdk" "$HOME/Library/Android/sdk"; do
     if [ -n "$base" ] && [ -d "$base/build-tools" ]; then
       cand=$(find "$base/build-tools" -maxdepth 2 -type f -name d8 2>/dev/null | sort -V | tail -1)
       if [ -n "$cand" ]; then printf '%s\n' "$cand"; return 0; fi
@@ -38,7 +38,7 @@ _find_d8() {
 _find_android_jar() {
   if [ -n "${ANDROID_JAR:-}" ]; then printf '%s\n' "$ANDROID_JAR"; return 0; fi
   local base cand
-  for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/ai-coding-build/sdk" "$HOME/Android/Sdk"; do
+  for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/ai-coding-build/sdk" "$HOME/Android/Sdk" "$HOME/Library/Android/sdk"; do
     if [ -n "$base" ] && [ -d "$base/platforms" ]; then
       cand=$(find "$base/platforms" -maxdepth 2 -type f -name android.jar 2>/dev/null | sort -V | tail -1)
       if [ -n "$cand" ]; then printf '%s\n' "$cand"; return 0; fi

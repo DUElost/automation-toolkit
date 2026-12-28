@@ -12,10 +12,24 @@ import static controlmonkey.Util.p;
 
 /** File artifacts: pages XML, transitions TSV, dialogs.json and summary.json. */
 final class Artifacts {
-    static final String BASE = "/data/local/tmp/ControlMonkey";
-    static final String TRANSITIONS_PATH = BASE + "/transitions.txt";
-    static final String SUMMARY_PATH = BASE + "/summary.json";
-    static final String DIALOGS_PATH = BASE + "/dialogs.json";
+    /** Official output directory; tests override it to a temporary directory and restore it. */
+    static String sBaseDir = "/data/local/tmp/ControlMonkey";
+
+    static String baseDir() {
+        return sBaseDir;
+    }
+
+    static String transitionsPath() {
+        return sBaseDir + "/transitions.txt";
+    }
+
+    static String summaryPath() {
+        return sBaseDir + "/summary.json";
+    }
+
+    static String dialogsPath() {
+        return sBaseDir + "/dialogs.json";
+    }
 
     private Artifacts() {
     }
@@ -36,7 +50,7 @@ final class Artifacts {
     }
 
     static void savePageXml(int pageId, String xml) {
-        writeText(BASE + "/pages/page-" + pageId + ".xml", xml);
+        writeText(baseDir() + "/pages/page-" + pageId + ".xml", xml);
     }
 
     static String readText(String path) {
@@ -53,7 +67,7 @@ final class Artifacts {
     }
 
     static void loadTransitions() {
-        String text = readText(TRANSITIONS_PATH);
+        String text = readText(transitionsPath());
         if (text == null) {
             return;
         }
@@ -90,15 +104,15 @@ final class Artifacts {
                         .append(parts[2]).append('\t').append(entry.getValue()).append('\n');
             }
         }
-        writeText(TRANSITIONS_PATH, sb.toString());
+        writeText(transitionsPath(), sb.toString());
     }
 
     static void writeDialogsJson() {
-        writeText(DIALOGS_PATH, "[" + sDlgLog.toString() + "]");
+        writeText(dialogsPath(), "[" + sDlgLog.toString() + "]");
     }
 
     static void writeSummaryJson() {
-        writeText(SUMMARY_PATH, buildSummaryJson());
+        writeText(summaryPath(), buildSummaryJson());
     }
 
     static String buildSummaryJson() {

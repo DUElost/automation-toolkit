@@ -58,18 +58,20 @@ run_device() {
   serial="$(find_serial || true)"
   if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
   local main_out="$ROOT/build/device_main_classes"
+  local main_dex="$ROOT/build/device_main_dex"
   local test_out="$ROOT/build/device_test_classes"
   local test_dex="$ROOT/build/device_test_dex"
-  rm -rf "$main_out" "$test_out" "$test_dex"
-  mkdir -p "$main_out" "$test_out" "$test_dex"
+  rm -rf "$main_out" "$main_dex" "$test_out" "$test_dex"
+  mkdir -p "$main_out" "$main_dex" "$test_out" "$test_dex"
   # shellcheck disable=SC2046
   "$JAVAC" -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -d "$main_out" $(find "$ROOT/src/java" -name '*.java' | sort)
+  # shellcheck disable=SC2046
+  "$D8" --min-api 26 --lib "$ANDROID_JAR" --output "$main_dex" $(find "$main_out" -name '*.class' | sort)
   "$JAVAC" -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -classpath "$main_out" -d "$test_out" \
     tests/java/controlmonkey/SelfTestCore.java tests/java/controlmonkey/DeviceSelfTest.java
   # shellcheck disable=SC2046
   "$D8" --min-api 26 --lib "$ANDROID_JAR" --output "$test_dex" $(find "$test_out" -name '*.class' | sort)
-  bash "$ROOT/tools/build_dex.sh" control
-  adb -s "$serial" push "$ROOT/bin/ControlMonkey.dex" /data/local/tmp/ControlMonkey.dex >/dev/null
+  adb -s "$serial" push "$main_dex/classes.dex" /data/local/tmp/ControlMonkey.dex >/dev/null
   adb -s "$serial" push "$test_dex/classes.dex" /data/local/tmp/ControlMonkeyTests.dex >/dev/null
   local rc=0
   adb -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest" || rc=$?

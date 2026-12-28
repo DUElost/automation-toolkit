@@ -2,6 +2,7 @@ package controlmonkey;
 
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.io.File;
 import java.util.ArrayList;
 
 import static controlmonkey.State.*;
@@ -11,30 +12,55 @@ public final class DeviceSelfTest {
     private DeviceSelfTest() {
     }
 
+    private static void deleteTree(File f) {
+        if (f == null) {
+            return;
+        }
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                deleteTree(c);
+            }
+        }
+        f.delete();
+    }
+
     public static void main(String[] args) {
         SelfTestCore.run();
         System.out.println("SELF_TEST_CORE_OK checks=" + SelfTestCore.passed);
 
-        SelfTestCore.reset();
-        sTrans.put("A|TAP|D:x", "B");
-        Artifacts.writeTransitions();
-        String tsv = Artifacts.readText(Artifacts.TRANSITIONS_PATH);
-        SelfTestCore.check(tsv != null && tsv.startsWith("A\tTAP\tD:x\tB"), "device transitions write");
-        sTrans.clear();
-        Artifacts.loadTransitions();
-        SelfTestCore.eq("B", sTrans.get("A|TAP|D:x"), "device transitions load");
+        String officialBase = Artifacts.baseDir();
+        String testBase = "/data/local/tmp/ControlMonkeyTest";
+        File testDir = new File(testBase);
+        deleteTree(testDir);
+        Artifacts.sBaseDir = testBase;
+        try {
+            SelfTestCore.reset();
+            sTrans.put("A|TAP|D:x", "B");
+            Artifacts.writeTransitions();
+            String tsv = Artifacts.readText(Artifacts.transitionsPath());
+            SelfTestCore.check(tsv != null && tsv.startsWith("A\tTAP\tD:x\tB"), "device transitions write");
+            sTrans.clear();
+            Artifacts.loadTransitions();
+            SelfTestCore.eq("B", sTrans.get("A|TAP|D:x"), "device transitions load");
 
-        SelfTestCore.reset();
-        Artifacts.writeSummaryJson();
-        SelfTestCore.eq(Artifacts.buildSummaryJson(), Artifacts.readText(Artifacts.SUMMARY_PATH),
-                "device summary json file");
-        Artifacts.writeDialogsJson();
-        SelfTestCore.eq("[]", Artifacts.readText(Artifacts.DIALOGS_PATH), "device dialogs json file");
+            SelfTestCore.reset();
+            Artifacts.writeSummaryJson();
+            SelfTestCore.eq(Artifacts.buildSummaryJson(), Artifacts.readText(Artifacts.summaryPath()),
+                    "device summary json file");
+            Artifacts.writeDialogsJson();
+            SelfTestCore.eq("[]", Artifacts.readText(Artifacts.dialogsPath()), "device dialogs json file");
 
-        SelfTestCore.reset();
-        Artifacts.savePageXml(999, "<node/>");
-        SelfTestCore.eq("<node/>", Artifacts.readText(Artifacts.BASE + "/pages/page-999.xml"),
-                "device page xml file");
+            SelfTestCore.reset();
+            Artifacts.savePageXml(999, "<node/>");
+            SelfTestCore.eq("<node/>", Artifacts.readText(Artifacts.baseDir() + "/pages/page-999.xml"),
+                    "device page xml file");
+        } finally {
+            Artifacts.sBaseDir = officialBase;
+            deleteTree(testDir);
+        }
+        SelfTestCore.check(!testDir.exists(), "device test artifacts cleaned");
+        SelfTestCore.eq("/data/local/tmp/ControlMonkey", Artifacts.baseDir(), "device artifacts base restored");
 
         // Replay selection / retry semantics that do not inject any input events.
         SelfTestCore.reset();

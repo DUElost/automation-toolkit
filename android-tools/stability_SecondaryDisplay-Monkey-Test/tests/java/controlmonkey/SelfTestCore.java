@@ -1,5 +1,6 @@
 package controlmonkey;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -657,6 +658,24 @@ final class SelfTestCore {
         } catch (IllegalArgumentException ok) {
             passed++;
         }
+        try {
+            Config.parse(new String[]{"--decider=fastbott"});
+            check(false, "invalid decider must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            Config.parse(new String[]{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"});
+            check(false, "more than 14 positional args must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            Config.parse(new String[]{"--steps", "--depth=7"});
+            check(false, "space-separated value starting with -- must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
 
         reset();
         n.apply();
@@ -699,13 +718,15 @@ final class SelfTestCore {
                 + "\"dialogPages\":1,\"satEscapes\":2,\"escapes\":3,\"adapts\":4,\"replays\":5,"
                 + "\"transitions\":1,\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
                 + "\"satSteps\":20,\"pageBudget\":40}}", json, "summary json");
-        String path = "/tmp/controlmonkey_selftest.txt";
+        String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
+        File tmp = new File(tmpDir, "controlmonkey_selftest.txt");
+        String path = tmp.getAbsolutePath();
         Artifacts.writeText(path, "hello-测试");
         eq("hello-测试", Artifacts.readText(path), "write/read text");
-        new java.io.File(path).delete();
+        tmp.delete();
         Artifacts.writeText(null, "x");
-        Artifacts.writeText("/tmp/controlmonkey_selftest.txt", null);
+        Artifacts.writeText(path, null);
         eq(null, Artifacts.readText(null), "read null path");
-        eq(null, Artifacts.readText("/tmp/no_such_controlmonkey_file"), "read missing");
+        eq(null, Artifacts.readText(new File(tmpDir, "no_such_controlmonkey_file").getAbsolutePath()), "read missing");
     }
 }
