@@ -20,15 +20,29 @@ public final class Engine {
 
     public static void main(String[] args) {
         Config cfg;
+        DeviceProfile profile;
         try {
             cfg = Config.parse(args);
+            profile = DeviceProfile.load(cfg.profile);
+            profile.applyOverrides(cfg.displayId, cfg.cameraPkg);
         } catch (IllegalArgumentException e) {
             System.err.println("[ControlMonkey] " + e.getMessage());
             System.err.println(Config.usage());
             System.exit(2);
             return;
         }
+        sProfile = profile;
+        if (cfg.wakeOnly) {
+            A11yTree.wakeOnly();
+            System.exit(0);
+            return;
+        }
         cfg.apply();
+        int[] size = Platform.detectDisplaySize(sProfile.displayId);
+        if (size != null && size[0] > 0 && size[1] > 0) {
+            sProfile.width = size[0];
+            sProfile.height = size[1];
+        }
         initState();
         p("[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth decider clickVisit clickTried scrollGatePct satSteps pageBudget replay replayLoad]");
         if (sReplayLoad) {
@@ -113,7 +127,7 @@ public final class Engine {
             }
             AccessibilityNodeInfo root = A11yTree.getRoot2();
             if (root == null) {
-                if (sEmptyRetryLimit > 0 && A11yTree.isDisplay2On()) {
+                if (sEmptyRetryLimit > 0 && A11yTree.isDisplayOn()) {
                     int beforeRetries = sEmptyRetries;
                     root = A11yTree.waitRoot2();
                     if (root != null) {
@@ -123,13 +137,13 @@ public final class Engine {
                     }
                 }
                 if (root == null) {
-                    int reason = Empty.classifyEmpty(A11yTree.isDisplay2On(), sWinCount);
+                    int reason = Empty.classifyEmpty(A11yTree.isDisplayOn(), sWinCount);
                     Empty.record(reason);
                     p("[ControlMonkey] EMPTY step=" + step + " reason=" + Empty.reasonName(reason)
                             + " wins=" + sWinCount);
                     sEmptyTree++;
                     emptyStreak++;
-                    if (emptyStreak == 3 && !A11yTree.isDisplay2On()) {
+                    if (emptyStreak == 3 && !A11yTree.isDisplayOn()) {
                         sRewakes++;
                         p("action=REWAKE (send REAR_GESTURE_KEY)");
                         A11yTree.tryWake();

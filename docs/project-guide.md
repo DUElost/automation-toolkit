@@ -11,6 +11,7 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-28 | stability_SecondaryDisplay-Monkey-Test：P3-M2 DeviceProfile + 硬编码收口 + `--wake-only` 淘汰 RearWake（Issue #65）— 新增 `DeviceProfile`（内置 `mly_lx2` + `profiles/mly_lx2.properties`，`--profile=<内置名|文件>`、`--display-id`、`--camera-pkg`）收口 display id/几何/相机与 shell 包名/唤醒 action-component-keycode-flags/睡眠设置/Fastbot 模型与前缀/CANCEL 坐标；`Platform.detectDisplaySize` 经 `Display.getRealMetrics()` 自动探测逻辑尺寸（MLY-LX2 实测 296x240），`Input` 手势/点击/FB 矩形改按 profile 宽高比例且 296x240 下数值范围不变；`--wake-only`（`Looper.prepareMainLooper()`+profile 广播）替代并删除 `RearWake.smali`/`RearWake.dex`，`tools/build_dex.sh` 仅剩 `control|probe|all`；新增 `tools/profile.sh`，`run_control_d2.sh`/`run_monkey_d2.sh`/`tools/run_tests.sh` 全量 profile 化并支持自定义 profile 推送，`toolchain.sh` 增补 `ADB_BIN` 发现；host 302 / device 318 checks + e2e 7 checks 通过，旧/新 dex seed=555 20 步日志 diff=0，dex 57,032 B md5 `cf56b3c7…`，见 `evidence/p3_m2_device_profile_20261228.md` |
 | 2026-12-28 | Tinno 新增版本前缀 `MLD-NX3-Tigo`，对应 PAANX 项目；PAANX 的三个 Carrier 前缀互相命中、互相回归 |
 | 2026-12-28 | Tinno 回归：已解决单在修复版本或之后复现时自动追加备注 |
 | 2026-12-28 | Tinno 回归：命中 `needInfo` 历史单时转回 In Progress，再按 Open 单方式更新并备注 |

@@ -26,6 +26,10 @@ final class Config {
     int replayMode = 1;
     boolean replayLoad = false;
     int emptyRetry = 2;
+    String profile = DeviceProfile.DEFAULT_PROFILE;
+    int displayId = -1;
+    String cameraPkg = null;
+    boolean wakeOnly = false;
 
     static Config parse(String[] args) {
         Config cfg = new Config();
@@ -37,6 +41,10 @@ final class Config {
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
             if (a == null) {
+                continue;
+            }
+            if ("--wake-only".equals(a)) {
+                named.add("wake-only\u00001");
                 continue;
             }
             if (a.startsWith("--")) {
@@ -175,6 +183,33 @@ final class Config {
             }
         } else if (key.equals("empty-retry")) {
             emptyRetry = Integer.parseInt(value);
+        } else if (key.equals("profile")) {
+            String v = value.trim();
+            if (v.length() == 0) {
+                throw new IllegalArgumentException("--profile must not be empty");
+            }
+            profile = v;
+        } else if (key.equals("display-id")) {
+            int id = Integer.parseInt(value);
+            if (id < 0) {
+                throw new IllegalArgumentException("invalid --display-id: " + value);
+            }
+            displayId = id;
+        } else if (key.equals("camera-pkg")) {
+            String v = value.trim();
+            if (v.length() == 0) {
+                throw new IllegalArgumentException("--camera-pkg must not be empty");
+            }
+            cameraPkg = v;
+        } else if (key.equals("wake-only")) {
+            String v = value.trim().toLowerCase();
+            if (v.equals("1") || v.equals("true") || v.equals("on") || v.equals("yes")) {
+                wakeOnly = true;
+            } else if (v.equals("0") || v.equals("false") || v.equals("off") || v.equals("no")) {
+                wakeOnly = false;
+            } else {
+                throw new IllegalArgumentException("invalid --wake-only value: " + value);
+            }
         } else {
             throw new IllegalArgumentException("unknown option: --" + key);
         }
@@ -205,6 +240,6 @@ final class Config {
                 + "  or: ControlMonkey --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 "
                 + "--runtime-min=0 --depth=12 --decider=heuristic --click-visit=4 --click-tried=2 "
                 + "--scroll-gate-pct=40 --sat-steps=20 --page-budget=40 --replay=legacy --replay-load=0 "
-                + "[--empty-retry=2]";
+                + "[--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] [--wake-only]";
     }
 }

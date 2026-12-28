@@ -11,7 +11,27 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 # shellcheck source=tools/toolchain.sh
 source "$ROOT/tools/toolchain.sh"
+# shellcheck source=tools/profile.sh
+source "$ROOT/tools/profile.sh"
+CM_DISPLAY_ID=""; CM_WIDTH=""; CM_HEIGHT=""; CM_CAMERA_PKG=""; CM_SHELL_PKG=""
+CM_SLEEP_SETTING=""; CM_CANCEL_X=""; CM_CANCEL_Y=""
+cm_profile_apply_file "$ROOT/profiles/mly_lx2.properties" || true
 mode="${1:-host}"
+ADB_CMD="${ADB_BIN:-adb}"
+PROFILE_DISPLAY_ID="${PROFILE_DISPLAY_ID:-$CM_DISPLAY_ID}"
+E2E_CAMERA_PKG="${E2E_CAMERA_PKG:-$CM_CAMERA_PKG}"
+E2E_CANCEL_X="${E2E_CANCEL_X:-$CM_CANCEL_X}"
+E2E_CANCEL_Y="${E2E_CANCEL_Y:-$CM_CANCEL_Y}"
+if [ -z "${CM_WIDTH:-}" ] || [ -z "${CM_HEIGHT:-}" ]; then
+  echo "[run_tests] missing display.width/display.height in profiles/mly_lx2.properties" >&2
+  exit 2
+fi
+E2E_SWIPE_X1="${E2E_SWIPE_X1:-$(( CM_WIDTH * 10 / 100 ))}"
+E2E_SWIPE_Y1="${E2E_SWIPE_Y1:-$(( CM_HEIGHT / 2 ))}"
+E2E_SWIPE_X2="${E2E_SWIPE_X2:-$(( CM_WIDTH * 88 / 100 ))}"
+E2E_SWIPE_Y2="${E2E_SWIPE_Y2:-$(( CM_HEIGHT / 2 ))}"
+E2E_SWIPE_MS="${E2E_SWIPE_MS:-200}"
+SLEEP_SETTING="${SLEEP_TIMEOUT_SETTING:-$CM_SLEEP_SETTING}"
 
 PURE_SOURCES=(
   src/java/controlmonkey/Bounds.java
@@ -26,6 +46,7 @@ PURE_SOURCES=(
   src/java/controlmonkey/Pages.java
   src/java/controlmonkey/Dialogs.java
   src/java/controlmonkey/Artifacts.java
+  src/java/controlmonkey/DeviceProfile.java
   src/java/controlmonkey/Config.java
 )
 
@@ -44,8 +65,8 @@ run_host() {
 find_serial() {
   if [ -n "${ANDROID_SERIAL:-}" ]; then printf '%s\n' "$ANDROID_SERIAL"; return 0; fi
   local d
-  for d in $(adb devices | awk 'NR>1 && $2=="device"{print $1}'); do
-    if adb -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q 'Display id 2'; then
+  for d in $("$ADB_CMD" devices | awk 'NR>1 && $2=="device"{print $1}'); do
+    if "$ADB_CMD" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q "Display id $PROFILE_DISPLAY_ID"; then
       printf '%s\n' "$d"
       return 0
     fi
@@ -73,56 +94,55 @@ build_and_push_test_dex() {
     tests/java/controlmonkey/SelfTestCore.java tests/java/controlmonkey/DeviceSelfTest.java
   # shellcheck disable=SC2046
   "$D8" --min-api 26 --lib "$ANDROID_JAR" --output "$test_dex" $(find "$test_out" -name '*.class' | sort)
-  adb -s "$serial" push "$main_dex/classes.dex" /data/local/tmp/ControlMonkey.dex >/dev/null
-  adb -s "$serial" push "$test_dex/classes.dex" /data/local/tmp/ControlMonkeyTests.dex >/dev/null
+  "$ADB_CMD" -s "$serial" push "$main_dex/classes.dex" /data/local/tmp/ControlMonkey.dex >/dev/null
+  "$ADB_CMD" -s "$serial" push "$test_dex/classes.dex" /data/local/tmp/ControlMonkeyTests.dex >/dev/null
 }
 
 run_device() {
   local serial
   serial="$(find_serial || true)"
-  if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
+  if [ -z "$serial" ]; then echo "未发现带 Display $PROFILE_DISPLAY_ID 的设备" >&2; exit 1; fi
   build_and_push_test_dex "$serial"
   local rc=0
-  adb -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest" || rc=$?
+  "$ADB_CMD" -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest" || rc=$?
   if [ "$rc" -ne 0 ]; then echo "device tests failed rc=$rc" >&2; exit "$rc"; fi
 }
 
 run_e2e() {
   local serial
   serial="$(find_serial || true)"
-  if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
+  if [ -z "$serial" ]; then echo "未发现带 Display $PROFILE_DISPLAY_ID 的设备" >&2; exit 1; fi
   build_and_push_test_dex "$serial"
-  adb -s "$serial" shell "am force-stop com.myos.camera; input -d 2 keyevent KEYCODE_BACK; input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
-  # 先唤醒副屏（RearWake），避免息屏时 input swipe 无法拉起相机
-  adb -s "$serial" shell "settings put system rear_display_sleep_timeout_sec 0" >/dev/null 2>&1 || true
-  adb -s "$serial" push "$ROOT/bin/RearWake.dex" /data/local/tmp/RearWake.dex >/dev/null
-  adb -s "$serial" shell "CLASSPATH=/data/local/tmp/RearWake.dex app_process /system/bin RearWake" >/dev/null 2>&1 || true
+  "$ADB_CMD" -s "$serial" shell "am force-stop $E2E_CAMERA_PKG; input -d $PROFILE_DISPLAY_ID keyevent KEYCODE_BACK; input -d $PROFILE_DISPLAY_ID motionevent CANCEL $E2E_CANCEL_X $E2E_CANCEL_Y" >/dev/null 2>&1 || true
+  # 先唤醒副屏（ControlMonkey --wake-only），避免息屏时 input swipe 无法拉起相机
+  "$ADB_CMD" -s "$serial" shell "settings put system $SLEEP_SETTING 0" >/dev/null 2>&1 || true
+  "$ADB_CMD" -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey --wake-only --display-id=$PROFILE_DISPLAY_ID --camera-pkg=$E2E_CAMERA_PKG" >/dev/null 2>&1 || true
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    adb -s "$serial" shell "cmd display get-displays 2>/dev/null | grep 'Display id 2' | grep -q 'state ON'" >/dev/null 2>&1 && break
+    "$ADB_CMD" -s "$serial" shell "cmd display get-displays 2>/dev/null | grep 'Display id $PROFILE_DISPLAY_ID' | grep -q 'state ON'" >/dev/null 2>&1 && break
     sleep 0.5
   done
   sleep 1
-  adb -s "$serial" shell "input -d 2 swipe 30 120 260 120 200" >/dev/null 2>&1 || true
+  "$ADB_CMD" -s "$serial" shell "input -d $PROFILE_DISPLAY_ID swipe $E2E_SWIPE_X1 $E2E_SWIPE_Y1 $E2E_SWIPE_X2 $E2E_SWIPE_Y2 $E2E_SWIPE_MS" >/dev/null 2>&1 || true
   local i pid=""
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    pid="$(adb -s "$serial" shell "pidof com.myos.camera 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"
+    pid="$("$ADB_CMD" -s "$serial" shell "pidof $E2E_CAMERA_PKG 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"
     [ -n "$pid" ] && break
     sleep 0.5
   done
   if [ -z "$pid" ]; then
-    echo "E2E 未能拉起副屏相机（pidof com.myos.camera 为空）" >&2
+    echo "E2E 未能拉起副屏相机（pidof $E2E_CAMERA_PKG 为空）" >&2
     exit 1
   fi
   local rc=0
   local out
-  out="$(adb -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest hardreset" 2>&1)" || rc=$?
+  out="$("$ADB_CMD" -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest hardreset $PROFILE_DISPLAY_ID $E2E_CAMERA_PKG" 2>&1)" || rc=$?
   printf '%s\n' "$out"
   if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q "HARD_RESET_E2E_OK"; then
     echo "hardReset E2E failed rc=$rc" >&2
     if [ "$rc" -ne 0 ]; then exit "$rc"; else exit 1; fi
   fi
   local after
-  after="$(adb -s "$serial" shell "pidof com.myos.camera 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"
+  after="$("$ADB_CMD" -s "$serial" shell "pidof $E2E_CAMERA_PKG 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"
   if [ -n "$after" ]; then
     echo "hardReset E2E failed: camera still running pid=$after" >&2
     exit 1

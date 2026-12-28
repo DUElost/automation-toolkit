@@ -50,10 +50,11 @@ final class Fastbot {
     }
 
     static void fbInit() {
-        p("[ControlMonkey] fastbot decider: InitAgent(Reuse, externaldisplay_d2)");
+        String model = sProfile.fastbotModel;
+        p("[ControlMonkey] fastbot decider: InitAgent(Reuse, " + model + ")");
         try {
             ensureLoaded();
-            sInitAgent.invoke(null, sAlgReuse, "externaldisplay_d2");
+            sInitAgent.invoke(null, sAlgReuse, model);
         } catch (Exception e) {
             sUseFastbot = false;
             p("[ControlMonkey] fastbot InitAgent failed, fallback heuristic: " + unwrap(e));
@@ -61,10 +62,11 @@ final class Fastbot {
     }
 
     static String pageActId() {
+        String prefix = sProfile.fastbotPagePrefix;
         if (sLastPage == null) {
-            return "d2_0";
+            return prefix + "0";
         }
-        return "d2_" + Integer.toHexString(sLastPage.hashCode());
+        return prefix + Integer.toHexString(sLastPage.hashCode());
     }
 
     static int listInt(List<?> list, int idx) {
@@ -111,8 +113,8 @@ final class Fastbot {
         String name = ((Enum<?>) actObj).name();
         int x1 = 0;
         int y1 = 0;
-        int x2 = 296;
-        int y2 = 240;
+        int x2 = sProfile.width;
+        int y2 = sProfile.height;
         Object posObj = sOperatePos.get(action);
         if (posObj != null) {
             List<?> pos = (List<?>) posObj;

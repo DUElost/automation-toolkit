@@ -35,6 +35,18 @@ _find_d8() {
   return 1
 }
 
+_find_adb() {
+  if [ -n "${ADB_BIN:-}" ]; then printf '%s\n' "$ADB_BIN"; return 0; fi
+  if command -v adb >/dev/null 2>&1; then command -v adb; return 0; fi
+  local base cand
+  for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/ai-coding-build/sdk" "$HOME/Android/Sdk" "$HOME/Library/Android/sdk"; do
+    if [ -n "$base" ] && [ -x "$base/platform-tools/adb" ]; then
+      printf '%s\n' "$base/platform-tools/adb"; return 0
+    fi
+  done
+  return 1
+}
+
 _find_android_jar() {
   if [ -n "${ANDROID_JAR:-}" ]; then printf '%s\n' "$ANDROID_JAR"; return 0; fi
   local base cand
@@ -51,4 +63,5 @@ JAVAC="$(_find_javac || true)"
 JAVA="$(_find_java || true)"
 D8="$(_find_d8 || true)"
 ANDROID_JAR="$(_find_android_jar || true)"
-export JAVAC JAVA D8 ANDROID_JAR
+ADB_BIN="$(_find_adb || true)"
+export JAVAC JAVA D8 ANDROID_JAR ADB_BIN

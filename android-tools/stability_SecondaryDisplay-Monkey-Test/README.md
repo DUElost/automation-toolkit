@@ -2,12 +2,12 @@
 
 副屏（Display 2，翻盖机外屏）专用的 Monkey 测试与控件感知测试工具：
 - `bin/monkey_d2.dex`：打补丁的 Android Monkey，只向副屏（logical display 2）注入事件；
-- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物、P1-M1 弹窗处理/阈值参数化、P1-M2 按页调度/阈值自适应与 P1-M3 转移图/卡页回放），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；
-- `bin/RearWake.dex`：副屏唤醒小工具（发送 HonorExternalDisplay 的 REAR_GESTURE_KEY 广播）。
+- `bin/ControlMonkey.dex`：自研控件感知引擎（v3：启发式 + 可选 Fastbot 决策层，含 P0 轻量混合/硬复位/运行产物、P1-M1 弹窗处理/阈值参数化、P1-M2 按页调度/阈值自适应、P1-M3 转移图/卡页回放与 P2 阶段 1 精简优化），通过 UiAutomation 读取副屏节点树，按控件 bounds 点击/长按/滑动，统计页面与元素覆盖；支持 DeviceProfile（`--profile` / `--display-id` / `--camera-pkg`），并内置 `--wake-only` 替代旧 RearWake 小工具。
 
-适用设备：`MLY-LX2`（Android 16 / API 36，adb shell 为 root），翻盖机，副屏为
+默认目标设备：`MLY-LX2`（Android 16 / API 36，adb shell 为 root），翻盖机，副屏为
 `HDMI Screen`（logical display id **2**，物理 display id `4619827259835644673`，
-296x240 横屏，rotation 270）。
+296x240 横屏，rotation 270）。默认内置 DeviceProfile `mly_lx2`；其他机型/分辨率/包名可通过
+`profiles/<name>.properties` + `--profile=<file>` 配置（脚本自动推送）并按真实副屏 `Display.getRealMetrics()` 自动读取尺寸。
 
 ## 结论
 
@@ -26,9 +26,9 @@
    - 唤醒副屏：HonorExternalDisplay（`com.android.externaldisplay`，persistent 应用）只接受
      `REAR_GESTURE_KEY`（KeyEvent ACTION_DOWN + KEYCODE_U=49）广播来唤醒；该广播只能由
      系统（设备 6 `axs_ts` 的真实手势）发出，`input keyevent -d 2` 不会触发它，所以用
-     app_process 小工具 `RearWake.dex` 直接发带 KeyEvent extra 的广播，走它自己的
+     `ControlMonkey --wake-only`（或脚本）以 app_process 系统上下文直接发带 KeyEvent extra 的广播，走它自己的
      `wakeRearDisplay()` 完整流程（`PowerManager.wakeUp(displayId=2)` +
-     `DisplayManagerGlobal.requestDisplayPower(2, 2)` + 恢复触摸）。
+     `DisplayManagerGlobal.requestDisplayPower(2, 2)` + 恢复触摸）；Profile 可配置唤醒 action/component/keycode/flags。
 
 ## 目录
 
@@ -40,24 +40,24 @@ stability_SecondaryDisplay-Monkey-Test/
 ├── bin/
 │   ├── ControlMonkey.dex   控件感知引擎（Java 源码经 javac+d8 构建；默认包 ControlMonkey 入口 + controlmonkey/* 模块）
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
-│   ├── RearWake.dex        副屏唤醒小工具
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物）
-│   ├── RearWake.smali      副屏唤醒小工具（smali）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
+├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── tests/java/controlmonkey/ 单测（SelfTestCore / HostTests / DeviceSelfTest）
 ├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
 ├── tools/
-│   ├── build_dex.sh        重新组装 dex（ControlMonkey: javac+d8；RearWake/A11yProbe2: smali）
-│   ├── run_tests.sh        测试入口（host/device/all）
-│   └── toolchain.sh        发现 JAVAC/JAVA/D8/ANDROID_JAR（支持环境变量覆盖）
+│   ├── build_dex.sh        重新组装 dex（ControlMonkey: javac+d8；A11yProbe2: smali）
+│   ├── run_tests.sh        测试入口（host/device/e2e/all）
+│   ├── profile.sh          宿主机脚本读取 DeviceProfile properties
+│   └── toolchain.sh        发现 JAVAC/JAVA/D8/ANDROID_JAR/ADB_BIN（支持环境变量覆盖）
 ├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0/P1/P2 证据）
 └── logs/                   测试运行日志（*.log 已被 .gitignore 忽略）
 ```
 
 前置条件：主机 `adb` 在 PATH、bash；设备 adb shell 为 root（本机为工程机）；多设备时脚本自动选择
-带 `Display id 2` 的设备，也可用 `ANDROID_SERIAL=<serial>` 指定。
+带 `Display id <displayId>`（默认 profile 为 2）的设备，也可用 `ANDROID_SERIAL=<serial>` 指定。
 
 ## 用法
 
@@ -67,11 +67,11 @@ stability_SecondaryDisplay-Monkey-Test/
 ```
 
 脚本行为：
-1. 若设备上没有 `/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/RearWake.dex` 则自动 push；
+1. 若设备上没有 `/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/ControlMonkey.dex` 则自动 push；
 2. `settings put system rear_display_sleep_timeout_sec 0`（原值未设置，恢复：
    `adb shell settings delete system rear_display_sleep_timeout_sec`）；
-3. 运行 `RearWake` 唤醒副屏并等待 display 2 状态变为 ON；
-4. `input -d 2 motionevent CANCEL 150 120` 清掉上次可能残留的触点状态；
+3. 运行 `ControlMonkey --wake-only --display-id=<displayId>` 唤醒副屏并等待 Display 状态变为 ON；
+4. `input -d <displayId> motionevent CANCEL <x> <y>` 清掉上次可能残留的触点状态（值来自 profile）；
 5. 执行：
    `CLASSPATH=/data/local/tmp/monkey_d2.dex app_process /system/bin com.android.commands.monkey.Monkey --pct-appswitch 0 <你的参数>`
 6. 结束后再次发送 CANCEL，避免 monkey 在手势中途结束留下按下的触点。
@@ -115,14 +115,15 @@ ControlMonkey 已迁至 Java 源码（`src/java/`），通过 JDK 8 语法 `java
 ```
 
 依赖 `JAVAC` / `JAVA` / `D8` / `ANDROID_JAR`（或 `ANDROID_HOME`）；`tools/toolchain.sh` 会从 PATH、`$ANDROID_HOME`、
-`$HOME/ai-coding-build/jdk*`、`$HOME/ai-coding-build/sdk` 自动查找，也可用同名环境变量显式覆盖。
-`RearWake` / `A11yProbe2` 仍为 smali 源：`./tools/build_dex.sh wake|probe|all`（需要 smali 2.5+）。
+`$HOME/ai-coding-build/jdk*`、`$HOME/ai-coding-build/sdk`、`$HOME/Library/Android/sdk` 自动查找，也可用同名环境变量显式覆盖
+（同时自动发现 `ADB_BIN`）。`A11yProbe2` 仍为 smali 源：`./tools/build_dex.sh probe|all`（需要 smali 2.5+）。
 
 ### 测试
 
 ```bash
 ./tools/run_tests.sh host     # 宿主 JVM 纯逻辑单测（无需 Android SDK，CI 可跑）
-./tools/run_tests.sh device   # 构建 dex + 设备端 DeviceSelfTest（纯逻辑 + 隐藏 API 桥 + 产物 I/O，需 adb/副屏）
+./tools/run_tests.sh device   # 构建 dex + 设备端 DeviceSelfTest（纯逻辑 + 隐藏 API 桥 + 产物 I/O + 尺寸探测）
+./tools/run_tests.sh e2e      # 拉起副屏相机 → DeviceSelfTest hardreset 真机 E2E（使用 --wake-only）
 ./tools/run_tests.sh all      # host + device
 ```
 
@@ -154,13 +155,13 @@ ControlMonkey 已迁至 Java 源码（`src/java/`），通过 JDK 8 语法 `java
   验证请用 `logcat`（`GestureRouter`/`MyPresentation`/`input_interaction`）和 `dumpsys input`。
 - **残留触点**：monkey 的 COUNT 可能在一次手势中间结束（最后一个事件是 DOWN），
   下次注入会报 `Inconsistent event ... pointers already down` 导致第一段手势失败；
-  脚本已通过前后各发一次 `input -d 2 motionevent CANCEL 150 120` 规避（实测清掉后立即恢复）。
+  脚本已通过前后各发一次 `input -d <displayId> motionevent CANCEL <cancelX> <cancelY>`（profile 默认 `2 150 120`）规避（实测清掉后立即恢复）。
 - 若系统设置里副屏总开关被关闭（`rear_display_enabled=false`），唤醒会被
   HonorExternalDisplay 忽略（日志 `wakeRearDisplay ignored: feature disabled`）。
 - 唤醒依赖 `com.android.externaldisplay` 处于启用/运行状态（persistent 应用，正常都在）。
 - 当前设备上 `rear_display_sleep_timeout_sec` 已被设为 0（测试期间不休眠），
   恢复默认：`adb shell settings delete system rear_display_sleep_timeout_sec`。
-- 设备上的文件：`/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/RearWake.dex`（可删）。
+- 设备上的文件：`/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/ControlMonkey.dex`（脚本自动推送；旧版 RearWake 已淘汰，可从设备删除）。
 
 ---
 
@@ -198,7 +199,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ```bash
 ./scripts/run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
-  --replay=legacy --replay-load=0 [--empty-retry=2]
+  --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -215,6 +216,9 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # replay: off|legacy|auto（位置参数 0=off，非 0=legacy；默认 legacy；auto: heuristic 保留现触发+动态 10% 比例预算，fastbot 仅 mode==2+5% 预算）
 # replayLoad: 非 0=启动加载上一轮 transitions.txt（跨轮次复用，默认 0）；0=运行前清空目录并重建轨迹
 # --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；启用 waitRoot2，同时输出 raw/final 空窗口率）
+# --profile: 内置 mly_lx2 或本地 properties 文件（脚本自动推送；键见 profiles/mly_lx2.properties）
+# --display-id / --camera-pkg: 高频覆盖项（覆盖 profile 值）
+# --wake-only: 仅按 DeviceProfile 发送唤醒广播后退出（脚本内部用于替代 RearWake）
 ```
 
 设备端直接运行（等价；位置参数与命名参数均支持）：
@@ -222,27 +226,30 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ```bash
 CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey 200 500 20 0 0 12
 CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey --steps=200 --replay=legacy
+CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey --wake-only --profile=mly_lx2
+CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey --profile=/data/local/tmp/my_profile.properties --display-id=2
 ```
 
 脚本附加行为（v3 + P0 + P1-M1/M2/M3）：
 - 校验本地 dex 存在；本地与设备端 **md5 不一致**时重推（兼容 GNU `md5sum`、BSD/macOS `md5 -q`、Android `md5sum`/`md5`；
   无法获取摘要时始终推送）；
-- 运行前对 `com.myos.camera`、`com.android.externaldisplay` 执行 `pm grant` 预授权
+- 运行前对 profile 的 `camera.pkg`、`shell.pkg` 执行 `pm grant` 预授权
   （CAMERA / RECORD_AUDIO / READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ|WRITE_EXTERNAL_STORAGE /
   ACCESS_FINE_LOCATION / POST_NOTIFICATIONS，不支持的项忽略），减少权限弹窗阻塞；
+- 按 DeviceProfile 设置副屏不休眠（`sleep.timeout.setting`）、`--wake-only` 唤醒、`cancel.x/y %% display.id` 清理残留触点；
 - 运行前清理产物：`replayLoad=0` 时删除整个 `/data/local/tmp/ControlMonkey`；`replayLoad` 非 0 时保留 `transitions.txt`
   仅清理 `pages/`、`summary.json`、`dialogs.json`；运行后设备端留下本轮产物：
   `summary.json`、`dialogs.json`、`pages/page-<id>.xml`（每新页面首次快照）与 `transitions.txt`（稳定页面键转移图 TSV，上限 200 条）。
 
 ## 工作流程（每步）
 
-1. `getWindowsOnAllDisplays().get(2)` 遍历 display 2 各窗口并取 `getRoot()`：优先选择系统弹窗窗口
+1. `getWindowsOnAllDisplays().get(profile.displayId)` 遍历副屏各窗口并取 `getRoot()`：优先选择系统弹窗窗口
    （包名含 `permissioncontroller`/`packageinstaller`，或获得焦点的 `android`/`systemui` 窗口），否则回退第 1 个窗口
    （P1-M1；实测副屏上权限弹窗在窗口列表第 2 项，旧逻辑只取首个窗口会看不到弹窗）；无窗口则记 `SKIP_NO_WINDOW` 并等待重试
    （副屏 Activity 切换瞬间窗口列表可能短暂为空，约 0.5~1s 后自动恢复）。连续空窗口计数 `v13` 仅在有窗口时清零：
-   - 计数恰为 3 时：用 `DisplayManagerGlobal.getRealDisplay(2).getState()` 判断副屏是否 OFF；
+   - 计数恰为 3 时：用 `DisplayManagerGlobal.getRealDisplay(profile.displayId).getState()` 判断副屏是否 OFF；
      仅当副屏确实 OFF 才通过 `REAR_GESTURE_KEY` 广播自愈唤醒（计入 `rewakes`，不重置计数）；
-   - 计数 ≥5 时执行硬复位：`am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120`，
+   - 计数 ≥5 时执行硬复位：`am force-stop <camera.pkg>; input -d <displayId> motionevent CANCEL <cancelX> <cancelY>`，
      副屏若 OFF 则再唤醒，等待 800ms 后计数归零继续（日志 `action=HARD_RESET ...`，计入 `hardResets`）。
 2. 深度优先遍历（默认限深 12），收集 `bounds 宽高>0` 的节点为 `NodeInfo`：
    `cls / text(仅由数字/`:`/空格/`.` 组成的文本归一化为 `#num`，含其他字符保留原文) / desc / rid / bounds / clickable / scrollable`，
@@ -297,9 +304,9 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
    - 节点动作：可滚动节点 50% 概率在节点内滑动（`SWIPE_NODE`）；否则 20% 长按（`LONG_NODE`，720ms；封面屏长按=换壁纸→打开壁纸选择器）、
      其余在节点 bounds 内（留 1/8 边距）点击（`TAP_NODE`）；无候选时全屏随机点击（`TAP_RANDOM`）。
 5. 注入：
-   - 触摸：`InputManagerGlobal.injectInputEvent(MotionEvent, WAIT_FOR_FINISH)`，`displayId=2`、坐标即副屏 296x240；
+   - 触摸：`InputManagerGlobal.injectInputEvent(MotionEvent, WAIT_FOR_FINISH)`，`displayId=profile.displayId`、坐标使用 profile/自动探测的真实副屏尺寸；
    - 长按：DOWN → 保持 720ms → UP（返回按 DOWN 或 UP 任一成功计，避免动作已生效但界面切换导致 UP 失败被误记）；
-   - BACK：`KeyEvent(downTime,eventTime,action,KEYCODE_BACK,0,0,-1,0,0,SOURCE_KEYBOARD(0x101))` + `setDisplayId(2)`
+   - BACK：`KeyEvent(downTime,eventTime,action,KEYCODE_BACK,0,0,-1,0,0,SOURCE_KEYBOARD(0x101))` + `setDisplayId(profile.displayId)`
      （注意 `KeyEvent(II)` 构造的 source=UNKNOWN 会被注入拒绝，必须用 10 参构造并设 source=KEYBOARD），失败自动重试 1 次（间隔 150ms）。
 6. 每步间隔 = `max(throttle + random(0..150ms), 350ms)`：副屏 GestureRouter 的“双击灭屏”判定窗口是
    两次 DOWN 间隔 20~300ms（`getDoubleTapTimeout=300ms`，`rearDoubleTapSleep`），350ms 下限可避免连续点击误触灭屏。
@@ -422,7 +429,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   `Platform`（隐藏 API 反射桥，集中 `UiAutomation`/`InputManagerGlobal`/`DisplayManagerGlobal`/隐藏事件构造）、`Fastbot`（反射适配，仓库不含 Fastbot API/工件）、`Artifacts`；
   默认包 `ControlMonkey` 仅保留兼容 `app_process /system/bin ControlMonkey` 的入口。
 - 构建：`tools/build_dex.sh control`（`tools/toolchain.sh` 自动发现 JDK/d8/android.jar，支持 `JAVAC/JAVA/D8/ANDROID_JAR/ANDROID_HOME` 覆盖）；
-  `RearWake`/`A11yProbe2` 仍用 smali 构建；原 `src/ControlMonkey.smali`、`src/NodeInfo.smali` 已移除。
+  `RearWake`/`A11yProbe2` 当时仍用 smali 构建（P3-M2 已移除 RearWake，仅 A11yProbe2 保留 smali）；原 `src/ControlMonkey.smali`、`src/NodeInfo.smali` 已移除。
 - 单测入库：`tools/run_tests.sh host`（纯逻辑 `SelfTestCore`，215 checks 通过，无需 Android SDK）、
   `tools/run_tests.sh device`（`tests/java/controlmonkey/DeviceSelfTest.java`：纯逻辑 + 隐藏 API 桥 + 产物 I/O（临时目录 + 清理），231 checks 通过）。
 - 命名参数契约：`--steps --throttle-ms --gesture-pct --seed --runtime-min --depth --decider --click-visit --click-tried
@@ -450,13 +457,35 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - **安全 `swipe()`**：新增 `Swipe.run` 状态机 — DOWN 失败仅重试 1 次；DOWN 成功后 MOVE/UP 失败补发 `ACTION_CANCEL` 且不重试；`Input.swipe` 委托之。
 - **`clearPending()` 下沉 + E2E**：`A11yTree.tryWake()`/`hardReset()` 内部清 pending；`tools/run_tests.sh e2e` 拉起副屏相机后调用 `hardReset()`，
   验证进程退出、副屏恢复、pending 清空（`HARD_RESET_E2E_OK`）。
-- 测试：`tools/run_tests.sh host` 256 checks；`tools/run_tests.sh device` 272 checks；`e2e` 通过（先 RearWake 唤醒再滑屏拉起相机）。
+- 测试：`tools/run_tests.sh host` 256 checks；`tools/run_tests.sh device` 272 checks；`e2e` 通过（当时先 RearWake 唤醒再滑屏拉起相机；P3-M2 起改为 ControlMonkey `--wake-only`）。
 - PR #64 复核修复：rebase main 解决 changelog 冲突；`run_e2e` 退出码修正 + RearWake 唤醒；`Swipe` DOWN 重试前 80ms 退避；启动横幅打印 `emptyRetry`。
 - 验证 A/B（`--replay=auto --empty-retry=2`，4×500×2，15:19–16:01）：heuristic `1980 ok + 20 empty`、`fail=0`、replays 117（5.9%，未触顶 10% 预算）、
   unique 均值 15.25 / 并集 16（本轮批次缺封面屏 3 元素）；fastbot `1929 ok + 68 empty + 3 fail`（瞬态 FB_CLICK）、replays 19（仅 mode==2，较 legacy 143 降 86.7%）、
   unique 均值 18.25 / 并集 19；`emptyRecovered=3`（fastbot raw 71→final 68）。
 - 2000 步长跑（`--replay=auto --empty-retry=2`）：heuristic `1958 ok + 42 empty`、`fail=0`、unique 19 / pages 8、replays 115；
   fastbot `1928 ok + 66 empty + 6 fail`（既有 loading 过场页瞬态）、unique 19 / pages 12、replays 18（0.93%）。详见 `evidence/p2_stage1_minimal_20261228.md`。
+
+### P3-M2：DeviceProfile + 硬编码收口 + `--wake-only`（2026-12-28）
+
+- 引擎：`bin/ControlMonkey.dex` 57,032 B，md5 `cf56b3c7a432a1c1180b9f602036f2f4`（后续若变更以最新构建为准）。
+- **DeviceProfile**：新增 `src/java/controlmonkey/DeviceProfile.java`，字段含 `displayId/width/height/cameraPkg/shellPkg/wakeAction/
+  wakeComponentPkg/wakeComponentClass/wakeKeyCode/wakeFlags/sleepTimeoutSetting/fastbotModel/fastbotPagePrefix/cancelX/cancelY`；
+  内置默认 `mly_lx2`，支持 `--profile=<内置名|本地 properties 文件>`（脚本自动推送为 `/data/local/tmp/ControlMonkey-profile.properties`）
+  与高频 CLI 覆盖 `--display-id`、`--camera-pkg`；示例/默认属性见 `profiles/mly_lx2.properties`。
+- **硬编码收口**：
+  - 尺寸：`Platform.detectDisplaySize(displayId)` 通过 `Display.getRealMetrics()` 读取逻辑真实尺寸（rotation 自动生效；MLY-LX2 返回 **296x240** 而非物理 mode 240x296），
+    失败时回退 profile 的 width/height；`Input` 全屏手势/随机点击/FB 滑动矩形全部改按 profile 宽高比例计算且在 296x240 下保持原值；
+  - 显示 id：`Platform.isDisplayOn(displayId)`、`A11yTree.getRoot2()` 窗口选择、MotionEvent/KeyEvent displayId、`hardReset`/`input` 命令全部使用 profile；
+  - 包名/唤醒/睡眠：`tryWake()` 使用 profile 的 action/component/keycode/flags，`hardReset()` 使用 cameraPkg/displayId/cancelX/cancelY；
+    `Fastbot` 模型名/`pageActId` 前缀/默认矩形使用 profile；
+  - **淘汰 `RearWake.smali`/`RearWake.dex`**：新增 `ControlMonkey --wake-only`（`Looper.prepareMainLooper()` + Profile `tryWake()`，无 UiAutomation 初始化），
+    `run_control_d2.sh`、`run_monkey_d2.sh`、`tools/run_tests.sh e2e` 均已改为调用 `--wake-only`；`tools/build_dex.sh` 移除 wake 目标；
+  - 脚本/E2E：`run_control_d2.sh` 通过 `tools/profile.sh` 读取 profile 属性（预授权包、睡眠设置、显示检测、CANCEL 坐标、wake-only/引擎参数），
+    本地 profile 自动推送；`tools/run_tests.sh e2e` 的 display id/camera 包/CANCEL/swipe 坐标可由 `E2E_*` 环境变量覆盖并从 profile 派生默认值；
+    `tools/toolchain.sh` 增补 `ADB_BIN` 自动发现（含 macOS `$HOME/Library/Android/sdk/platform-tools/adb`）。
+- 测试：host `302` checks；device `318` checks（`DEVICE_DISPLAY_ON=true SIZE=296x240`、`DEVICE_TREE_NODES=...`）；e2e `7` checks 通过。
+- 等价性：旧 dex（`0f1a7d52…`）与新 dex（`cf56b3c7…`）同初始状态、seed=555、20 步 heuristic 位置参数直跑完整日志 **0 差异**（逐字节一致）；
+  冒烟/命名参数/`--profile` 文件/`--display-id`/`--camera-pkg` 与 `--wake-only` 均通过。
 
 ## 实测结果（2026-12-24）
 
@@ -557,7 +586,7 @@ fastbot_local/
 
 1. 每步把 display 2 节点树按 Fastbot `TreeBuilder` 格式序列化为 XML（`<node index=... text=... resource-id=... class=... package=... content-desc=... checkable=... checked=... clickable=... enabled=... focusable=... focused=... scrollable=... long-clickable=... password=... selected=... bounds="[l,t][r,b]">...</node>`，含 XML 转义，限深 25）；
 2. 启动时 `AiClient.InitAgent(AlgorithmType.Reuse, "externaldisplay_d2")`；
-3. 每步 `AiClient.getAction(actId, xml)`：`actId` = `d2_<pageKey.hashCode 十六进制>`（基于页面节点签名，跨种子/跨轮次稳定）；
+3. 每步 `AiClient.getAction(actId, xml)`：`actId` = `<fastbot.page.prefix><pageKey.hashCode 十六进制>`（默认 `d2_`，基于页面节点签名，跨种子/跨轮次稳定）；
 4. `Operate` 映射到副屏动作：
    - `CLICK`/`FEED` → 在 `pos=[l,t,r,b]` 内点击（`FEED` 不做文本输入）；`LONG_CLICK` → 720ms 长按；
      点击/长按后按“包含该坐标的**最小面积**候选节点（同面积取最内层）”记录元素覆盖（`findNodeAt`）；

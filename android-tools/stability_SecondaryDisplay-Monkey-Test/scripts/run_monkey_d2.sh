@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 仅在副屏（logical display 2, 296x240）上运行打过补丁的 Monkey。
+# 在副屏（默认 logical display 2 / mly_lx2 profile；补丁版 monkey 坐标固定 296x240）上运行 Monkey。
 #
 # 用法:
 #   ./run_monkey_d2.sh [monkey 参数...]
@@ -22,33 +22,46 @@ fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
+if [ -f "$ROOT/tools/toolchain.sh" ]; then
+  # shellcheck source=../tools/toolchain.sh
+  source "$ROOT/tools/toolchain.sh"
+fi
+# shellcheck source=../tools/profile.sh
+source "$ROOT/tools/profile.sh"
+ADB_BIN="${ADB_BIN:-adb}"
+CM_DISPLAY_ID=""; CM_WIDTH=""; CM_HEIGHT=""; CM_CAMERA_PKG=""; CM_SHELL_PKG=""
+CM_SLEEP_SETTING=""; CM_CANCEL_X=""; CM_CANCEL_Y=""
+cm_profile_apply_file "$ROOT/profiles/mly_lx2.properties" || true
+DISPLAY_ID="${DISPLAY_ID:-$CM_DISPLAY_ID}"
+SLEEP_SETTING="${SLEEP_TIMEOUT_SETTING:-$CM_SLEEP_SETTING}"
+CANCEL_X="${CANCEL_X:-$CM_CANCEL_X}"; CANCEL_Y="${CANCEL_Y:-$CM_CANCEL_Y}"
 if [ -z "${ANDROID_SERIAL:-}" ]; then
   # 兼容 Bash 3.2（macOS 默认）：不用 mapfile
-  _devs=$(adb devices | awk 'NR>1 && $2=="device"{print $1}')
+  _devs=$("$ADB_BIN" devices | awk 'NR>1 && $2=="device"{print $1}')
   _n=$(printf '%s\n' "$_devs" | grep -c . || true)
   if [ "$_n" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
   if [ "$_n" -eq 1 ]; then
     ANDROID_SERIAL="$_devs"
   else
     for d in $_devs; do
-      if adb -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q 'Display id 2'; then
+      if "$ADB_BIN" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q "Display id $DISPLAY_ID"; then
         ANDROID_SERIAL="$d"; break
       fi
     done
     if [ -z "${ANDROID_SERIAL:-}" ]; then
-      echo "检测到多台设备，但未找到带 display 2 的副屏设备；请用 ANDROID_SERIAL 指定" >&2
+      echo "检测到多台设备，但未找到带 Display $DISPLAY_ID 的副屏设备；请用 ANDROID_SERIAL 指定" >&2
       exit 1
     fi
   fi
 fi
-ADB=(adb -s "$ANDROID_SERIAL")
+ADB=("$ADB_BIN" -s "$ANDROID_SERIAL")
 D2=/data/local/tmp/monkey_d2.dex
-WAKE=/data/local/tmp/RearWake.dex
+CTL=/data/local/tmp/ControlMonkey.dex
 
 "${ADB[@]}" get-state >/dev/null
 
 # 推送运行所需的 dex（若设备上不存在）
-for pair in "bin/monkey_d2.dex:$D2" "bin/RearWake.dex:$WAKE"; do
+for pair in "bin/monkey_d2.dex:$D2" "bin/ControlMonkey.dex:$CTL"; do
   src="$ROOT/${pair%%:*}"; dst="${pair##*:}"
   if ! "${ADB[@]}" shell "[ -f $dst ]" >/dev/null 2>&1; then
     "${ADB[@]}" push "$src" "$dst" >/dev/null
@@ -56,15 +69,15 @@ for pair in "bin/monkey_d2.dex:$D2" "bin/RearWake.dex:$WAKE"; do
 done
 
 # 1) 测试期间副屏不自动休眠 (0 = keep awake)
-"${ADB[@]}" shell settings put system rear_display_sleep_timeout_sec 0
+"${ADB[@]}" shell settings put system "$SLEEP_SETTING" 0
 
-# 2) 唤醒副屏（HonorExternalDisplay 的 REAR_GESTURE_KEY, KEYCODE_U）
-"${ADB[@]}" shell "CLASSPATH=$WAKE app_process /system/bin RearWake" >/dev/null
+# 2) 唤醒副屏（ControlMonkey --wake-only，按 DeviceProfile 发送 REAR_GESTURE_KEY）
+"${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin ControlMonkey --wake-only --display-id=$DISPLAY_ID" >/dev/null
 
 # 3) 等待副屏进入 ON 状态
 st=""
 for _ in $(seq 1 20); do
-  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep 'Display id 2' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
+  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep 'Display id $DISPLAY_ID' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
   [ "$st" = "state ON" ] && break
   sleep 0.5
 done
@@ -76,7 +89,7 @@ fi
 # 4) 清理副屏上可能残留的注入触点状态
 #    （Monkey 可能在一次手势中途结束，留下未抬起的 DOWN，导致下一次注入报
 #     "Inconsistent event: pointers already down" 而被拒）
-"${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+"${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
 
 # 5) 运行补丁版 monkey（参数按空格分词后传给设备端 shell，请勿包含空格/特殊字符）
 echo "---- 副屏状态: $st；开始 Monkey: $* ----"
@@ -86,5 +99,5 @@ rc=$?
 set -e
 
 # 6) 结束后再清理一次残留触点
-"${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+"${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
 exit $rc

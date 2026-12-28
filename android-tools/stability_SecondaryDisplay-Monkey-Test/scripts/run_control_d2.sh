@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 副屏控件感知测试引擎 (ControlMonkey v3)：只针对 display 2（296x240）
+# 副屏控件感知测试引擎 (ControlMonkey v3)：支持 DeviceProfile（默认 mly_lx2）
 # 用法1(位置参数，向后兼容，最多 14 个):
 #   ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget] [replay] [replayLoad]
 # 用法2(推荐命名参数，--key=value，后续只扩展命名参数):
@@ -8,6 +8,9 @@
 #     --replay=legacy --replay-load=0 [--empty-retry=2]
 # 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12 decider=heuristic
 #       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40 replay=1(legacy) replayLoad=0
+#       profile=mly_lx2（参数来自 profiles/mly_lx2.properties 与引擎内置默认）
+#   --profile: 内置 mly_lx2 或本地 properties 文件（自动推送设备端；键见 profiles/mly_lx2.properties）
+#   --display-id / --camera-pkg: 高频覆盖项（覆盖 profile 值）
 #   --replay: off|legacy|auto（默认 legacy；auto: heuristic 保留现触发 + 动态 10% 比例预算，
 #             fastbot 仅 mode==2 触发 + 5% 预算；兼容位置参数 0/1/非 0）
 #   --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；>0 启用 waitRoot2 并同时汇报 raw/final 空窗口率）
@@ -30,29 +33,18 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-if [ -z "${ANDROID_SERIAL:-}" ]; then
-  # 兼容 Bash 3.2（macOS 默认）：不用 mapfile
-  _devs=$(adb devices | awk 'NR>1 && $2=="device"{print $1}')
-  _n=$(printf '%s\n' "$_devs" | grep -c . || true)
-  if [ "$_n" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
-  if [ "$_n" -eq 1 ]; then
-    ANDROID_SERIAL="$_devs"
-  else
-    for d in $_devs; do
-      if adb -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q 'Display id 2'; then
-        ANDROID_SERIAL="$d"; break
-      fi
-    done
-    if [ -z "${ANDROID_SERIAL:-}" ]; then
-      echo "检测到多台设备，但未找到带 display 2 的副屏设备；请用 ANDROID_SERIAL 指定" >&2
-      exit 1
-    fi
-  fi
+if [ -f "$ROOT/tools/toolchain.sh" ]; then
+  # shellcheck source=../tools/toolchain.sh
+  source "$ROOT/tools/toolchain.sh"
 fi
-ADB=(adb -s "$ANDROID_SERIAL")
+# shellcheck source=../tools/profile.sh
+source "$ROOT/tools/profile.sh"
+ADB_BIN="${ADB_BIN:-adb}"
 CTL=/data/local/tmp/ControlMonkey.dex
-WAKE=/data/local/tmp/RearWake.dex
 STEPS=200; THROTTLE=500; GEST=20; SEED=0; RT=0; DEPTH=12; DECIDER=heuristic
+PROFILE=mly_lx2
+DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCEL_Y=""
+DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""; PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
 REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
@@ -101,6 +93,9 @@ for a in "$@"; do
       esac
       ;;
     --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
+    --profile=*) PROFILE="${a#*=}" ;;
+    --display-id=*) DISPLAY_ID_CLI="${a#*=}" ;;
+    --camera-pkg=*) CAMERA_PKG_CLI="${a#*=}" ;;
     --*=*) echo "未知命名参数: $a" >&2; exit 2 ;;
     --*) echo "命名参数请使用 --key=value 形式: $a" >&2; exit 2 ;;
   esac
@@ -116,6 +111,50 @@ case "$REPLAY_LOAD" in
   1|true|on) REPLAY_LOAD=1 ;;
   *) if [ "$REPLAY_LOAD" -ne 0 ] 2>/dev/null; then REPLAY_LOAD=1; else REPLAY_LOAD=0; fi ;;
 esac
+# profile 解析（默认读取 profiles/mly_lx2.properties；本地文件自动推送；CLI 覆盖 display/camera）
+CM_DISPLAY_ID=""; CM_WIDTH=""; CM_HEIGHT=""; CM_CAMERA_PKG=""; CM_SHELL_PKG=""
+CM_SLEEP_SETTING=""; CM_CANCEL_X=""; CM_CANCEL_Y=""
+if ! cm_profile_apply_file "$ROOT/profiles/mly_lx2.properties"; then
+  echo "缺少默认 profile 文件: $ROOT/profiles/mly_lx2.properties" >&2
+  exit 2
+fi
+if [ "$PROFILE" != "mly_lx2" ]; then
+  if [ ! -f "$PROFILE" ]; then
+    echo "profile 需为内置 mly_lx2 或本地 properties 文件: $PROFILE" >&2
+    exit 2
+  fi
+  cm_profile_apply_file "$PROFILE" || true
+  PROFILE_LOCAL_SRC="$PROFILE"
+  PROFILE_ARG="/data/local/tmp/ControlMonkey-profile.properties"
+fi
+DISPLAY_ID="${DISPLAY_ID_CLI:-$CM_DISPLAY_ID}"
+CAMERA_PKG="${CAMERA_PKG_CLI:-$CM_CAMERA_PKG}"
+SHELL_PKG="$CM_SHELL_PKG"
+SLEEP_SETTING="$CM_SLEEP_SETTING"
+CANCEL_X="$CM_CANCEL_X"
+CANCEL_Y="$CM_CANCEL_Y"
+# 设备选择（按 profile/CLI display id 探测）
+if [ -z "${ANDROID_SERIAL:-}" ]; then
+  # 兼容 Bash 3.2（macOS 默认）：不用 mapfile
+  _devs=$("$ADB_BIN" devices | awk 'NR>1 && $2=="device"{print $1}')
+  _n=$(printf '%s\n' "$_devs" | grep -c . || true)
+  if [ "$_n" -eq 0 ]; then echo "未发现已连接设备" >&2; exit 1; fi
+  if [ "$_n" -eq 1 ]; then
+    ANDROID_SERIAL="$_devs"
+  else
+    for d in $_devs; do
+      if "$ADB_BIN" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q "Display id $DISPLAY_ID"; then
+        ANDROID_SERIAL="$d"; break
+      fi
+    done
+    if [ -z "${ANDROID_SERIAL:-}" ]; then
+      echo "检测到多台设备，但未找到带 Display $DISPLAY_ID 的副屏设备；请用 ANDROID_SERIAL 指定" >&2
+      exit 1
+    fi
+  fi
+fi
+ADB=("$ADB_BIN" -s "$ANDROID_SERIAL")
+
 FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 if [ "$STEPS" -le 0 ] && [ "$RT" -le 0 ]; then
   echo "steps<=0 表示不限步数，需同时指定 runtimeMin>0（当前 steps=$STEPS runtimeMin=$RT 会无限运行）" >&2
@@ -130,7 +169,7 @@ _md5_local() {
   elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
   fi
 }
-for pair in "bin/ControlMonkey.dex:$CTL" "bin/RearWake.dex:$WAKE"; do
+for pair in "bin/ControlMonkey.dex:$CTL"; do
   src="$ROOT/${pair%%:*}"; dst="${pair##*:}"
   if [ ! -f "$src" ]; then echo "缺少本地 dex: $src" >&2; exit 1; fi
   lh=$(_md5_local "$src" || true)
@@ -139,9 +178,12 @@ for pair in "bin/ControlMonkey.dex:$CTL" "bin/RearWake.dex:$WAKE"; do
     "${ADB[@]}" push "$src" "$dst" >/dev/null
   fi
 done
+if [ -n "$PROFILE_LOCAL_SRC" ]; then
+  "${ADB[@]}" push "$PROFILE_LOCAL_SRC" "$PROFILE_ARG" >/dev/null
+fi
 
 # 预授权副屏相关应用的可运行时权限（避免权限弹窗阻塞遍历；不支持/已固定权限的项忽略）
-"${ADB[@]}" shell 'for pkg in com.myos.camera com.android.externaldisplay; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant $pkg $perm 2>/dev/null; done; done; true' >/dev/null 2>&1 || true
+"${ADB[@]}" shell "for pkg in $CAMERA_PKG $SHELL_PKG; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant \$pkg \$perm 2>/dev/null; done; done; true" >/dev/null 2>&1 || true
 
 CP="$CTL"
 if [ "$DECIDER" = "fastbot" ]; then
@@ -170,14 +212,14 @@ elif [ "$DECIDER" != "heuristic" ]; then
 fi
 
 # 副屏测试期间不自动休眠
-"${ADB[@]}" shell settings put system rear_display_sleep_timeout_sec 0
+"${ADB[@]}" shell settings put system "$SLEEP_SETTING" 0
 
 # 唤醒副屏（HonorExternalDisplay REAR_GESTURE_KEY / KEYCODE_U）
-"${ADB[@]}" shell "CLASSPATH=$WAKE app_process /system/bin RearWake" >/dev/null
+"${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin ControlMonkey --wake-only --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG" >/dev/null
 
 st=""
 for _ in $(seq 1 20); do
-  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep 'Display id 2' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
+  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep 'Display id $DISPLAY_ID' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
   [ "$st" = "state ON" ] && break
   sleep 0.5
 done
@@ -187,7 +229,7 @@ if [ "$st" != "state ON" ]; then
 fi
 
 # 清理上次可能残留的注入触点
-"${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+"${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
 
 # 清理上一轮运行产物，保证 summary.json / pages 只反映本轮；replayLoad=1 时保留 transitions.txt 供跨轮次加载
 if [ "$REPLAY_LOAD" != "0" ]; then
@@ -198,10 +240,10 @@ fi
 
 echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY"
 rc=$?
 set -e
 
 # 结束再清理一次残留触点
-"${ADB[@]}" shell "input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+"${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
 exit $rc

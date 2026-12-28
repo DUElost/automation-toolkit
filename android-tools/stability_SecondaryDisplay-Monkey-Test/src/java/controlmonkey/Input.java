@@ -102,40 +102,50 @@ final class Input {
         sGestureSeq++;
         seq &= 3;
         Random rnd = sRandom;
-        int a = rnd.nextInt(150) + 50;
-        int b = rnd.nextInt(195) + 50;
+        int w = sProfile.width;
+        int h = sProfile.height;
+        int yMin = (h * 50) / DeviceProfile.DEFAULT_HEIGHT;
+        int yMax = (h * 200) / DeviceProfile.DEFAULT_HEIGHT;
+        int a = rnd.nextInt(yMax - yMin) + yMin;
+        int xMin = (w * 50) / DeviceProfile.DEFAULT_WIDTH;
+        int xMax = (w * 245) / DeviceProfile.DEFAULT_WIDTH;
+        int b = rnd.nextInt(xMax - xMin) + xMin;
+        int left = (w * 20) / DeviceProfile.DEFAULT_WIDTH;
+        int right = (w * 275) / DeviceProfile.DEFAULT_WIDTH;
+        int upper = (h * 30) / DeviceProfile.DEFAULT_HEIGHT;
+        int lower = (h * 200) / DeviceProfile.DEFAULT_HEIGHT;
         int x1;
         int y1;
         int x2;
         int y2;
         if (seq == 0) {
-            x1 = 20;
+            x1 = left;
             y1 = a;
-            x2 = 275;
+            x2 = right;
             y2 = a;
         } else if (seq == 1) {
-            x1 = 275;
+            x1 = right;
             y1 = a;
-            x2 = 20;
+            x2 = left;
             y2 = a;
         } else if (seq == 2) {
             x1 = b;
-            y1 = 200;
+            y1 = lower;
             x2 = b;
-            y2 = 30;
+            y2 = upper;
         } else {
             x1 = b;
-            y1 = 30;
+            y1 = upper;
             x2 = b;
-            y2 = 200;
+            y2 = lower;
         }
         return swipe(x1, y1, x2, y2, 8, 300);
     }
 
     static boolean randTap() {
         Random rnd = sRandom;
-        int x = rnd.nextInt(296);
-        int y = rnd.nextInt(240);
+        int x = rnd.nextInt(sProfile.width);
+        int y = rnd.nextInt(sProfile.height);
         return tap(x, y);
     }
 
@@ -144,12 +154,12 @@ final class Input {
         while (true) {
             long t1 = SystemClock.uptimeMillis();
             KeyEvent down = Platform.makeKeyEvent(t1, t1, 0, 4, 0, 0, -1, 0, 0, 0x101);
-            Platform.setDisplayId(down, 2);
+            Platform.setDisplayId(down, sProfile.displayId);
             boolean downOk = injectKeyEvent(down);
             SystemClock.sleep(30L);
             long t2 = SystemClock.uptimeMillis();
             KeyEvent up = Platform.makeKeyEvent(t2, t2, 1, 4, 0, 0, -1, 0, 0, 0x101);
-            Platform.setDisplayId(up, 2);
+            Platform.setDisplayId(up, sProfile.displayId);
             boolean upOk = injectKeyEvent(up);
             boolean ok = downOk & upOk;
             if (ok) {
@@ -204,14 +214,14 @@ final class Input {
         if (x2 <= x1) {
             x1 = 0;
             y1 = 0;
-            x2 = 296;
-            y2 = 240;
+            x2 = sProfile.width;
+            y2 = sProfile.height;
         }
         if (y2 <= y1) {
             x1 = 0;
             y1 = 0;
-            x2 = 296;
-            y2 = 240;
+            x2 = sProfile.width;
+            y2 = sProfile.height;
         }
         int xm = (x2 - x1) / 8;
         int ym = (y2 - y1) / 8;
