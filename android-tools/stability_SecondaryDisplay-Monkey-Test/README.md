@@ -35,17 +35,24 @@
 ```
 stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
-│   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(大小比较) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
+│   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
 ├── bin/
-│   ├── ControlMonkey.dex   控件感知引擎（app_process；LControlMonkey + LNodeInfo）
+│   ├── ControlMonkey.dex   控件感知引擎（Java 源码经 javac+d8 构建；默认包 ControlMonkey 入口 + controlmonkey/* 模块）
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   ├── RearWake.dex        副屏唤醒小工具
 │   └── A11yProbe2.dex      无障碍节点树验证探针
-├── src/                    smali 源码（ControlMonkey / NodeInfo / RearWake / A11yProbe2）
+├── src/
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物）
+│   ├── RearWake.smali      副屏唤醒小工具（smali）
+│   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
+├── tests/java/controlmonkey/ 单测（SelfTestCore / HostTests / DeviceSelfTest）
 ├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
-├── tools/build_dex.sh      从 src/ 重新组装 dex（需要 smali）
-├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0 复测）
+├── tools/
+│   ├── build_dex.sh        重新组装 dex（ControlMonkey: javac+d8；RearWake/A11yProbe2: smali）
+│   ├── run_tests.sh        测试入口（host/device/all）
+│   └── toolchain.sh        发现 JAVAC/JAVA/D8/ANDROID_JAR（支持环境变量覆盖）
+├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0/P1/P2 证据）
 └── logs/                   测试运行日志（*.log 已被 .gitignore 忽略）
 ```
 
@@ -101,7 +108,25 @@ python3 patch/patch_monkey.py /tmp/monkey_smali /tmp/monkey_d2_smali
 smali a -o bin/monkey_d2.dex /tmp/monkey_d2_smali
 ```
 
-其余 dex（ControlMonkey / RearWake / A11yProbe2）可直接用 `tools/build_dex.sh` 从 `src/` 重新组装（需要 smali 2.5+）。
+ControlMonkey 已迁至 Java 源码（`src/java/`），通过 JDK 8 语法 `javac` + Android build-tools `d8` 构建：
+
+```bash
+./tools/build_dex.sh control   # 生成 bin/ControlMonkey.dex
+```
+
+依赖 `JAVAC` / `JAVA` / `D8` / `ANDROID_JAR`（或 `ANDROID_HOME`）；`tools/toolchain.sh` 会从 PATH、`$ANDROID_HOME`、
+`$HOME/ai-coding-build/jdk*`、`$HOME/ai-coding-build/sdk` 自动查找，也可用同名环境变量显式覆盖。
+`RearWake` / `A11yProbe2` 仍为 smali 源：`./tools/build_dex.sh wake|probe|all`（需要 smali 2.5+）。
+
+### 测试
+
+```bash
+./tools/run_tests.sh host     # 宿主 JVM 纯逻辑单测（无需 Android SDK，CI 可跑）
+./tools/run_tests.sh device   # 构建 dex + 设备端 DeviceSelfTest（纯逻辑 + 隐藏 API 桥 + 产物 I/O，需 adb/副屏）
+./tools/run_tests.sh all      # host + device
+```
+
+设备端单测类为 `controlmonkey.DeviceSelfTest`，以 `app_process` 方式与 `bin/ControlMonkey.dex` 同 classloader 运行。
 
 ## 实测验证
 
@@ -162,28 +187,41 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 
 ## 文件
 
-引擎与源码：`bin/ControlMonkey.dex`、`src/ControlMonkey.smali`、`src/NodeInfo.smali`；
+引擎与源码：`bin/ControlMonkey.dex`、`src/java/`（默认包 `ControlMonkey` 入口 + `controlmonkey/*` 模块）；
+单测：`tests/java/controlmonkey/` + `tools/run_tests.sh`；
 运行脚本：`scripts/run_control_d2.sh`（其余文件见上方「目录」）。
 
 ## 用法
 
+推荐使用 `--key=value` 命名参数（后续只扩展命名参数）：
+
+```bash
+./scripts/run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
+  --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
+  --replay=legacy --replay-load=0 [--empty-retry=0]
+./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
+```
+
+仍兼容旧 14 位置参数（仅保留、不再新增）：
+
 ```bash
 ./scripts/run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget] [replay] [replayLoad]
 # 默认: 200 500 20 0 0 12 heuristic 4 2 40 20 40 1 0
-./scripts/run_control_d2.sh 15 300 20 777 0 12
 # steps<=0 表示不限步数（仅受 runtimeMin 限制；需同时指定 runtimeMin>0，否则脚本报错退出）
 # clickVisit/clickTried/scrollGatePct: fastbot 混合门控阈值（P1-M1 参数化，默认 4/2/40）
 #   clickVisit<=0 或 clickTried<=0 表示禁用对应点击门控；scrollGatePct=0 表示禁用滚动门控
 # satSteps/pageBudget: 按页调度/自适应参数（P1-M2 生效，默认 20/40）；两者同时 <=0 时关闭按页调度与自适应
 #   clickVisit/clickTried/scrollGatePct 在 P1-M2 中作为自适应基线（sBase*），仅 fastbot 门控受自适应影响
-# replay: 1=启用卡页转移回放（P1-M3 默认 1）；0=关闭
+# replay: 1=legacy 启用卡页转移回放（默认 1）；0=off 关闭；--replay=off|legacy|auto（auto 阶段 1 生效，阶段 0 等同 legacy）
 # replayLoad: 非 0=启动加载上一轮 transitions.txt（跨轮次复用，默认 0）；0=运行前清空目录并重建轨迹
+# --empty-retry: 阶段 1 空窗口恢复预留参数（阶段 0 解析但不改变行为）
 ```
 
-设备端直接运行（等价）：
+设备端直接运行（等价；位置参数与命名参数均支持）：
 
 ```bash
 CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey 200 500 20 0 0 12
+CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey --steps=200 --replay=legacy
 ```
 
 脚本附加行为（v3 + P0 + P1-M1/M2/M3）：
@@ -376,6 +414,29 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - 两组合计空窗口 4.28% vs 4.33%（+0.05pp，基本持平），跨组元素并集均 19；`replay=1` 的覆盖收益主要体现在 heuristic，
     fastbot 回放约占 8% 步数。详见 `evidence/p1_m3_replay_20261227.md`「replay=0 消融对照」。
 
+### P2 阶段 0 工程复利底座（2026-12-28）：Java 源码 + javac/d8 + 入库单测 + 命名参数
+
+- 引擎：`bin/ControlMonkey.dex` 46,972 B，md5 `0d902356561e7af18dec7bb767205944`（由 `src/java/` 经 `javac -source 8 -target 8` + `d8` 构建）。
+- 源码拆分（`src/java/controlmonkey/`）：`Engine`（主循环/入口）、`Config`（命名+位置参数解析）、`State`、`NodeInfo`/`Bounds`、
+  `Util`、`NodeOps`、`Pages`（页面/调度/阈值/转移）、`Replay`、`Dialogs`、`Actions`、`A11yTree`、`Input`、
+  `Platform`（隐藏 API 反射桥，集中 `UiAutomation`/`InputManagerGlobal`/`DisplayManagerGlobal`/隐藏事件构造）、`Fastbot`（反射适配，仓库不含 Fastbot API/工件）、`Artifacts`；
+  默认包 `ControlMonkey` 仅保留兼容 `app_process /system/bin ControlMonkey` 的入口。
+- 构建：`tools/build_dex.sh control`（`tools/toolchain.sh` 自动发现 JDK/d8/android.jar，支持 `JAVAC/JAVA/D8/ANDROID_JAR/ANDROID_HOME` 覆盖）；
+  `RearWake`/`A11yProbe2` 仍用 smali 构建；原 `src/ControlMonkey.smali`、`src/NodeInfo.smali` 已移除。
+- 单测入库：`tools/run_tests.sh host`（纯逻辑 `SelfTestCore`，212 checks 通过，无需 Android SDK）、
+  `tools/run_tests.sh device`（`tests/java/controlmonkey/DeviceSelfTest.java`：纯逻辑 + 隐藏 API 桥 + 产物 I/O，226 checks 通过）。
+- 命名参数契约：`--steps --throttle-ms --gesture-pct --seed --runtime-min --depth --decider --click-visit --click-tried
+  --scroll-gate-pct --sat-steps --page-budget --replay=off|legacy|auto --replay-load=0|1 --empty-retry=N`；
+  仅保留原 14 个位置参数向后兼容；脚本内部已改用命名参数调用引擎。`--replay=auto` 与 `--empty-retry` 为阶段 1 预留（阶段 0 分别等同 legacy/忽略）。
+- 等价性：与 `main@b24cee0`（smali dex 31,888 B md5 `aef9bb95…`）在相同 seed=555、20 步 heuristic 直接运行下完整日志 **0 差异**（逐字节一致，含 PAGE/步骤/SUMMARY/PAGES/elements）；
+  fastbot 25 步冒烟通过（含 `FB_CLICK/FB_SCROLL_*` 经反射适配正常）。
+- 4×500×2 回归 A/B（2026-12-28 11:36–12:17，默认 `replay=1/legacy`）：heuristic `1967 ok + 33 empty`、`fail=0`，
+  unique 18/19/18/18（均值 18.25）/并集 19，pages 7/8/8/6（均值 7.25）/标签并集 8，replays 107；
+  fastbot `1929 ok + 69 empty + 2 fail`（瞬态 FB_SCROLL），unique 全 19（均值 19.0）/并集 19，pages 10/9/11/10（均值 10.0）/标签并集 8，replays 149；
+  与 PR #60 基线（heuristic 1921 ok+79 empty/unique 17.75/并集 19/pages 8.25；fastbot 1904 ok+94 empty+2 fail/unique 16.75/并集 19/pages 8.25）
+  相比无覆盖/稳定性回归（并集均 19、rewakes/hardResets 0、无新增 crash/tombstone）；因逻辑等价，数值差异归因于运行批次波动。
+  详见 `evidence/p2_stage0_foundation_20261228.md` 与 `evidence/stage0_equiv_seed555.txt`。
+
 ## 实测结果（2026-12-24）
 
 - 封面屏常态起步：识别并点击 `TextView`（日期/时钟）、`View "Battery 100 percent"`、`ImageView`（壁纸，content-desc），
@@ -523,6 +584,7 @@ fastbot_local/
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
 - fastbot 门控在 P1-M2 中按页自适应（高产页 visit+1/scroll-10，停滞页 visit-1/tried-1/scroll+20），但仍为启发式规则；
   fastbot 在 A/B 中回退启发式约 50%，页面形态并集存在批次波动，空窗口占比 M2 后有所上升（5.35% vs 2.45%），需在后续迭代评估逃逸手势影响。
+- 阶段 0（2026-12-28）已完成 Java 源码化、javac/d8 构建、入库单测与命名参数；`--replay=auto` 与 `--empty-retry` 目前仅解析预留（阶段 1 实施精简版 P2-M1/M2 时生效）。
 - 动作回放/转移图（P1-M3）已实现：回放触发于卡页（mode=2 或同页 ≥6 步），每页连续回放上限 2（切页重置），未尝试边耗尽后按页前缀轮转复用；目标键 `R:`>`D:`>`C:` 且 `findNodeByKey` 仅命中候选节点；跨轮次 `replayLoad` 默认关闭（0），`replay=0` 可关闭回放。`replay=0` 消融（4×500×2）显示：heuristic 覆盖明显依赖回放（unique 均值 17.75 vs 15.75、并集 19 vs 16、pages 8.25 vs 7.00），fastbot 侧无稳定增益（16.75 vs 18.25，受 seed 27182818 离群影响）且回放约占 8% 步数；两组合计空窗口基本持平（4.33% vs 4.28%）。fastbot 覆盖批次波动仍需后续观察。
 - 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（历史上 2/2000 步量级）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，

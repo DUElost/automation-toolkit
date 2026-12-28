@@ -1,0 +1,711 @@
+package controlmonkey;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Random;
+
+import static controlmonkey.State.*;
+import static controlmonkey.Util.*;
+import static controlmonkey.NodeOps.*;
+import static controlmonkey.Pages.*;
+import static controlmonkey.Dialogs.*;
+import static controlmonkey.Artifacts.*;
+
+/** Pure-logic regression tests. Runs on the host JVM (no Android classes) and inside the device test dex. */
+final class SelfTestCore {
+    static int passed;
+
+    private SelfTestCore() {
+    }
+
+    static void check(boolean cond, String msg) {
+        if (!cond) {
+            throw new AssertionError(msg);
+        }
+        passed++;
+    }
+
+    static void eq(Object expected, Object actual, String msg) {
+        if (expected == null ? actual != null : !expected.equals(actual)) {
+            throw new AssertionError(msg + ": expected=" + expected + " actual=" + actual);
+        }
+        passed++;
+    }
+
+    static void eqi(int expected, int actual, String msg) {
+        check(expected == actual, msg + ": expected=" + expected + " actual=" + actual);
+    }
+
+    static NodeInfo node(String cls, String text, String desc, String rid,
+                         int l, int t, int r, int b, boolean clickable, boolean scrollable) {
+        NodeInfo n = new NodeInfo();
+        n.cls = cls;
+        n.text = text;
+        n.desc = desc;
+        n.rid = rid;
+        n.bounds = new Bounds(l, t, r, b);
+        n.clickable = clickable;
+        n.scrollable = scrollable;
+        n.visible = true;
+        n.sig = cls + "#" + text + "#" + desc + "#" + rid;
+        return n;
+    }
+
+    static void reset() {
+        sThrottleMs = 200;
+        sRuntimeMs = 0;
+        sSeed = 1;
+        sStartTime = 0;
+        sMaxSteps = 500;
+        sGesturePct = 15;
+        sMaxDepth = 12;
+        sStepsDone = 0;
+        sInjectedOk = 0;
+        sInjectedFail = 0;
+        sEmptyTree = 0;
+        sRewakes = 0;
+        sHardResets = 0;
+        sVisited = new HashMap<String, Integer>();
+        sPages = new HashMap<String, Integer>();
+        sPageLabels = new ArrayList<String>();
+        sTried = new HashMap<String, Integer>();
+        sLastPage = null;
+        sSamePageStreak = 0;
+        sCurPageId = 0;
+        sFocused = false;
+        sLastLabel = null;
+        sLastTarget = null;
+        sLastOk = 0;
+        sGestureSeq = 0;
+        sUseFastbot = false;
+        sThrVisit = 4;
+        sThrTried = 2;
+        sThrScrollPct = 40;
+        sSatSteps = 20;
+        sPageBudget = 40;
+        sBaseVisit = 4;
+        sBaseTried = 2;
+        sBaseScrollPct = 40;
+        sWinCount = 0;
+        sRootPkg = "";
+        sDlgSig = null;
+        sDlgCount = 0;
+        sDialogs = 0;
+        sDlgSeen = new HashSet<String>();
+        sDlgLog = new StringBuilder();
+        sDlgLogN = 0;
+        sCurStep = 0;
+        sPgSteps = new int[256];
+        sPgLastNew = new int[256];
+        sPgEnter = new int[256];
+        sPgDone = new int[256];
+        sPgUntried = new int[256];
+        sPageMode = 0;
+        sSatEscapes = 0;
+        sEscapes = 0;
+        sAdapts = 0;
+        sPrevVisitedSize = 0;
+        sLastActPageId = 0;
+        sLogPage = 0;
+        sLogMode = 0;
+        sCurStableKey = null;
+        sPendingSrc = null;
+        sPendingKind = null;
+        sPendingTarget = null;
+        sLastTargetKey = null;
+        sTrans = new HashMap<String, String>();
+        sTransTried = new HashSet<String>();
+        sReplays = 0;
+        sReplayOn = true;
+        sReplayLoad = false;
+        sReplayPage = null;
+        sReplayCnt = 0;
+        sReplayMode = 1;
+        sEmptyRetryLimit = 0;
+        sRandom = new Random(12345L);
+    }
+
+    static void run() {
+        passed = 0;
+        testUtil();
+        testBoundsAndNodeOps();
+        testPages();
+        testTransitions();
+        testDialogs();
+        testConfig();
+        testArtifacts();
+    }
+
+    private static void testUtil() {
+        reset();
+        eq("", norm(null), "norm null");
+        eq("", norm(""), "norm empty");
+        eq("#num", norm("12:30"), "norm time");
+        eq("#num", norm("12.5"), "norm decimal");
+        eq("#num", norm("1 2"), "norm space");
+        eq("Mon, Dec 28", norm("Mon, Dec 28"), "norm date");
+        eq("12a", norm("12a"), "norm alnum");
+        eq("", esc(null), "esc null");
+        eq("a&amp;&lt;&gt;&quot;", esc("a&<>\"") , "esc special");
+        eqi(1, clampInt(0, 1, 5), "clamp low");
+        eqi(5, clampInt(9, 1, 5), "clamp high");
+        eqi(3, clampInt(3, 1, 5), "clamp mid");
+        eq(null, sanitizeKey(null), "sanitize null");
+        eq("D:a_b_c_d_e", sanitizeKey("D:a|b\tc\nd\re"), "sanitize special");
+        check(validNodeTarget("R:x"), "valid R");
+        check(!validNodeTarget(null) && !validNodeTarget("-") && !validNodeTarget("fb:rect")
+                && !validNodeTarget("back"), "invalid targets");
+        eq("TAP", kindForLabel("TAP_NODE"), "kind tap");
+        eq("TAP", kindForLabel("FB_CLICK"), "kind fb click");
+        eq("LONG", kindForLabel("ESCAPE_LONG"), "kind escape long");
+        eq("LONG", kindForLabel("FB_LONG_CLICK"), "kind fb long");
+        eq("SWIPE", kindForLabel("REPLAY_SWIPE"), "kind replay swipe");
+        eq("BACK", kindForLabel("FB_BACK"), "kind fb back");
+        eq(null, kindForLabel("GESTURE"), "kind gesture ignored");
+        eq(null, kindForLabel("TAP_RANDOM"), "kind random ignored");
+        eq(null, kindForLabel("FB_SCROLL_TD"), "kind fb scroll ignored");
+        eq(null, kindForLabel(null), "kind null");
+        eq("PERM", dialogTypeName(1), "dlg perm");
+        eq("CONFIRM", dialogTypeName(2), "dlg confirm");
+        eq("SYSTEM_BLOCK", dialogTypeName(3), "dlg block");
+        eq("GENERIC", dialogTypeName(4), "dlg generic");
+        eq("DIALOG", dialogTypeName(9), "dlg default");
+    }
+
+    private static void testBoundsAndNodeOps() {
+        reset();
+        Bounds b = new Bounds(1, 2, 5, 8);
+        eqi(4, b.width(), "bounds width");
+        eqi(6, b.height(), "bounds height");
+        eqi(3, b.centerX(), "bounds cx");
+        eqi(5, b.centerY(), "bounds cy");
+        eq("Rect(1, 2 - 5, 8)", b.toString(), "bounds string");
+        check(b.contains(1, 2) && b.contains(4, 7) && !b.contains(5, 2) && !b.contains(1, 8), "bounds contains");
+
+        NodeInfo btn = node("android.widget.Button", "OK", "", "", 0, 0, 100, 100, true, false);
+        check(isCandidate(btn), "candidate clickable");
+        check(!isCandidate(node("android.widget.FrameLayout", "", "", "", 0, 0, 10, 10, false, false)),
+                "root not candidate");
+        check(isCandidate(node("android.view.View", "", "desc", "", 0, 0, 10, 10, false, false)),
+                "desc candidate");
+        eqi(30, weight(btn), "weight untried");
+        sCurPageId = 1;
+        markVisited(btn);
+        markVisited(btn);
+        eqi(2, visitCount(btn), "visit count");
+        markElemTried(btn);
+        eqi(1, triedElem(btn), "tried count");
+        eqi(19, weight(btn), "weight tried");
+        for (int i = 0; i < 20; i++) {
+            markElemTried(btn);
+        }
+        eqi(1, weight(btn), "weight clamp min");
+        check(fbClickBlocked(btn), "fb click blocked by tried");
+        sThrTried = 0;
+        sThrVisit = 3;
+        check(!fbClickBlocked(btn), "fb click visit below threshold");
+        sThrVisit = 2;
+        check(fbClickBlocked(btn), "fb click blocked by visit");
+        sThrVisit = 0;
+        check(!fbClickBlocked(null), "fb click null");
+        check(!fbClickBlocked(node("x", "y", "", "", 0, 0, 1, 1, true, false)), "fb click unblocked");
+
+        reset();
+        sCurPageId = 3;
+        NodeInfo n = node("android.widget.Button", "T", "D", "com.x:id/btn", 10, 20, 30, 40, true, false);
+        eq("android.widget.Button|T|D|Rect(10, 20 - 30, 40)", nodeTarget(n), "nodeTarget log");
+        eq("R:com.x:id/btn", sLastTargetKey, "target key rid");
+        NodeInfo d = node("android.widget.Button", "T", "a|b\tc", "", 0, 0, 1, 1, true, false);
+        nodeTarget(d);
+        eq("D:a_b_c", sLastTargetKey, "target key desc sanitized");
+        NodeInfo c = node("android.widget.Button", "T", "", "", 0, 0, 1, 1, true, false);
+        nodeTarget(c);
+        eq("C:android.widget.Button", sLastTargetKey, "target key cls");
+        NodeInfo empty = node("", "", "", "", 0, 0, 1, 1, false, false);
+        nodeTarget(empty);
+        eq(null, sLastTargetKey, "target key null");
+
+        reset();
+        ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
+        NodeInfo root = node("android.widget.FrameLayout", "", "", "", 0, 0, 296, 240, false, false);
+        NodeInfo big = node("android.widget.Button", "Big", "", "", 10, 10, 80, 80, true, false);
+        NodeInfo small = node("android.widget.ImageView", "Small", "", "", 20, 20, 40, 40, true, false);
+        nodes.add(root);
+        nodes.add(big);
+        nodes.add(small);
+        eq(small, findNodeAt(nodes, 30, 30), "findNodeAt smallest");
+        eq(null, findNodeAt(nodes, 1, 1), "findNodeAt none");
+        sCurPageId = 1;
+        String mp = markPointTried(nodes, 30, 30);
+        eq("android.widget.ImageView|Small||Rect(20, 20 - 40, 40)", mp, "markPointTried target");
+        eqi(1, triedElem(small), "markPointTried tried");
+        eq("fb:rect", markPointTried(nodes, 1, 1), "markPointTried none");
+
+        reset();
+        sCurPageId = 1;
+        ArrayList<NodeInfo> keyNodes = new ArrayList<NodeInfo>();
+        NodeInfo kroot = node("android.widget.FrameLayout", "", "", "", 0, 0, 296, 240, false, false);
+        NodeInfo kbtn = node("android.widget.Button", "", "MyDesc", "", 0, 0, 10, 10, true, false);
+        NodeInfo krid = node("android.widget.TextView", "x", "", "sigR", 0, 0, 10, 10, true, false);
+        keyNodes.add(kroot);
+        keyNodes.add(kbtn);
+        keyNodes.add(krid);
+        eq(null, findNodeByKey(keyNodes, "C:android.widget.FrameLayout"), "find root filtered");
+        eq(kbtn, findNodeByKey(keyNodes, "C:android.widget.Button"), "find cls candidate");
+        eq(kbtn, findNodeByKey(keyNodes, "D:MyDesc"), "find desc");
+        eq(krid, findNodeByKey(keyNodes, "R:sigR"), "find rid");
+        eq(null, findNodeByKey(keyNodes, "D:nope"), "find miss");
+        eq(null, findNodeByKey(keyNodes, "X:y"), "find bad prefix");
+        eq(null, findNodeByKey(keyNodes, "R"), "find short");
+
+        reset();
+        ArrayList<NodeInfo> textNodes = new ArrayList<NodeInfo>();
+        NodeInfo plain = node("android.widget.TextView", "Delete", "", "", 0, 0, 10, 10, false, false);
+        NodeInfo b1 = node("android.widget.Button", "Cancel", "", "", 0, 0, 10, 10, false, false);
+        textNodes.add(plain);
+        textNodes.add(b1);
+        check(hasExactText(textNodes, "cancel"), "hasExactText case");
+        check(!hasExactText(textNodes, "del"), "hasExactText not contains");
+        check(hasTextContains(textNodes, "Del"), "hasTextContains");
+        check(!hasRidContaining(textNodes, "sub_screen"), "hasRid none");
+        eq(b1, findNodeByTexts(textNodes, new String[]{"Cancel"}), "findNodeByTexts button");
+        eq(null, findNodeByTexts(textNodes, new String[]{"Delete"}), "findNodeByTexts skips non-click textview");
+        eqi(2, countUntried(textNodes), "countUntried");
+        check(hasUntried(textNodes), "hasUntried");
+        sThrScrollPct = 100;
+        check(scrollGate(textNodes), "scrollGate true");
+        sThrScrollPct = 0;
+        check(!scrollGate(textNodes), "scrollGate false");
+        NodeInfo scr = node("androidx.recyclerview.widget.RecyclerView", "", "", "", 0, 0, 10, 10, false, true);
+        textNodes.add(scr);
+        check(hasScrollable(textNodes), "hasScrollable");
+        markElemTried(b1);
+        markElemTried(scr);
+        markElemTried(plain);
+        check(!hasUntried(textNodes), "hasUntried none");
+        eqi(0, countUntried(textNodes), "countUntried none");
+        reset();
+        eq(null, pickCandidate(new ArrayList<NodeInfo>()), "pickCandidate empty");
+        ArrayList<NodeInfo> pc = new ArrayList<NodeInfo>();
+        pc.add(node("a", "x", "", "", 0, 0, 1, 1, true, false));
+        check(pickCandidate(pc) != null, "pickCandidate nonnull");
+    }
+
+    private static void testPages() {
+        reset();
+        ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
+        nodes.add(node("clsA", "A", "dA", "rA", 0, 0, 10, 10, true, false));
+        nodes.add(node("clsB", "B", "", "rB", 0, 0, 10, 10, true, false));
+        eqi(1, Pages.beginPage(nodes), "beginPage id1");
+        eqi(0, sSamePageStreak, "streak initial");
+        eqi(1, sPageLabels.size(), "page label count");
+        eq("clsA|A|dA|nodes=2", sPageLabels.get(0), "page label");
+        eqi(1, Pages.beginPage(nodes), "beginPage same id");
+        eqi(1, sSamePageStreak, "streak increment");
+        nodes.get(1).text = "B2";
+        nodes.get(1).sig = "clsB#B2##rB";
+        eqi(2, Pages.beginPage(nodes), "beginPage new id");
+        eqi(0, sSamePageStreak, "streak reset");
+
+        reset();
+        ArrayList<NodeInfo> kn = new ArrayList<NodeInfo>();
+        kn.add(node("android.widget.TextView", "12:30", "D", "R", 0, 0, 1, 1, true, false));
+        Pages.computeStableKey(kn);
+        String k1 = sCurStableKey;
+        kn.get(0).text = "Thu, Dec 24";
+        kn.get(0).sig = "android.widget.TextView#Thu, Dec 24#D#R";
+        Pages.computeStableKey(kn);
+        eq(k1, sCurStableKey, "stable key ignores text");
+        kn.get(0).desc = "D2";
+        kn.get(0).sig = "android.widget.TextView#Thu, Dec 24#D2#R";
+        Pages.computeStableKey(kn);
+        check(!k1.equals(sCurStableKey), "stable key changes with desc");
+
+        reset();
+        sCurPageId = 1;
+        sSamePageStreak = 0;
+        sCurStep = 0;
+        sSatSteps = 20;
+        sPageBudget = 40;
+        sReplayPage = "old";
+        sReplayCnt = 2;
+        ArrayList<NodeInfo> un = new ArrayList<NodeInfo>();
+        NodeInfo u1 = node("a", "x", "", "", 0, 0, 1, 1, true, false);
+        NodeInfo u2 = node("b", "y", "", "", 0, 0, 1, 1, true, false);
+        un.add(u1);
+        un.add(u2);
+        Pages.updatePageStats(un);
+        eqi(1, sPgSteps[1], "page steps increment");
+        eqi(1, sPgEnter[1], "page enter mark");
+        eqi(2, sPgUntried[1], "page untried");
+        eqi(0, sPageMode, "page mode click");
+        check(sReplayPage == null && sReplayCnt == 0, "page change resets replay limit");
+
+        reset();
+        sCurPageId = 1;
+        sSatSteps = 0;
+        sPageBudget = 1;
+        sSamePageStreak = 1;
+        sPrevVisitedSize = sVisited.size();
+        ArrayList<NodeInfo> un2 = new ArrayList<NodeInfo>();
+        un2.add(node("a", "x", "", "", 0, 0, 1, 1, true, false));
+        Pages.updatePageStats(un2);
+        eqi(2, sPageMode, "budget escape mode");
+        eqi(1, sPgDone[1], "budget marks done");
+        eqi(1, sSatEscapes, "satEscapes increment");
+
+        reset();
+        sCurPageId = 1;
+        sSatSteps = 20;
+        sPageBudget = 40;
+        ArrayList<NodeInfo> scr = new ArrayList<NodeInfo>();
+        NodeInfo sn = node("androidx.recyclerview.widget.RecyclerView", "", "", "", 0, 0, 10, 10, false, true);
+        scr.add(sn);
+        NodeOps.markElemTried(sn);
+        Pages.updatePageStats(scr);
+        eqi(1, sPageMode, "scrollable observation mode");
+
+        reset();
+        sCurPageId = 1;
+        sSatSteps = 20;
+        sPageBudget = 40;
+        sSamePageStreak = 1;
+        sCurStep = 25;
+        sPgEnter[1] = 1;
+        ArrayList<NodeInfo> staleNodes = new ArrayList<NodeInfo>();
+        NodeInfo st = node("a", "x", "", "", 0, 0, 1, 1, true, false);
+        staleNodes.add(st);
+        NodeOps.markElemTried(st);
+        Pages.updatePageStats(staleNodes);
+        eqi(2, sPageMode, "stale escape mode");
+
+        reset();
+        sCurPageId = 1;
+        sSatSteps = 0;
+        sPageBudget = 0;
+        ArrayList<NodeInfo> dis = new ArrayList<NodeInfo>();
+        NodeInfo dn = node("a", "x", "", "", 0, 0, 1, 1, true, false);
+        dis.add(dn);
+        NodeOps.markElemTried(dn);
+        Pages.updatePageStats(dis);
+        eqi(0, sPageMode, "scheduling disabled mode");
+
+        reset();
+        sUseFastbot = false;
+        sCurPageId = 1;
+        sSamePageStreak = 0;
+        sPgSteps[1] = 6;
+        sPgLastNew[1] = 5;
+        sPgUntried[1] = 2;
+        Pages.adaptThresholds();
+        eqi(0, sAdapts, "adapt disabled for heuristic");
+
+        reset();
+        sUseFastbot = true;
+        sCurPageId = 1;
+        sSamePageStreak = 4;
+        sCurStep = 10;
+        sPgSteps[1] = 6;
+        sPgLastNew[1] = 10;
+        sPgUntried[1] = 2;
+        Pages.adaptThresholds();
+        eqi(1, sAdapts, "adapt productive");
+        eqi(5, sThrVisit, "adapt visit up");
+        eqi(2, sThrTried, "adapt tried unchanged");
+        eqi(30, sThrScrollPct, "adapt scroll down");
+
+        reset();
+        sUseFastbot = true;
+        sCurPageId = 1;
+        sSamePageStreak = 4;
+        sCurStep = 20;
+        sPgSteps[1] = 6;
+        sPgLastNew[1] = 0;
+        sPgEnter[1] = 1;
+        sPgUntried[1] = 2;
+        Pages.adaptThresholds();
+        eqi(1, sAdapts, "adapt stale");
+        eqi(3, sThrVisit, "adapt visit down");
+        eqi(1, sThrTried, "adapt tried down");
+        eqi(60, sThrScrollPct, "adapt scroll up");
+
+        reset();
+        sUseFastbot = true;
+        sCurPageId = 1;
+        sSamePageStreak = 0;
+        sCurStep = 10;
+        sPgSteps[1] = 6;
+        sPgLastNew[1] = 10;
+        sPgUntried[1] = 2;
+        sBaseVisit = 8;
+        sBaseScrollPct = 0;
+        sThrVisit = 8;
+        sThrTried = 2;
+        sThrScrollPct = 0;
+        Pages.adaptThresholds();
+        eqi(8, sThrVisit, "adapt visit clamp high");
+        eqi(0, sThrScrollPct, "adapt scroll base zero kept");
+        eqi(0, sAdapts, "adapt no change no count");
+
+        reset();
+        sCurStableKey = "src";
+        sLastOk = 1;
+        sLastLabel = "TAP_NODE";
+        sLastTarget = "android.widget.Button|OK||Rect(0, 0 - 1, 1)";
+        sLastTargetKey = "R:com.x:id/ok";
+        Pages.setPendingAction();
+        eq("src", sPendingSrc, "pending src");
+        eq("TAP", sPendingKind, "pending kind");
+        eq("R:com.x:id/ok", sPendingTarget, "pending target");
+        sLastTarget = "-";
+        Pages.setPendingAction();
+        check(sPendingSrc == null && sPendingKind == null && sPendingTarget == null, "pending invalid target cleared");
+        sLastOk = 0;
+        sLastTarget = "valid";
+        Pages.setPendingAction();
+        check(sPendingSrc == null, "pending lastOk zero cleared");
+        sLastOk = 1;
+        sLastLabel = "GESTURE";
+        Pages.setPendingAction();
+        check(sPendingSrc == null, "pending ignored label cleared");
+        sLastLabel = "BACK";
+        sLastTarget = "back";
+        Pages.setPendingAction();
+        eq("BACK", sPendingKind, "pending back kind");
+        eq("-", sPendingTarget, "pending back target");
+        sPendingSrc = "keep";
+        sCurStableKey = null;
+        Pages.setPendingAction();
+        eq("keep", sPendingSrc, "pending kept when stable key null");
+    }
+
+    private static void testTransitions() {
+        reset();
+        sPendingSrc = "A";
+        sPendingKind = "TAP";
+        sPendingTarget = "D:x";
+        sCurStableKey = "B";
+        Pages.recordTransition();
+        eq("B", sTrans.get("A|TAP|D:x"), "transition recorded");
+        check(sPendingSrc == null, "transition clears pending");
+        sPendingSrc = "B";
+        sPendingKind = "TAP";
+        sPendingTarget = "D:y";
+        sCurStableKey = "B";
+        Pages.recordTransition();
+        eqi(1, sTrans.size(), "same page not recorded");
+        sTrans.clear();
+        for (int i = 0; i < 200; i++) {
+            sTrans.put("S" + i + "|TAP|D:z", "T" + i);
+        }
+        sPendingSrc = "S999";
+        sPendingKind = "TAP";
+        sPendingTarget = "D:new";
+        sCurStableKey = "Dst";
+        Pages.recordTransition();
+        eqi(200, sTrans.size(), "transition cap 200");
+        sPendingSrc = "S0";
+        sPendingKind = "TAP";
+        sPendingTarget = "D:z";
+        sCurStableKey = "Updated";
+        Pages.recordTransition();
+        eq("Updated", sTrans.get("S0|TAP|D:z"), "transition update existing at cap");
+    }
+
+    private static void testDialogs() {
+        reset();
+        Dialogs.initDlgKeywords();
+        eqi(10, sKwAllow.length, "kw allow size");
+        eqi(6, sKwCancel.length, "kw cancel size");
+        eq("Allow", sKwAllow[4], "kw allow content");
+        eq("取消", sKwCancel[1], "kw cancel content");
+
+        reset();
+        ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
+        sRootPkg = "com.android.permissioncontroller";
+        eqi(1, Dialogs.detectDialog(nodes), "detect permission dialog");
+        sRootPkg = "android";
+        sFocused = true;
+        eqi(4, Dialogs.detectDialog(nodes), "detect generic system dialog");
+        nodes.add(node("android.widget.TextView", "System UI isn't responding", "", "", 0, 0, 1, 1, false, false));
+        eqi(3, Dialogs.detectDialog(nodes), "detect system block");
+        reset();
+        nodes.clear();
+        nodes.add(node("android.widget.TextView", "Delete this photo?", "", "com.x:id/sub_screen_delete_title", 0, 0, 1, 1, false, false));
+        eqi(2, Dialogs.detectDialog(nodes), "detect confirm rid");
+        reset();
+        nodes.clear();
+        nodes.add(node("android.widget.Button", "Delete", "", "", 0, 0, 1, 1, true, false));
+        nodes.add(node("android.widget.Button", "Cancel", "", "", 0, 0, 1, 1, true, false));
+        eqi(2, Dialogs.detectDialog(nodes), "detect confirm text en");
+        reset();
+        nodes.clear();
+        nodes.add(node("android.widget.Button", "删除", "", "", 0, 0, 1, 1, true, false));
+        nodes.add(node("android.widget.Button", "取消", "", "", 0, 0, 1, 1, true, false));
+        eqi(2, Dialogs.detectDialog(nodes), "detect confirm text cn");
+        reset();
+        eqi(0, Dialogs.detectDialog(new ArrayList<NodeInfo>()), "detect none");
+
+        reset();
+        sLastPage = "abc";
+        String sig = Integer.toHexString("abc".hashCode());
+        Dialogs.registerDialog();
+        eq(sig, sDlgSig, "dialog sig");
+        eqi(1, sDlgCount, "dialog count 1");
+        check(sDlgSeen.contains(sig), "dialog seen");
+        Dialogs.registerDialog();
+        eqi(2, sDlgCount, "dialog count 2");
+        sLastPage = "def";
+        Dialogs.registerDialog();
+        eqi(1, sDlgCount, "dialog new sig count 1");
+        eqi(2, sDlgSeen.size(), "dialog pages 2");
+
+        reset();
+        sCurStep = 5;
+        sRootPkg = "p";
+        sDlgSig = "s";
+        sCurPageId = 2;
+        sDlgCount = 3;
+        Dialogs.appendDialogEvent(1, "DLG_ALLOW", 1);
+        eq("{\"step\":5,\"type\":\"PERM\",\"pkg\":\"p\",\"sig\":\"s\",\"pageId\":2,\"count\":3,\"action\":\"DLG_ALLOW\",\"ok\":1}",
+                sDlgLog.toString(), "dialog event json");
+        Dialogs.appendDialogEvent(2, "DLG_DISMISS", 0);
+        eqi(2, sDlgLogN, "dialog event count");
+        check(sDlgLog.toString().startsWith("{\"step\":5") && sDlgLog.toString().contains("},{"), "dialog event comma");
+    }
+
+    private static void testConfig() {
+        Config c = Config.parse(new String[0]);
+        eqi(200, c.steps, "default steps");
+        eq(500L, c.throttleMs, "default throttle");
+        eqi(20, c.gesturePct, "default gesture");
+        eq(0L, c.seed, "default seed");
+        eq(0L, c.runtimeMs, "default runtime");
+        eqi(12, c.depth, "default depth");
+        check(!c.useFastbot, "default heuristic");
+        eqi(4, c.clickVisit, "default clickVisit");
+        eqi(2, c.clickTried, "default clickTried");
+        eqi(40, c.scrollGatePct, "default scrollGate");
+        eqi(20, c.satSteps, "default satSteps");
+        eqi(40, c.pageBudget, "default pageBudget");
+        eqi(1, c.replayMode, "default replay legacy");
+        check(!c.replayLoad, "default replayLoad");
+        eqi(0, c.emptyRetry, "default emptyRetry");
+
+        String[] pos = {"60", "300", "15", "20261228", "2", "8", "fastbot", "3", "1", "50", "10", "20", "0", "1"};
+        Config p = Config.parse(pos);
+        eqi(60, p.steps, "pos steps");
+        eq(300L, p.throttleMs, "pos throttle");
+        eqi(15, p.gesturePct, "pos gesture");
+        eq(20261228L, p.seed, "pos seed");
+        eq(120000L, p.runtimeMs, "pos runtime");
+        eqi(8, p.depth, "pos depth");
+        check(p.useFastbot, "pos decider");
+        eqi(3, p.clickVisit, "pos clickVisit");
+        eqi(1, p.clickTried, "pos clickTried");
+        eqi(50, p.scrollGatePct, "pos scrollGate");
+        eqi(10, p.satSteps, "pos satSteps");
+        eqi(20, p.pageBudget, "pos pageBudget");
+        eqi(0, p.replayMode, "pos replay off");
+        check(p.replayLoad, "pos replayLoad");
+
+        Config n = Config.parse(new String[]{
+                "--steps=60", "--throttle-ms=250", "--gesture-pct=25", "--seed=42",
+                "--runtime-min=1", "--depth=10", "--decider=fastbot", "--click-visit=5",
+                "--click-tried=3", "--scroll-gate-pct=35", "--sat-steps=15", "--page-budget=30",
+                "--replay=auto", "--replay-load=true", "--empty-retry=2"
+        });
+        eqi(60, n.steps, "named steps");
+        eq(250L, n.throttleMs, "named throttle");
+        eqi(25, n.gesturePct, "named gesture");
+        eq(42L, n.seed, "named seed");
+        eq(60000L, n.runtimeMs, "named runtime");
+        eqi(10, n.depth, "named depth");
+        check(n.useFastbot, "named decider");
+        eqi(5, n.clickVisit, "named clickVisit");
+        eqi(3, n.clickTried, "named clickTried");
+        eqi(35, n.scrollGatePct, "named scrollGate");
+        eqi(15, n.satSteps, "named satSteps");
+        eqi(30, n.pageBudget, "named pageBudget");
+        eqi(2, n.replayMode, "named replay auto");
+        check(n.replayLoad, "named replayLoad");
+        eqi(2, n.emptyRetry, "named emptyRetry");
+        eqi(1, Config.parse(new String[]{"--replay=legacy"}).replayMode, "named replay legacy");
+        eqi(0, Config.parse(new String[]{"--replay=off"}).replayMode, "named replay off");
+        eqi(0, Config.parse(new String[]{"--replay=0"}).replayMode, "named replay 0");
+        check(!Config.parse(new String[]{"--replay-load=off"}).replayLoad, "named replay-load off");
+
+        Config mix = Config.parse(new String[]{"10", "--steps=20", "--depth", "7"});
+        eqi(20, mix.steps, "named overrides positional");
+        eqi(7, mix.depth, "named space value");
+        try {
+            Config.parse(new String[]{"--nope=1"});
+            check(false, "unknown named option must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            Config.parse(new String[]{"--steps"});
+            check(false, "missing value must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            Config.parse(new String[]{"--replay=bogus"});
+            check(false, "invalid replay must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+
+        reset();
+        n.apply();
+        eqi(60, sMaxSteps, "apply steps");
+        eqi(2, sReplayMode, "apply replayMode");
+        check(sReplayOn, "apply replayOn auto");
+        check(sReplayLoad, "apply replayLoad");
+        eqi(2, sEmptyRetryLimit, "apply emptyRetry");
+        eqi(5, sThrVisit, "apply clickVisit");
+    }
+
+    private static void testArtifacts() {
+        reset();
+        sUseFastbot = true;
+        sSeed = 7;
+        sStepsDone = 3;
+        sInjectedOk = 2;
+        sInjectedFail = 1;
+        sEmptyTree = 4;
+        sVisited.put("a", 1);
+        sVisited.put("b", 2);
+        sPages.put("p", 1);
+        sRewakes = 0;
+        sHardResets = 0;
+        sDialogs = 1;
+        sDlgSeen.add("d");
+        sSatEscapes = 2;
+        sEscapes = 3;
+        sAdapts = 4;
+        sReplays = 5;
+        sTrans.put("s|TAP|D:x", "d");
+        sThrVisit = 4;
+        sThrTried = 2;
+        sThrScrollPct = 40;
+        sSatSteps = 20;
+        sPageBudget = 40;
+        String json = Artifacts.buildSummaryJson();
+        eq("{\"decider\":\"fastbot\",\"seed\":7,\"steps\":3,\"ok\":2,\"fail\":1,\"empty\":4,"
+                + "\"uniqueNodes\":2,\"pages\":1,\"rewakes\":0,\"hardResets\":0,\"dialogs\":1,"
+                + "\"dialogPages\":1,\"satEscapes\":2,\"escapes\":3,\"adapts\":4,\"replays\":5,"
+                + "\"transitions\":1,\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
+                + "\"satSteps\":20,\"pageBudget\":40}}", json, "summary json");
+        String path = "/tmp/controlmonkey_selftest.txt";
+        Artifacts.writeText(path, "hello-测试");
+        eq("hello-测试", Artifacts.readText(path), "write/read text");
+        new java.io.File(path).delete();
+        Artifacts.writeText(null, "x");
+        Artifacts.writeText("/tmp/controlmonkey_selftest.txt", null);
+        eq(null, Artifacts.readText(null), "read null path");
+        eq(null, Artifacts.readText("/tmp/no_such_controlmonkey_file"), "read missing");
+    }
+}

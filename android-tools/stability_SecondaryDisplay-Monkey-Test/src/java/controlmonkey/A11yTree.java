@@ -1,0 +1,217 @@
+package controlmonkey;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.util.SparseArray;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static controlmonkey.State.*;
+import static controlmonkey.Util.*;
+
+/** Accessibility tree access, window selection, page XML snapshots and display wake/reset. */
+final class A11yTree {
+    private A11yTree() {
+    }
+
+    static void connect() {
+        Platform.connectUiAutomation();
+    }
+
+    static AccessibilityNodeInfo getRoot2() {
+        SparseArray<?> all = Platform.getWindowsOnAllDisplays();
+        List<?> windows = all == null ? null : (List<?>) all.get(2);
+        int winCount = 0;
+        AccessibilityNodeInfo firstRoot = null;
+        boolean firstFocused = false;
+        AccessibilityNodeInfo overlayRoot = null;
+        boolean overlayFocused = false;
+        if (windows != null) {
+            winCount = windows.size();
+            for (int i = 0; i < winCount; i++) {
+                AccessibilityWindowInfo win = (AccessibilityWindowInfo) windows.get(i);
+                AccessibilityNodeInfo root = win.getRoot();
+                if (root == null) {
+                    continue;
+                }
+                String pkg = cs(root.getPackageName());
+                boolean focused = win.isFocused();
+                if (firstRoot == null) {
+                    firstRoot = root;
+                    firstFocused = focused;
+                }
+                if (isOverlayPkg(pkg, focused)) {
+                    overlayRoot = root;
+                    overlayFocused = focused;
+                    break;
+                }
+            }
+        }
+        sWinCount = winCount;
+        AccessibilityNodeInfo chosen;
+        boolean chosenFocused;
+        if (overlayRoot != null) {
+            chosen = overlayRoot;
+            chosenFocused = overlayFocused;
+        } else {
+            chosen = firstRoot;
+            chosenFocused = firstFocused;
+        }
+        sFocused = chosenFocused;
+        if (chosen != null) {
+            sRootPkg = cs(chosen.getPackageName());
+            return chosen;
+        }
+        sRootPkg = "";
+        return null;
+    }
+
+    static boolean isOverlayPkg(String pkg, boolean focused) {
+        if (pkg == null) {
+            return false;
+        }
+        if (pkg.contains("permissioncontroller")) {
+            return true;
+        }
+        if (pkg.contains("packageinstaller")) {
+            return true;
+        }
+        if (!focused) {
+            return false;
+        }
+        if (pkg.equals("android")) {
+            return true;
+        }
+        return pkg.contains("systemui");
+    }
+
+    static void collectNodes(AccessibilityNodeInfo root, int depth, ArrayList<NodeInfo> out) {
+        if (root == null || depth > sMaxDepth) {
+            return;
+        }
+        Rect rect = new Rect();
+        root.getBoundsInScreen(rect);
+        if (rect.width() > 0 && rect.height() > 0) {
+            NodeInfo node = new NodeInfo();
+            node.cls = cs(root.getClassName());
+            node.text = norm(cs(root.getText()));
+            node.desc = cs(root.getContentDescription());
+            String rid = root.getViewIdResourceName();
+            node.rid = rid == null ? "" : rid;
+            node.bounds = new Bounds(rect.left, rect.top, rect.right, rect.bottom);
+            node.clickable = root.isClickable();
+            node.scrollable = root.isScrollable();
+            node.visible = true;
+            node.sig = node.cls + "#" + node.text + "#" + node.desc + "#" + node.rid;
+            out.add(node);
+        }
+        int count = root.getChildCount();
+        for (int i = 0; i < count; i++) {
+            collectNodes(root.getChild(i), depth + 1, out);
+        }
+    }
+
+    static String buildPageXml(AccessibilityNodeInfo root) {
+        StringBuilder sb = new StringBuilder();
+        nodeXml(root, 0, sb, 0);
+        return sb.toString();
+    }
+
+    private static void nodeXml(AccessibilityNodeInfo node, int index, StringBuilder sb, int depth) {
+        if (node == null || depth > 25) {
+            return;
+        }
+        sb.append("<node index=\"").append(index)
+                .append("\" text=\"").append(esc(cs(node.getText())))
+                .append("\" resource-id=\"").append(esc(node.getViewIdResourceName()))
+                .append("\" class=\"").append(esc(cs(node.getClassName())))
+                .append("\" package=\"").append(esc(cs(node.getPackageName())))
+                .append("\" content-desc=\"").append(esc(cs(node.getContentDescription())))
+                .append("\" checkable=\"").append(node.isCheckable())
+                .append("\" checked=\"").append(node.isChecked())
+                .append("\" clickable=\"").append(node.isClickable())
+                .append("\" enabled=\"").append(node.isEnabled())
+                .append("\" focusable=\"").append(node.isFocusable())
+                .append("\" focused=\"").append(node.isFocused())
+                .append("\" scrollable=\"").append(node.isScrollable())
+                .append("\" long-clickable=\"").append(node.isLongClickable())
+                .append("\" password=\"").append(node.isPassword())
+                .append("\" selected=\"").append(node.isSelected())
+                .append("\" bounds=\"[");
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        sb.append(r.left).append(',').append(r.top).append("][").append(r.right).append(',').append(r.bottom).append("]\">");
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            nodeXml(node.getChild(i), i, sb, depth + 1);
+        }
+        sb.append("</node>");
+    }
+
+    static boolean a11yClickByTexts(AccessibilityNodeInfo root, String[] keywords) {
+        if (root == null) {
+            return false;
+        }
+        for (int k = 0; k < keywords.length; k++) {
+            String kw = keywords[k];
+            List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByText(kw);
+            if (found == null) {
+                continue;
+            }
+            int n = found.size();
+            for (int i = 0; i < n; i++) {
+                AccessibilityNodeInfo node = found.get(i);
+                if (node == null) {
+                    continue;
+                }
+                boolean eligible = node.isClickable() || cs(node.getClassName()).contains("Button");
+                if (!eligible) {
+                    continue;
+                }
+                String text = cs(node.getText());
+                String desc = cs(node.getContentDescription());
+                if ((text.equalsIgnoreCase(kw) || desc.equalsIgnoreCase(kw)) && node.performAction(0x10)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean isDisplay2On() {
+        return Platform.isDisplay2On();
+    }
+
+    static void tryWake() {
+        Context ctx = Platform.getSystemContext();
+        KeyEvent keyEvent = new KeyEvent(0, 49);
+        Intent intent = new Intent("com.android.externaldisplay.action.REAR_GESTURE_KEY");
+        intent.putExtra("android.intent.extra.KEY_EVENT", keyEvent);
+        intent.addFlags(0x11000000);
+        intent.setComponent(new ComponentName("com.android.externaldisplay",
+                "com.android.externaldisplay.secondary.RearGestureKeyReceiver"));
+        ctx.sendBroadcast(intent);
+    }
+
+    static void hardReset() {
+        try {
+            Runtime.getRuntime().exec(new String[]{
+                    "sh", "-c",
+                    "(am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120) >/dev/null 2>&1"
+            }).waitFor();
+        } catch (Exception e) {
+            p("[ControlMonkey] hardReset failed: " + e);
+        }
+        if (!isDisplay2On()) {
+            tryWake();
+        }
+        SystemClock.sleep(800L);
+    }
+}

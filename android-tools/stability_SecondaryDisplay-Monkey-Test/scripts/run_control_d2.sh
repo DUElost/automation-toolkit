@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # 副屏控件感知测试引擎 (ControlMonkey v3)：只针对 display 2（296x240）
-# 用法: ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget] [replay] [replayLoad]
+# 用法1(位置参数，向后兼容，最多 14 个):
+#   ./run_control_d2.sh [steps] [throttleMs] [gesturePct] [seed] [runtimeMin] [depth] [decider] [clickVisit] [clickTried] [scrollGatePct] [satSteps] [pageBudget] [replay] [replayLoad]
+# 用法2(推荐命名参数，--key=value，后续只扩展命名参数):
+#   ./run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
+#     --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
+#     --replay=legacy --replay-load=0 [--empty-retry=0]
 # 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12 decider=heuristic
-#       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40 replay=1 replayLoad=0
+#       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40 replay=1(legacy) replayLoad=0
+#   --replay: off|legacy|auto（兼容位置参数 0/1；auto 为阶段 1 预留，阶段 0 行为同 legacy）
+#   --empty-retry: 阶段 1 空窗口恢复预留参数（阶段 0 解析但不改变行为）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -44,9 +51,70 @@ fi
 ADB=(adb -s "$ANDROID_SERIAL")
 CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
-STEPS="${1:-200}"; THROTTLE="${2:-500}"; GEST="${3:-20}"; SEED="${4:-0}"; RT="${5:-0}"; DEPTH="${6:-12}"; DECIDER="${7:-heuristic}"
-CLICK_VISIT="${8:-4}"; CLICK_TRIED="${9:-2}"; SCROLL_GATE="${10:-40}"; SAT_STEPS="${11:-20}"; PAGE_BUDGET="${12:-40}"
-REPLAY="${13:-1}"; REPLAY_LOAD="${14:-0}"
+STEPS=200; THROTTLE=500; GEST=20; SEED=0; RT=0; DEPTH=12; DECIDER=heuristic
+CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
+REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=0
+# 第一遍：位置参数（仅前 14 个，保持向后兼容）
+_pos=0
+for a in "$@"; do
+  case "$a" in --*) continue ;; esac
+  _pos=$((_pos + 1))
+  case $_pos in
+    1) STEPS="$a" ;; 2) THROTTLE="$a" ;; 3) GEST="$a" ;; 4) SEED="$a" ;; 5) RT="$a" ;;
+    6) DEPTH="$a" ;; 7) DECIDER="$a" ;; 8) CLICK_VISIT="$a" ;; 9) CLICK_TRIED="$a" ;;
+    10) SCROLL_GATE="$a" ;; 11) SAT_STEPS="$a" ;; 12) PAGE_BUDGET="$a" ;;
+    13) REPLAY="$a" ;; 14) REPLAY_LOAD="$a" ;;
+    *) echo "位置参数最多 14 个（多余：$a）；新选项请使用 --key=value" >&2; exit 2 ;;
+  esac
+done
+# 第二遍：命名参数（--key=value），覆盖同名位置参数
+for a in "$@"; do
+  case "$a" in
+    --steps=*) STEPS="${a#*=}" ;;
+    --throttle-ms=*|--throttle=*) THROTTLE="${a#*=}" ;;
+    --gesture-pct=*) GEST="${a#*=}" ;;
+    --seed=*) SEED="${a#*=}" ;;
+    --runtime-min=*) RT="${a#*=}" ;;
+    --depth=*) DEPTH="${a#*=}" ;;
+    --decider=*) DECIDER="${a#*=}" ;;
+    --click-visit=*) CLICK_VISIT="${a#*=}" ;;
+    --click-tried=*) CLICK_TRIED="${a#*=}" ;;
+    --scroll-gate-pct=*) SCROLL_GATE="${a#*=}" ;;
+    --sat-steps=*) SAT_STEPS="${a#*=}" ;;
+    --page-budget=*) PAGE_BUDGET="${a#*=}" ;;
+    --replay=*)
+      v="${a#*=}"
+      case "$v" in
+        off|0) REPLAY=0 ;;
+        legacy|1) REPLAY=1 ;;
+        auto) REPLAY=auto ;;
+        *) echo "无效 --replay=$v（可选 off|legacy|auto）" >&2; exit 2 ;;
+      esac
+      ;;
+    --replay-load=*)
+      v="${a#*=}"
+      case "$v" in
+        0|false|off) REPLAY_LOAD=0 ;;
+        1|true|on) REPLAY_LOAD=1 ;;
+        *) echo "无效 --replay-load=$v（可选 0|1|true|false）" >&2; exit 2 ;;
+      esac
+      ;;
+    --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
+    --*=*) echo "未知命名参数: $a" >&2; exit 2 ;;
+    --*) echo "命名参数请使用 --key=value 形式: $a" >&2; exit 2 ;;
+  esac
+done
+# 位置参数 replay/replayLoad 兼容：任意非 0 等价开启
+case "$REPLAY" in
+  auto) REPLAY_ARG=auto ;;
+  0|off) REPLAY=0; REPLAY_ARG=off ;;
+  *) REPLAY_ARG=legacy ;;
+esac
+case "$REPLAY_LOAD" in
+  0|false|off) REPLAY_LOAD=0 ;;
+  1|true|on) REPLAY_LOAD=1 ;;
+  *) if [ "$REPLAY_LOAD" -ne 0 ] 2>/dev/null; then REPLAY_LOAD=1; else REPLAY_LOAD=0; fi ;;
+esac
 FB_LOCAL="${FASTBOT_LOCAL_DIR:-$HOME/fastbot_local}"
 if [ "$STEPS" -le 0 ] && [ "$RT" -le 0 ]; then
   echo "steps<=0 表示不限步数，需同时指定 runtimeMin>0（当前 steps=$STEPS runtimeMin=$RT 会无限运行）" >&2
@@ -75,7 +143,6 @@ done
 "${ADB[@]}" shell 'for pkg in com.myos.camera com.android.externaldisplay; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant $pkg $perm 2>/dev/null; done; done; true' >/dev/null 2>&1 || true
 
 CP="$CTL"
-EXTRA_ARG="$DECIDER"
 if [ "$DECIDER" = "fastbot" ]; then
   FB_JARS_REMOTE="/data/local/tmp/monkeyq.jar:/data/local/tmp/fastbot-thirdpart.jar"
   # 设备缺失时尝试从本地（不入库）推送
@@ -130,7 +197,7 @@ fi
 
 echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey $STEPS $THROTTLE $GEST $SEED $RT $DEPTH $EXTRA_ARG $CLICK_VISIT $CLICK_TRIED $SCROLL_GATE $SAT_STEPS $PAGE_BUDGET $REPLAY $REPLAY_LOAD"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY"
 rc=$?
 set -e
 
