@@ -11,7 +11,7 @@ description: Fill Tinno moxueyuan online exams using local answer bank (7月考�
 
 ## 工作目录
 
-`python-tools/universal_Skill`
+`python-tools/universal_moxueyuan_exam`
 
 ## 检查清单
 

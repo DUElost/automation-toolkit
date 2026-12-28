@@ -1,4 +1,4 @@
-# universal_Skill — 魔学院考试自动填答
+# universal_moxueyuan_exam — 魔学院考试自动填答
 
 基于本地答案库（如 `7月考试.txt`），用 Playwright 在魔学院（moxueyuan）考试页按**题干 + 选项文字**自动勾选。
 
@@ -29,7 +29,7 @@
 ### 安装依赖
 
 ```powershell
-cd python-tools\universal_Skill
+cd python-tools\universal_moxueyuan_exam
 
 # 建议使用虚拟环境（可选）
 python -m venv .venv
@@ -50,7 +50,7 @@ python -m playwright install chromium
 ### 目录结构（常用）
 
 ```text
-python-tools/universal_Skill/
+python-tools/universal_moxueyuan_exam/
 ├── 7月考试.txt                 # 答案库
 ├── exam_entry_qr.png           # 答题入口二维码（推荐路径，ASCII 文件名）
 ├── README.md
@@ -75,7 +75,7 @@ python-tools/universal_Skill/
 
 ## 推荐流程：PC 扫码登录 + 答题二维码填答
 
-在 `python-tools/universal_Skill` 下执行。
+在 `python-tools/universal_moxueyuan_exam` 下执行。
 
 ### 1. 解析答案库
 
