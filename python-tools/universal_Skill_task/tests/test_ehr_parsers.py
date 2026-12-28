@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT))
 
 from ehr_attendance import looks_like_attendance_page, parse_punches_from_text, parse_punches_map_from_text
 from ehr_overtime_query import (
+    looks_like_overtime_query_page,
     parse_existing_overtime_from_text,
     parse_existing_overtime_map_from_text,
 )
@@ -33,6 +34,10 @@ REAL_ATTENDANCE = """
 
 REAL_OVERTIME = """
 平日加班	10/08/2026	19:00	10/08/2026	23:00	4.00	0.00	4.00	原因
+"""
+
+REAL_OVERTIME_QUERY_HEADER = """
+加班类别	开始	结束	加班时数	扣餐时数	实际计划
 """
 
 # Rest day: 卡钟记录 is empty and the only times sit inside the 班值 label.
@@ -69,6 +74,15 @@ def test_looks_like_attendance_page_rejects_blank_render():
     assert looks_like_attendance_page(REAL_ATTENDANCE) is True
     assert looks_like_attendance_page("") is False
     assert looks_like_attendance_page("首页 我的考勤 加班查询") is False
+
+
+def test_looks_like_overtime_query_page_rejects_blank_render():
+    assert looks_like_overtime_query_page(REAL_OVERTIME) is True
+    assert looks_like_overtime_query_page(REAL_OVERTIME_QUERY_HEADER) is True
+    assert looks_like_overtime_query_page("") is False
+    assert looks_like_overtime_query_page("首页 我的考勤 加班查询") is False
+    blank_as_missing = parse_existing_overtime_map_from_text("", [date(2026, 12, 21)])
+    assert blank_as_missing[date(2026, 12, 21)] is None
 
 
 def test_parse_existing_overtime():

@@ -27,7 +27,11 @@ from config import AppConfig, ConfigError, load_config
 from ehr_attendance import AttendanceReadError, read_punches_for_days
 from ehr_nav import EhrNavError, wait_ehr_home_ready
 from ehr_overtime_apply import OvertimeApplyError, prefill_overtime_form, submit_overtime_form
-from ehr_overtime_query import read_existing_overtime, read_existing_overtime_for_days
+from ehr_overtime_query import (
+    OvertimeQueryReadError,
+    read_existing_overtime,
+    read_existing_overtime_for_days,
+)
 from feishu_notify import FeishuNotifyError, notify_account_results, notify_failure
 from navigate_ehr import NavigateEhrError, open_ehr
 from overtime_decision import Decision, build_decision, format_decision
@@ -256,6 +260,7 @@ def _run_single_account(
             EhrNavError,
             OvertimeApplyError,
             AttendanceReadError,
+            OvertimeQueryReadError,
             TimesheetError,
             OvertimeMealError,
         ) as exc:

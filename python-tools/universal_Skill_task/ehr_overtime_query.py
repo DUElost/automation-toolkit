@@ -13,6 +13,10 @@ from ehr_attendance import collect_page_text
 from ehr_nav import open_overtime_query
 from overtime_rules import ExistingOvertime
 
+
+class OvertimeQueryReadError(RuntimeError):
+    """Overtime query page did not render, so existing rows cannot be trusted."""
+
 _TIME_RE = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
 _DATE_RE = re.compile(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})")
 _REAL_ROW_RE = re.compile(
@@ -71,6 +75,41 @@ def parse_existing_overtime_from_text(text: str, target: date) -> Optional[Exist
     return parse_existing_overtime_map_from_text(text, [target])[target]
 
 
+def looks_like_overtime_query_page(text: str) -> bool:
+    """True when the overtime query table actually rendered.
+
+    A blank EHR render also yields no rows, which must not be read as
+    "no existing overtime that day". Home shortcuts that only mention
+    加班查询 are not enough.
+    """
+    if not text:
+        return False
+    if "加班类别" in text and "加班时数" in text:
+        return True
+    return any(
+        _existing_from_line(line.strip()) is not None
+        for line in text.splitlines()
+        if line.strip()
+    )
+
+
+def _collect_rendered_overtime_query_text(page: Page) -> str:
+    open_overtime_query(page)
+    page.wait_for_timeout(3_000)
+    text = collect_page_text(page)
+    if looks_like_overtime_query_page(text):
+        return text
+
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_timeout(3_000)
+    open_overtime_query(page)
+    page.wait_for_timeout(3_000)
+    text = collect_page_text(page)
+    if looks_like_overtime_query_page(text):
+        return text
+    raise OvertimeQueryReadError(f"加班查询 did not render query content. url={page.url}")
+
+
 def read_existing_overtime_for_days(
     page: Page,
     targets: Sequence[date],
@@ -78,9 +117,10 @@ def read_existing_overtime_for_days(
     """Open 加班查询 once and parse rows for all target dates."""
     if not targets:
         return {}
-    open_overtime_query(page)
-    page.wait_for_timeout(3_000)
-    return parse_existing_overtime_map_from_text(collect_page_text(page), targets)
+    return parse_existing_overtime_map_from_text(
+        _collect_rendered_overtime_query_text(page),
+        targets,
+    )
 
 
 def read_existing_overtime(page: Page, target: date) -> Optional[ExistingOvertime]:
