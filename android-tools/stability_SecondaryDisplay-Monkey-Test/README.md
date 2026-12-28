@@ -366,7 +366,15 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - 与 M2 基线（fastbot unique 17.75/并集 19、pages 10.0/8；heuristic 18.0/18、pages 7.0/8）相比：
     heuristic 并集 18→19（补齐 Corgi 元素）、fastbot 并集持平 19；pages 标签并集 10 / 9（含空标签与节点数变体）；
     空窗口 3.95% / 4.7%（基线 3.0% / 4.95%）；回放 126 / 156 次全部 `ok=1`。
-  - 本轮未单独跑 `replay=0` 消融对照（基线取 M2 A/B），见证据文件结论。
+- `replay=0` 消融对照（4 seed × 500 步 × 2 组，2026-12-28 09:41–10:22，其余参数/seed 与 `replay=1` 配对一致）：
+  - heuristic：`1934 ok + 66 empty`、`fail=0`、replays 0；uniqueNodes 16/15/16/16（均值 15.75），pages 全 7（均值 7.0），
+    并集 **16 元素 / 7 页面标签**；对比 `replay=1`（17.75 / 19 / 8.25 / 10）：unique 均值 +2.00、并集 +3（补回 Dark beach、
+    `home_time_image`、`home_date`）、pages 均值 +1.25，空窗口 +0.65pp（3.30% vs 3.95%）；
+  - fastbot：`1895 ok + 105 empty`、`fail=0`、replays 0；uniqueNodes 16/19/19/19（均值 18.25），pages 8/8/9/10（均值 8.75），
+    并集 **19 元素 / 9 页面标签**；对比 `replay=1`（16.75 / 19 / 8.25 / 9）：unique 均值 −1.50（seed 27182818 12 vs 19 离群）、
+    pages −0.50、并集持平，空窗口 −0.55pp（5.25% vs 4.70%）；fastbot 侧未观测到回放稳定增益；
+  - 两组合计空窗口 4.28% vs 4.33%（+0.05pp，基本持平），跨组元素并集均 19；`replay=1` 的覆盖收益主要体现在 heuristic，
+    fastbot 回放约占 8% 步数。详见 `evidence/p1_m3_replay_20261227.md`「replay=0 消融对照」。
 
 ## 实测结果（2026-12-24）
 
@@ -515,7 +523,7 @@ fastbot_local/
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
 - fastbot 门控在 P1-M2 中按页自适应（高产页 visit+1/scroll-10，停滞页 visit-1/tried-1/scroll+20），但仍为启发式规则；
   fastbot 在 A/B 中回退启发式约 50%，页面形态并集存在批次波动，空窗口占比 M2 后有所上升（5.35% vs 2.45%），需在后续迭代评估逃逸手势影响。
-- 动作回放/转移图（P1-M3）已实现：回放触发于卡页（mode=2 或同页 ≥6 步），每页连续回放上限 2（切页重置），未尝试边耗尽后按页前缀轮转复用；目标键 `R:`>`D:`>`C:` 且 `findNodeByKey` 仅命中候选节点；跨轮次 `replayLoad` 默认关闭（0），`replay=0` 可关闭回放；本轮未单独做 `replay=0` 消融对照。fastbot 在 2026-12-28 重测中 seed 27182818 仅覆盖 12 元素，覆盖波动仍需后续观察。
+- 动作回放/转移图（P1-M3）已实现：回放触发于卡页（mode=2 或同页 ≥6 步），每页连续回放上限 2（切页重置），未尝试边耗尽后按页前缀轮转复用；目标键 `R:`>`D:`>`C:` 且 `findNodeByKey` 仅命中候选节点；跨轮次 `replayLoad` 默认关闭（0），`replay=0` 可关闭回放。`replay=0` 消融（4×500×2）显示：heuristic 覆盖明显依赖回放（unique 均值 17.75 vs 15.75、并集 19 vs 16、pages 8.25 vs 7.00），fastbot 侧无稳定增益（16.75 vs 18.25，受 seed 27182818 离群影响）且回放约占 8% 步数；两组合计空窗口基本持平（4.33% vs 4.28%）。fastbot 覆盖批次波动仍需后续观察。
 - 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（历史上 2/2000 步量级）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，
   `aim`/`MonkeyTestAi.sh`/`aimwd` 改为启动本引擎），或新增 `monkey_d2_*` 脚本族，无需改 aim.jar。
