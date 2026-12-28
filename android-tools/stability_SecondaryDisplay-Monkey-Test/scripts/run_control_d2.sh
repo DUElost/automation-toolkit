@@ -196,7 +196,7 @@ else
   "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 fi
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY ----"
 set +e
 "${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY"
 rc=$?

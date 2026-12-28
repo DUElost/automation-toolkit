@@ -831,12 +831,13 @@ final class SelfTestCore {
         sink.downFailures = 1;
         check(Swipe.run(sink, 10, 20, 20, 20, 2, 200), "swipe down retry success");
         eq("0@10,20;0@10,20;2@15,20;1@20,20;", sink.log.toString(), "swipe down retry actions");
-        eqi(2, sink.sleeps, "swipe down retry sleeps");
+        eqi(3, sink.sleeps, "swipe down retry sleeps incl backoff");
 
         sink = new FakeSwipeSink();
         sink.downFailures = 2;
         check(!Swipe.run(sink, 10, 20, 20, 20, 2, 200), "swipe down twice fails");
         eq("0@10,20;0@10,20;", sink.log.toString(), "swipe down twice actions");
+        eqi(1, sink.sleeps, "swipe down retry backoff sleeps");
 
         sink = new FakeSwipeSink();
         sink.failAction = Swipe.ACTION_MOVE;

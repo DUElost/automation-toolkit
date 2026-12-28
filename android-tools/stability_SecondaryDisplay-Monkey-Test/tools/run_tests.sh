@@ -93,6 +93,14 @@ run_e2e() {
   if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
   build_and_push_test_dex "$serial"
   adb -s "$serial" shell "am force-stop com.myos.camera; input -d 2 keyevent KEYCODE_BACK; input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+  # 先唤醒副屏（RearWake），避免息屏时 input swipe 无法拉起相机
+  adb -s "$serial" shell "settings put system rear_display_sleep_timeout_sec 0" >/dev/null 2>&1 || true
+  adb -s "$serial" push "$ROOT/bin/RearWake.dex" /data/local/tmp/RearWake.dex >/dev/null
+  adb -s "$serial" shell "CLASSPATH=/data/local/tmp/RearWake.dex app_process /system/bin RearWake" >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    adb -s "$serial" shell "cmd display get-displays 2>/dev/null | grep 'Display id 2' | grep -q 'state ON'" >/dev/null 2>&1 && break
+    sleep 0.5
+  done
   sleep 1
   adb -s "$serial" shell "input -d 2 swipe 30 120 260 120 200" >/dev/null 2>&1 || true
   local i pid=""
@@ -111,7 +119,7 @@ run_e2e() {
   printf '%s\n' "$out"
   if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q "HARD_RESET_E2E_OK"; then
     echo "hardReset E2E failed rc=$rc" >&2
-    exit "${rc:-1}"
+    if [ "$rc" -ne 0 ]; then exit "$rc"; else exit 1; fi
   fi
   local after
   after="$(adb -s "$serial" shell "pidof com.myos.camera 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"

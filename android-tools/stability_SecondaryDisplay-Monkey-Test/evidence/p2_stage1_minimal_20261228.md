@@ -1,7 +1,7 @@
 # ControlMonkey P2 阶段 1 验证：精简版 P2（空窗口观测 / 安全滑动 / auto 回放 / 硬复位 E2E）（2026-12-28）
 
 - 设备：`MLY-LX2`（Android 16 / API 36，root），副屏 logical display id = 2（296x240）
-- 引擎：`bin/ControlMonkey.dex` 51,500 B，md5 `9bd82799783bbbcadbec50cae16251d6`（Java 源码构建；含阶段 1 实现及 PR #63 复核修复）
+- 引擎：`bin/ControlMonkey.dex` 51,524 B，md5 `0f1a7d52b94bdbc6fae94da58d3c48e3`（Java 源码构建；含阶段 1 实现、PR #63 复核修复与 PR #64 复核 P2 修复）
 - 基线：Stage 0 引擎（47,552 B，md5 `3d04f7ab…`）与 PR #61 `replay=0` 消融
 - 依据：Issue #62 规划者裁决路线 A 阶段 1（精简版 P2：先观测后定点治理）
 
@@ -44,12 +44,12 @@
 - `DeviceSelfTest` 新增 `hardreset` 模式与 `tools/run_tests.sh e2e`：拉起副屏相机（`input -d 2 swipe` 右滑）→ 校验 `pidof com.myos.camera` 非空 →
   `A11yTree.connect()`/`hardReset()` → 校验 `sPending*` 清空、相机进程退出、`isDisplay2On`、`getRoot2` 恢复非空且根包不再是 `com.myos.camera`、
   `tryWake()` 亦清空 `pending`。
-- 实测输出：`HARD_RESET_E2E camera_before=11619 camera_after= pkg_before=com.myos.camera pkg_after=com.android.externaldisplay display2_on=true`，`HARD_RESET_E2E_OK checks=7`（最终 dex 复跑）。
+- 实测输出：`HARD_RESET_E2E camera_before=19329 camera_after= pkg_before=com.myos.camera pkg_after=com.android.externaldisplay display2_on=true`，`HARD_RESET_E2E_OK checks=7`（最终 dex 复跑；`run_e2e` 先经 RearWake 唤醒副屏）。
 
 ### 5. 单测与脚本
 
-- `SelfTestCore` 新增 `Empty`、`ReplayPolicy`、`Swipe`、summary JSON 新字段测试；`tools/run_tests.sh host` → `HOST_TESTS_OK checks=255`。
-- `tools/run_tests.sh device` → `DEVICE_TESTS_OK checks=271`（纯逻辑 + 隐藏 API 桥 + 产物 I/O 于 `/data/local/tmp/ControlMonkeyTest` 并清理）。
+- `SelfTestCore` 新增 `Empty`、`ReplayPolicy`、`Swipe`、summary JSON 新字段测试；`tools/run_tests.sh host` → `HOST_TESTS_OK checks=256`。
+- `tools/run_tests.sh device` → `DEVICE_TESTS_OK checks=272`（纯逻辑 + 隐藏 API 桥 + 产物 I/O 于 `/data/local/tmp/ControlMonkeyTest` 并清理）。
 - `tools/run_tests.sh e2e` 真机 hardReset E2E 通过。
 
 ## 空窗口根因观测 A/B（`replay=legacy`, `--empty-retry=0`，4×500×2）
@@ -79,7 +79,7 @@
 
 - 时间：2026-12-28 15:19:58–16:01:42（heuristic 15:19:58–15:40:30；fastbot 15:40:31–16:01:42）。
 - 日志：`ab_heur_500_seed*_20261228_15*.log`（`ab_summary_heur_20261228_151958.txt`）；`ab_fb_500_seed*_20261228_15*/16*.log`（`ab_summary_fb_20261228_154030.txt`）。
-- 验证所用 dex md5 `d67a3c53af988f1bc9cb051e34f4385c`（与最终 `9bd82799…` 仅差 Config usage 文案，行为一致）。
+- 验证所用 dex md5 `d67a3c53af988f1bc9cb051e34f4385c`（与最终 `0f1a7d52…` 仅差 Config usage 文案与 DOWN 重试 80ms 退避，成功路径行为一致）。
 
 | 组 | seed | steps(ok) | fail | empty | uniqueNodes | pages | replays | raw/final empty（recovered） |
 |---|---|---|---|---|---|---|---|---|
@@ -121,9 +121,18 @@
   6 次 fail 为既有瞬态（两次 3 连败：step 476–478 `FB_CLICK ok=0`、step 686–688 `FB_SCROLL_RL/TD + FB_CLICK ok=0`，均发生在
   `nodes=5` 的 `com.android.externaldisplay:id/mode_camera` 过场页，下一动作即恢复相机/封面屏；同类瞬态在 Stage0/PR #60 基线亦有出现）。
 
+## PR #64 复核 P2 修复（第二轮）
+
+- **合并冲突（P1）**：rebase `origin/main`（`a0ca08c`），解决 `docs/project-guide.md` 冲突并保留 Tinno 与 SecondaryDisplay 两侧变更记录。
+- **`run_e2e` 退出码 bug**：改为 `if [ "$rc" -ne 0 ]; then exit "$rc"; else exit 1; fi`（`rc=0` 但缺 `HARD_RESET_E2E_OK` 时不再误返回 0）；
+  并在滑屏拉起相机前设置 `rear_display_sleep_timeout_sec=0`、推送/运行 `RearWake.dex` 唤醒副屏并等待 `Display id 2 state ON`。
+- **`Swipe.run` DOWN 重试退避**：`ACTION_DOWN` 首次失败后先 `sink.sleep(80L)` 再重试，避免立即撞上同一窗口瞬态；`SelfTestCore.testSwipe` 断言重试成功 sleeps=3、连续两败 sleeps=1（checks 255→256）。
+- **日志/证据小瑕疵**：`run_control_d2.sh` 启动横幅补充 `emptyRetry=$EMPTY_RETRY`；证据结论改为“两组合计 raw 91→final 88，其中 fastbot 单组 71→68”。
+- 修复后重建 `bin/ControlMonkey.dex`（51,524 B，md5 `0f1a7d52b94bdbc6fae94da58d3c48e3`）；host 256 / device 272 checks + e2e 7 checks 通过。
+
 ## 结论
 
-- 空窗口观测：133 次空窗口全为 `no_root`/`no_win`（off=0）；启用 `waitRoot2()` 后同时保留 raw/final 口径，验证 A/B 恢复 3 次（fastbot raw 91→final 88）；
+- 空窗口观测：133 次空窗口全为 `no_root`/`no_win`（off=0）；启用 `waitRoot2()` 后同时保留 raw/final 口径，验证 A/B 恢复 3 次（两组合计 raw 91→final 88，其中 fastbot 单组 71→68）；
   240ms 步内重查收益有限，后续可评估更长等待或保留默认 2 次的权衡。
 - 回放 auto：heuristic 行为保持（replays 117，动态预算生效但未触顶）；fastbot 回放由 legacy 143 降至 19（仅 mode==2，-86.7%），覆盖并集 19，符合“fastbot 仅 mode==2 触发”的裁决。
 - 安全滑动：`swipe()` 已区分 DOWN/中段失败（DOWN 仅重试 1 次、中段/UP 补 ACTION_CANCEL），单测覆盖；

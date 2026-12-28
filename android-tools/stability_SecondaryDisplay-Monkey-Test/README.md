@@ -440,7 +440,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ### P2 阶段 1：精简版 P2（2026-12-28）：空窗口观测 / auto 回放 / 安全滑动 / hardReset E2E
 
-- 引擎：`bin/ControlMonkey.dex` 51,500 B，md5 `9bd82799783bbbcadbec50cae16251d6`。
+- 引擎：`bin/ControlMonkey.dex` 51,524 B，md5 `0f1a7d52b94bdbc6fae94da58d3c48e3`。
 - **空窗口观测 + `waitRoot2()`**：`Empty.classifyEmpty(displayOn,winCount)`（off>no_win>no_root）+ `summary.json` 新字段
   `emptyReasons`/`emptyRetries`/`emptyRecovered`/`emptyRaw` + `[ControlMonkey] EMPTY_STATS ... rawPct/finalPct`；
   `Engine` 仅在最终 SKIP 时重新分类并累计原因，恢复成功时同一步继续（不记 SKIP/步号）；观测 A/B（`empty-retry=0`，4×500×2）中 133 次空窗口
@@ -450,7 +450,8 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - **安全 `swipe()`**：新增 `Swipe.run` 状态机 — DOWN 失败仅重试 1 次；DOWN 成功后 MOVE/UP 失败补发 `ACTION_CANCEL` 且不重试；`Input.swipe` 委托之。
 - **`clearPending()` 下沉 + E2E**：`A11yTree.tryWake()`/`hardReset()` 内部清 pending；`tools/run_tests.sh e2e` 拉起副屏相机后调用 `hardReset()`，
   验证进程退出、副屏恢复、pending 清空（`HARD_RESET_E2E_OK`）。
-- 测试：`tools/run_tests.sh host` 255 checks；`tools/run_tests.sh device` 271 checks；`e2e` 通过。
+- 测试：`tools/run_tests.sh host` 256 checks；`tools/run_tests.sh device` 272 checks；`e2e` 通过（先 RearWake 唤醒再滑屏拉起相机）。
+- PR #64 复核修复：rebase main 解决 changelog 冲突；`run_e2e` 退出码修正 + RearWake 唤醒；`Swipe` DOWN 重试前 80ms 退避；启动横幅打印 `emptyRetry`。
 - 验证 A/B（`--replay=auto --empty-retry=2`，4×500×2，15:19–16:01）：heuristic `1980 ok + 20 empty`、`fail=0`、replays 117（5.9%，未触顶 10% 预算）、
   unique 均值 15.25 / 并集 16（本轮批次缺封面屏 3 元素）；fastbot `1929 ok + 68 empty + 3 fail`（瞬态 FB_CLICK）、replays 19（仅 mode==2，较 legacy 143 降 86.7%）、
   unique 均值 18.25 / 并集 19；`emptyRecovered=3`（fastbot raw 71→final 68）。

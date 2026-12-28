@@ -36,6 +36,7 @@ final class Swipe {
             if (!sink.inject(downTime, sink.uptime(), ACTION_DOWN, x1, y1)) {
                 if (!retriedDown) {
                     retriedDown = true;
+                    sink.sleep(80L);
                     continue;
                 }
                 return false;
