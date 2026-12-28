@@ -146,6 +146,83 @@ class TinnoRegressionEntryTest(unittest.TestCase):
 
         self.assertIsNone(matched)
 
+    def test_find_regression_match_treats_p532a_and_p532aa_as_same_532_prefix(self) -> None:
+        matching_rules = SimpleNamespace(
+            required_exact_fields=["affect_project", "environment", "exp_class"],
+            cause_similarity_threshold=0.9,
+        )
+        prefixes = ["P532AA", "P532A"]
+        current_row = {
+            "summary": "[自动化][P532AA][Total Number 1][P532AA_EVT_16.0_DailyBuild_userdebug_202612210001][开关机][Reboot]kernel_crash发生Reboot",
+            "specialty": "开关机",
+            "affect_project": "PFDCAA",
+            "environment": "*Package:* kernel_crash",
+            "exp_class": "Reboot",
+            "caused_by": '{"reboot_reason":" kernel_crash"}',
+            "build_version": "P532AA_EVT_16.0_DailyBuild_userdebug_202612210001",
+        }
+        snapshot_rows = [
+            {
+                "jira_key": "PFDCAA-1174",
+                "summary": "[自动化][P532AA][Total Number 1][P532A-16-1221V231][开关机][Reboot]kernel_crash发生Reboot",
+                "affect_project": "PFDCAA",
+                "environment": "*Package:* kernel_crash",
+                "exp_class": "Reboot",
+                "caused_by": '{"reboot_reason":" kernel_crash"}',
+                "build_version": "P532A-16-1221V231",
+            }
+        ]
+
+        matched = self.module.find_regression_match(
+            current_row,
+            snapshot_rows,
+            matching_rules,
+            version_prefixes=prefixes,
+        )
+
+        self.assertIsNotNone(matched)
+        self.assertEqual("PFDCAA-1174", matched["jira_key"])
+
+    def test_find_regression_match_shares_paanx_carrier_prefixes(self) -> None:
+        matching_rules = SimpleNamespace(
+            required_exact_fields=["affect_project", "environment", "exp_class"],
+            cause_similarity_threshold=0.9,
+        )
+        prefixes = ["MLD-NX2", "MLD-NX3", "MLD-NX3Carrier", "MLD-NX3-Claro", "MLD-NX3-Tigo"]
+
+        def make_row(version, **extra):
+            row = {
+                "summary": f"[自动化][P535AA][Total Number 1][{version}][MonkeyAEE][Java (JE)]a发生Java (JE)",
+                "affect_project": "PAANX",
+                "environment": "*Package:* com.android.settings",
+                "exp_class": "Java (JE)",
+                "caused_by": "java.lang.RuntimeException: crash",
+                "build_version": version,
+            }
+            row.update(extra)
+            return row
+
+        current_row = make_row("MLD-NX3-Tigo-16-261218V178", specialty="MonkeyAEE")
+        for history_version in ("MLD-NX3Carrier-16-261010V9", "MLD-NX3-Claro-16-261027V56"):
+            with self.subTest(history_version=history_version):
+                matched = self.module.find_regression_match(
+                    current_row,
+                    [make_row(history_version, jira_key="PAANX-100")],
+                    matching_rules,
+                    version_prefixes=prefixes,
+                )
+                self.assertIsNotNone(matched)
+                self.assertEqual("PAANX-100", matched["jira_key"])
+                self.assertEqual(
+                    "MLD-NX3-Tigo-16-261218V178",
+                    self.module._match_current_version_by_board(
+                        history_version, ["MLD-NX3-Tigo-16-261218V178"], version_prefixes=prefixes
+                    ),
+                )
+
+        self.assertEqual("MLD-NX2", self.module.canonical_version_prefix("MLD-NX2-16-261218V178", prefixes))
+        self.assertEqual("MLD-NX3", self.module.canonical_version_prefix("MLD-NX3-16-261219V184", prefixes))
+
     def test_extract_specialty_from_row_normalizes_test_case_label(self) -> None:
         row = {
             "Summary": "普通摘要",

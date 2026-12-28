@@ -51,6 +51,7 @@ from tinno_batch_jira_common import (
     parse_summary_tokens,
     resolve_project_key,
     transition_issue_to_closed,
+    transition_issue_to_in_progress,
     update_issue_fields,
 )
 from tinno_upload_template_common import (
@@ -73,7 +74,12 @@ from tinno_anr_hold import (
     is_anr_issue,
     parse_occurrence_count,
 )
-from tinno_regression_executor import _is_sprd_version_project, decide_action, evaluate_regression_pass
+from tinno_regression_executor import (
+    _is_sprd_version_project,
+    decide_action,
+    evaluate_regression_pass,
+    is_parseable_sprd_build_version,
+)
 from tinno_regression_matcher import is_strong_match
 from tinno_regression_models import load_regression_rules
 from tinno_regression_report import write_excel_summary
@@ -427,6 +433,9 @@ def _is_usable_local_build_version(value: Any, *, allow_sprd: bool = False) -> b
     # 532/SPRD 专属分支：P532AA_EVT_..._202611090000（8位日期或12位时间戳）
     if allow_sprd and re.search(r"(?:^|[^0-9])20\d{6}(?:\d{4})?(?:[^0-9]|$)", text):
         return True
+    # 532 手动短版本：P532A-16-1221V231，按月日解析
+    if allow_sprd and is_parseable_sprd_build_version(text):
+        return True
     return False
 
 
@@ -453,6 +462,10 @@ def bind_local_build_versions(
         row_project = str(project_key or infer_history_project_key(row) or "").strip()
         allow_sprd = _is_sprd_version_project(row_project, sprd_version_project_keys)
         if not _is_usable_local_build_version(build_version, allow_sprd=allow_sprd):
+            overlay_version = str(row.get("build_version") or "").strip()
+            if _is_usable_local_build_version(overlay_version, allow_sprd=allow_sprd):
+                row["build_version"] = overlay_version
+                continue
             missing_keys.append(jira_key)
             continue
         row["build_version"] = build_version
@@ -466,6 +479,134 @@ def bind_local_build_versions(
             f"{preview}{suffix}"
         )
     return snapshot_rows
+
+
+def _snapshot_description(row: Dict[str, Any]) -> str:
+    payload = _load_issue_raw_payload(row)
+    fields = payload.get("fields", {}) if isinstance(payload, dict) else {}
+    return str(fields.get("description") or row.get("description") or "").strip()
+
+
+def _extract_history_build_version(row: Dict[str, Any], *, allow_sprd: bool) -> str:
+    candidates = [
+        extract_version_from_summary(row.get("summary")),
+        str(row.get("build_version") or "").strip(),
+    ]
+    description = _snapshot_description(row)
+    version_match = re.search(r"\*Version\*:\s*(\S+)", description, flags=re.IGNORECASE)
+    if version_match:
+        candidates.append(version_match.group(1).strip())
+    for candidate in candidates:
+        text = str(candidate or "").strip()
+        if _is_usable_local_build_version(text, allow_sprd=allow_sprd):
+            return text
+    return ""
+
+
+def _resolve_history_exp_class(row: Dict[str, Any]) -> str:
+    exp_class = str(row.get("exp_class") or "").strip()
+    if exp_class:
+        return exp_class
+    return _extract_environment_value(row.get("environment"), "ExpClass")
+
+
+def _history_issue_fields_complete(row: Dict[str, Any]) -> bool:
+    return bool(
+        str(row.get("summary") or "").strip()
+        and str(row.get("environment") or "").strip()
+        and str(row.get("caused_by") or "").strip()
+        and _resolve_history_exp_class(row)
+    )
+
+
+def backfill_missing_history_issues(
+    snapshot_rows: List[Dict[str, Any]],
+    project_db: DatabaseManager | None,
+    *,
+    project_key: Any = None,
+    sprd_version_project_keys: Any = None,
+    persist: bool = False,
+) -> List[Dict[str, Any]]:
+    """Backfill exported history issues whose local build_version is missing.
+
+    persist=False keeps the parsed version on the snapshot only, for dry-run.
+    Incomplete fields or unparseable versions are left unchanged so bind still fails.
+    Existing local build_version values are never overwritten.
+    """
+    if not snapshot_rows or project_db is None:
+        return snapshot_rows
+
+    filled_rows: List[Dict[str, Any]] = []
+    for row in snapshot_rows:
+        current = dict(row)
+        jira_key = str(current.get("jira_key") or "").strip()
+        row_project = str(project_key or infer_history_project_key(current) or "").strip()
+        allow_sprd = _is_sprd_version_project(row_project, sprd_version_project_keys)
+        local_row = get_project_history_issue(project_db, jira_key) or {}
+        local_version = str(local_row.get("build_version") or "").strip()
+        if jira_key and _is_usable_local_build_version(local_version, allow_sprd=allow_sprd):
+            filled_rows.append(current)
+            continue
+        if not jira_key or not _history_issue_fields_complete(current):
+            filled_rows.append(current)
+            continue
+        parsed_version = _extract_history_build_version(current, allow_sprd=allow_sprd)
+        if not parsed_version:
+            filled_rows.append(current)
+            continue
+
+        current["exp_class"] = _resolve_history_exp_class(current)
+        current["build_version"] = parsed_version
+        logger.info(
+            "%s 历史单 %s 出现版本 %s",
+            "预演补录" if not persist else "补录",
+            jira_key,
+            parsed_version,
+        )
+        if persist:
+            environment = str(current.get("environment") or "")
+            payload = {
+                "jira_key": jira_key,
+                "status": str(current.get("status") or "Open"),
+                "summary": str(current.get("summary") or ""),
+                "normalized_summary": str(current.get("summary") or ""),
+                "test_environment": environment,
+                "raw_caused_by": str(current.get("caused_by") or ""),
+                "assignee": None,
+                "bug_severity": "B",
+                "priority": "Medium",
+                "description": _snapshot_description(current),
+                "resolution": str(current.get("resolution") or ""),
+                "package_name": _extract_environment_value(environment, "Package"),
+                "exp_class": _resolve_history_exp_class(current),
+                "exp_type": _extract_environment_value(environment, "ExpType"),
+                "cur_process": _extract_environment_value(environment, "CurProcess"),
+                "version": parsed_version,
+                "count": _extract_total_number(current.get("summary")),
+                "device_count": 0,
+                "source_file": "",
+                "raw_data": {"backfilled_from_jira": True, "build_version": parsed_version},
+                "fix_version": str(current.get("fix_version") or ""),
+                "build_version": parsed_version,
+                "regression_pass_count": 0,
+                "verified_versions": [],
+            }
+            if local_row:
+                project_db.update_main_table_record(
+                    jira_key,
+                    {
+                        "build_version": parsed_version,
+                        "version": parsed_version,
+                        "summary": payload["summary"],
+                        "test_environment": environment,
+                        "raw_caused_by": payload["raw_caused_by"],
+                        "exp_class": payload["exp_class"],
+                    },
+                )
+            else:
+                project_db.insert_issue(payload)
+        filled_rows.append(current)
+    return filled_rows
 
 
 def backfill_issue_state_from_project_history(store: RegressionStore | None, project_db: DatabaseManager | None) -> int:
@@ -719,6 +860,20 @@ def _row_version_text(row: Dict[str, Any]) -> str:
     return extract_version_from_summary(row.get("summary"))
 
 
+def canonical_version_prefix(version: Any, prefixes: list[str] | None = None) -> str:
+    """Return the registered prefix; 532 short form P532A shares the P532AA board,
+    and the PAANX carrier prefixes share one board."""
+    text = str(version or "").strip()
+    prefix = match_version_prefix(text, prefixes)
+    if prefix.upper() in {"P532A", "P532AA"}:
+        return "P532AA"
+    if prefix.upper() in {"MLD-NX3CARRIER", "MLD-NX3-CLARO", "MLD-NX3-TIGO"}:
+        return "MLD-NX3Carrier"
+    if re.match(r"P532A{1,2}(?:[-_]|$)", text, flags=re.IGNORECASE):
+        return "P532AA"
+    return prefix
+
+
 def _match_current_version_by_board(
     build_version: Any,
     version_candidates: list[str],
@@ -729,10 +884,10 @@ def _match_current_version_by_board(
     if not cleaned:
         return fallback
     prefixes = list(version_prefixes) if version_prefixes is not None else registered_version_prefixes()
-    build_prefix = match_version_prefix(str(build_version or ""), prefixes)
+    build_prefix = canonical_version_prefix(build_version, prefixes)
     if not build_prefix:
         return fallback
-    matched = [item for item in cleaned if match_version_prefix(item, prefixes) == build_prefix]
+    matched = [item for item in cleaned if canonical_version_prefix(item, prefixes) == build_prefix]
     if not matched:
         return None
     return max(matched, key=_version_sort_key)
@@ -961,13 +1116,13 @@ def find_regression_match(
     threshold = getattr(matching_rules, "cause_similarity_threshold", 0.9)
     exact_fields = getattr(matching_rules, "required_exact_fields", None)
     prefixes = list(version_prefixes) if version_prefixes is not None else registered_version_prefixes()
-    current_prefix = match_version_prefix(_row_version_text(current_row), prefixes)
+    current_prefix = canonical_version_prefix(_row_version_text(current_row), prefixes)
     current_specialty = extract_specialty_from_row(current_row)
     candidates = []
     for history_row in snapshot_rows:
         if current_specialty and extract_specialty_from_row(history_row) != current_specialty:
             continue
-        if current_prefix and match_version_prefix(_row_version_text(history_row), prefixes) != current_prefix:
+        if current_prefix and canonical_version_prefix(_row_version_text(history_row), prefixes) != current_prefix:
             continue
         if is_strong_match(current_row, history_row, threshold, exact_fields=exact_fields):
             candidates.append(history_row)
@@ -1121,7 +1276,7 @@ def build_history_issue_main_comment(
             app_version = normalized_candidate.split(" ", 1)[1].strip() or "/"
             break
 
-    if action in {"OPEN_LIKE_UPDATE", "DUPLICATE_COMMENT"}:
+    if action in {"OPEN_LIKE_UPDATE", "NEED_INFO_TO_IN_PROGRESS", "DUPLICATE_COMMENT", "RESOLVED_FIXED_RECURRENCE_COMMENT"}:
         remark = f"自动化回归命中历史单 {history_key}，当前版本 {current_version} 再次复现，请继续跟进。"
     elif action == "WONT_FIX_KEEP":
         remark = f"自动化回归再次命中历史单 {history_key}，当前版本 {current_version} 继续复现，请重新关注评估。"
@@ -2110,11 +2265,11 @@ def process_regression_pass_candidates(
         verified_versions = _load_verified_versions(issue_state.get("verified_versions"))
         project_key = infer_history_project_key(history_row)
         effective_current_version = current_version
-        history_prefix = match_version_prefix(str(history_row.get("build_version") or ""), prefixes)
+        history_prefix = canonical_version_prefix(str(history_row.get("build_version") or ""), prefixes)
         batch_versions = [str(item) for item in (current_version_candidates or []) if str(item).strip()]
         if str(current_version or "").strip():
             batch_versions.append(str(current_version))
-        batch_prefixes = {match_version_prefix(item, prefixes) for item in batch_versions}
+        batch_prefixes = {canonical_version_prefix(item, prefixes) for item in batch_versions}
         batch_prefixes.discard("")
         ignore_prefix = bool(getattr(args, "ignore_version_prefix_for_regression", False))
         if history_prefix and history_prefix not in batch_prefixes and not ignore_prefix:
@@ -2360,7 +2515,12 @@ def execute_decision(
             }
 
         if matched_row and not getattr(decision, "recreate_issue", False):
-            if action == "OPEN_LIKE_UPDATE":
+            if action in {"OPEN_LIKE_UPDATE", "NEED_INFO_TO_IN_PROGRESS"}:
+                transition_message = ""
+                if action == "NEED_INFO_TO_IN_PROGRESS":
+                    transitioned, transition_message = transition_issue_to_in_progress(jira_client, issue_key)
+                    if not transitioned:
+                        raise RuntimeError(transition_message)
                 if issue_fields and "summary" in issue_fields and matched_row:
                     existing_summary = str(matched_row.get("summary") or "")
                     existing_count = _extract_total_number(existing_summary)
@@ -2377,6 +2537,8 @@ def execute_decision(
                 if update_fields:
                     update_issue_fields(jira_client, issue_key, update_fields)
                 result_message = f"{action}: updated {issue_key}"
+                if transition_message:
+                    result_message = f"{result_message}; {transition_message}"
                 comment_status = ""
                 ps_comment_status = ""
                 if getattr(decision, "comment_required", False):
@@ -2400,7 +2562,13 @@ def execute_decision(
                     "ps_comment_status": ps_comment_status,
                 }
 
-            if action in {"WONT_FIX_KEEP", "RESOLVED_FIXED_WAIT_NEW_VERSION", "DUPLICATE_COMMENT", "DUPLICATE_KEEP"}:
+            if action in {
+                "WONT_FIX_KEEP",
+                "RESOLVED_FIXED_WAIT_NEW_VERSION",
+                "RESOLVED_FIXED_RECURRENCE_COMMENT",
+                "DUPLICATE_COMMENT",
+                "DUPLICATE_KEEP",
+            }:
                 comment_status = ""
                 ps_comment_status = ""
                 if getattr(decision, "comment_required", False):
@@ -2735,6 +2903,13 @@ def run_excel_mode(args: argparse.Namespace) -> int:
                 field_mapping=build_snapshot_field_mapping(defaults),
             )
             snapshot_rows = deduplicate_snapshot_rows_by_jira_key(snapshot_rows)
+            snapshot_rows = backfill_missing_history_issues(
+                snapshot_rows,
+                project_db,
+                project_key=batch_project_key,
+                sprd_version_project_keys=get_sprd_version_project_keys(regression_rules),
+                persist=not bool(getattr(args, "dry_run", False)),
+            )
             try:
                 snapshot_rows = bind_local_build_versions(
                     snapshot_rows,
@@ -2948,6 +3123,9 @@ def run_excel_mode(args: argparse.Namespace) -> int:
                     result_message,
                 )
 
+                synced_status = str((matched_row or {}).get("status") or "Open")
+                if success_flag and str(getattr(decision, "action", "") or "") == "NEED_INFO_TO_IN_PROGRESS":
+                    synced_status = "In Progress"
                 if regression_enabled and store is not None:
                     persisted_match_row = matched_row if matched_row else ({"jira_key": issue_key} if issue_key else None)
                     store.save_execution_result(
@@ -2980,7 +3158,7 @@ def run_excel_mode(args: argparse.Namespace) -> int:
                         store.upsert_issue_state(
                             {
                                 "jira_key": issue_key,
-                                "status": (matched_row or {}).get("status") or "Open",
+                                "status": synced_status,
                                 "resolution": (matched_row or {}).get("resolution"),
                                 "fix_version": (matched_row or {}).get("fix_version"),
                                 "build_version": (matched_row or {}).get("build_version") or regression_row.get("build_version"),
@@ -2996,7 +3174,7 @@ def run_excel_mode(args: argparse.Namespace) -> int:
                         effective_issue_fields=execution_outcome.get("effective_issue_fields"),
                         assignee_fallback_used=bool(execution_outcome.get("assignee_fallback_used", False)),
                         regression_row=regression_row,
-                        status=str((matched_row or {}).get("status") or "Open"),
+                        status=synced_status,
                         resolution=str((matched_row or {}).get("resolution") or ""),
                         fix_version=str((matched_row or {}).get("fix_version") or ""),
                     )
@@ -3223,6 +3401,13 @@ def run_regression_verify_mode(args: argparse.Namespace) -> int:
             )
         snapshot_rows = all_snapshot_rows
         snapshot_rows = deduplicate_snapshot_rows_by_jira_key(snapshot_rows)
+        snapshot_rows = backfill_missing_history_issues(
+            snapshot_rows,
+            project_db,
+            project_key=project_key,
+            sprd_version_project_keys=get_sprd_version_project_keys(regression_rules),
+            persist=not bool(getattr(args, "dry_run", False)),
+        )
         try:
             snapshot_rows = bind_local_build_versions(
                 snapshot_rows,

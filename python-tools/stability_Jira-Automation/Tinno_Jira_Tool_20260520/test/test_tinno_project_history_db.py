@@ -556,6 +556,170 @@ class TinnoProjectHistoryDbTest(unittest.TestCase):
             finally:
                 _close_db(db)
 
+    def test_is_usable_local_build_version_accepts_532_short_form_only_when_sprd_enabled(self) -> None:
+        short_version = "P532A-16-1221V231"
+        self.assertFalse(self.module._is_usable_local_build_version(short_version))
+        self.assertTrue(self.module._is_usable_local_build_version(short_version, allow_sprd=True))
+        self.assertFalse(self.module._is_usable_local_build_version("P532A-16-1221", allow_sprd=True))
+
+    def test_backfill_missing_history_issue_persists_when_fields_and_version_are_complete(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager({"type": "sqlite", "path": str(Path(temp_dir) / "PFDCAA.db")})
+            try:
+                snapshot_rows = [
+                    {
+                        "jira_key": "PFDCAA-1174",
+                        "summary": "[自动化][P532AA][Total Number 1][P532A-16-1221V231][开关机][Reboot]kernel_crash发生Reboot",
+                        "status": "Open",
+                        "resolution": "",
+                        "fix_version": "",
+                        "build_version": "",
+                        "affect_project": "PFDCAA",
+                        "environment": "*Package:* kernel_crash\n*ExpClass:* Reboot\n*ExpType:* Reboot\n*CurProcess:* kernel_crash",
+                        "exp_class": "Reboot",
+                        "caused_by": '{"reboot_reason":" kernel_crash"}',
+                        "raw_payload": json.dumps(
+                            {
+                                "fields": {
+                                    "description": "*Test Case*: 开关机专项\n*Version*: P532A-16-1221V231",
+                                    "created": "2026-12-25T11:07:55.000+0800",
+                                }
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+                filled = self.module.backfill_missing_history_issues(
+                    snapshot_rows,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                    persist=True,
+                )
+                stored = db.get_issue_by_key("PFDCAA-1174")
+                bound = self.module.bind_local_build_versions(
+                    filled,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                )
+            finally:
+                _close_db(db)
+
+            self.assertIsNotNone(stored)
+            self.assertEqual("P532A-16-1221V231", stored["build_version"])
+            self.assertEqual("P532A-16-1221V231", bound[0]["build_version"])
+
+    def test_backfill_missing_history_issue_does_not_write_db_when_persist_is_false(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager({"type": "sqlite", "path": str(Path(temp_dir) / "PFDCAA.db")})
+            try:
+                snapshot_rows = [
+                    {
+                        "jira_key": "PFDCAA-1174",
+                        "summary": "[自动化][P532AA][Total Number 1][P532A-16-1221V231][开关机][Reboot]kernel_crash发生Reboot",
+                        "status": "Open",
+                        "resolution": "",
+                        "fix_version": "",
+                        "build_version": "",
+                        "affect_project": "PFDCAA",
+                        "environment": "*Package:* kernel_crash\n*ExpClass:* Reboot",
+                        "exp_class": "Reboot",
+                        "caused_by": '{"reboot_reason":" kernel_crash"}',
+                    }
+                ]
+                filled = self.module.backfill_missing_history_issues(
+                    snapshot_rows,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                    persist=False,
+                )
+                stored = db.get_issue_by_key("PFDCAA-1174")
+                bound = self.module.bind_local_build_versions(
+                    filled,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                )
+            finally:
+                _close_db(db)
+
+            self.assertIsNone(stored)
+            self.assertEqual("P532A-16-1221V231", bound[0]["build_version"])
+
+    def test_backfill_missing_history_issue_skips_incomplete_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager({"type": "sqlite", "path": str(Path(temp_dir) / "PFDCAA.db")})
+            try:
+                snapshot_rows = [
+                    {
+                        "jira_key": "PFDCAA-1174",
+                        "summary": "[自动化][P532AA][Total Number 1][P532A-16-1221V231][开关机][Reboot]kernel_crash发生Reboot",
+                        "status": "Open",
+                        "environment": "",
+                        "exp_class": "Reboot",
+                        "caused_by": "",
+                        "build_version": "",
+                    }
+                ]
+                filled = self.module.backfill_missing_history_issues(
+                    snapshot_rows,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                    persist=True,
+                )
+                stored = db.get_issue_by_key("PFDCAA-1174")
+                with self.assertRaises(self.module.MissingLocalBuildVersionError):
+                    self.module.bind_local_build_versions(
+                        filled,
+                        db,
+                        project_key="PFDCAA",
+                        sprd_version_project_keys=["PFDCAA"],
+                    )
+            finally:
+                _close_db(db)
+
+            self.assertIsNone(stored)
+
+    def test_backfill_reads_exp_class_from_environment_when_snapshot_field_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager({"type": "sqlite", "path": str(Path(temp_dir) / "PFDCAA.db")})
+            try:
+                snapshot_rows = [
+                    {
+                        "jira_key": "PFDCAA-1174",
+                        "summary": "[自动化][P532AA][Total Number 1][P532A-16-1221V231][开关机][Reboot][DVT-A 一供2+32]kernel_crash发生Reboot",
+                        "status": "Open",
+                        "resolution": "",
+                        "fix_version": "",
+                        "build_version": "",
+                        "affect_project": "PFDCAA",
+                        "environment": "*Package:* kernel_crash\r\n *ExpClass:* Reboot\r\n *ExpType:* Reboot\r\n *CurProcess:* kernel_crash",
+                        "exp_class": "",
+                        "caused_by": '{"reboot_reason":" kernel_crash"}',
+                    }
+                ]
+                filled = self.module.backfill_missing_history_issues(
+                    snapshot_rows,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                    persist=False,
+                )
+                bound = self.module.bind_local_build_versions(
+                    filled,
+                    db,
+                    project_key="PFDCAA",
+                    sprd_version_project_keys=["PFDCAA"],
+                )
+            finally:
+                _close_db(db)
+
+            self.assertEqual("Reboot", filled[0]["exp_class"])
+            self.assertEqual("P532A-16-1221V231", bound[0]["build_version"])
+
 
 if __name__ == "__main__":
     unittest.main()

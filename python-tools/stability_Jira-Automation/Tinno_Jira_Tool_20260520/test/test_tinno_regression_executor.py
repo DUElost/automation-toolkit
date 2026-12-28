@@ -39,8 +39,8 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
             ("MLD-LX2-16-260511V1", "MANUAL_REVIEW"),
             ("MLD-LX2-16-260512V2", "RESOLVED_FIXED_WAIT_NEW_VERSION"),
             ("MLD-LX2-16-260518V3", "RESOLVED_FIXED_WAIT_NEW_VERSION"),
-            ("MLD-LX2-16-260521V5", "MANUAL_REVIEW"),
-            ("MLD-LX2-16-260523V6", "MANUAL_REVIEW"),
+            ("MLD-LX2-16-260521V5", "RESOLVED_FIXED_RECURRENCE_COMMENT"),
+            ("MLD-LX2-16-260523V6", "RESOLVED_FIXED_RECURRENCE_COMMENT"),
         ]
 
         for current_version, expected_action in cases:
@@ -163,7 +163,7 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
 
         self.assertEqual("MANUAL_REVIEW", decision.action)
 
-    def test_vffca_resolved_fixed_returns_manual_review_when_current_version_reaches_fix(self) -> None:
+    def test_vffca_resolved_fixed_comments_when_current_version_reaches_fix(self) -> None:
         decision = executor.decide_action(
             current_row={"project": "VFFCA"},
             history={
@@ -177,8 +177,11 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
             strict_version_project_keys=["VFFCA"],
         )
 
-        self.assertEqual("MANUAL_REVIEW", decision.action)
-        self.assertTrue(decision.manual_review)
+        self.assertEqual("RESOLVED_FIXED_RECURRENCE_COMMENT", decision.action)
+        self.assertFalse(decision.manual_review)
+        self.assertFalse(decision.update_jira)
+        self.assertTrue(decision.comment_required)
+        self.assertFalse(decision.recreate_issue)
 
     def test_in_progress_is_treated_as_open_like(self) -> None:
         decision = executor.decide_action(
@@ -189,6 +192,18 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
 
         self.assertEqual("OPEN_LIKE_UPDATE", decision.action)
         self.assertTrue(decision.update_jira)
+
+    def test_need_info_is_returned_to_in_progress(self) -> None:
+        decision = executor.decide_action(
+            current_row={"project": "PFDCAA"},
+            history={"status": "needInfo", "resolution": "", "fix_version": ""},
+            current_version="P532AA_EVT_16.0_DailyBuild_userdebug_202612210001",
+        )
+
+        self.assertEqual("NEED_INFO_TO_IN_PROGRESS", decision.action)
+        self.assertTrue(decision.update_jira)
+        self.assertTrue(decision.comment_required)
+        self.assertFalse(decision.recreate_issue)
 
     def test_non_strict_project_keeps_legacy_resolved_behavior(self) -> None:
         decision = executor.decide_action(
@@ -222,6 +237,20 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
         self.assertFalse(decision.update_jira)
         self.assertTrue(decision.comment_required)
         self.assertFalse(decision.recreate_issue)
+
+    def test_duplicate_resolution_compares_carrier_versions_by_date(self) -> None:
+        decision = executor.decide_action(
+            current_row={"project": "PAANX"},
+            history={
+                "status": "Resolved",
+                "resolution": "重复问题",
+                "build_version": "MLD-NX3-Tigo-16-261218V178",
+                "affect_project": "PAANX",
+            },
+            current_version="MLD-NX3-Claro-16-261222V188",
+        )
+
+        self.assertEqual("DUPLICATE_COMMENT", decision.action)
 
     def test_duplicate_resolution_does_not_recreate_when_current_version_not_newer_than_history_build(self) -> None:
         decision = executor.decide_action(
@@ -340,7 +369,7 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
             current_version="P532AA_EVT_16.0_DailyBuild_userdebug_202611240000",
             sprd_version_project_keys=["PFDCAA"],
         )
-        self.assertEqual("MANUAL_REVIEW", decision.action)
+        self.assertEqual("RESOLVED_FIXED_RECURRENCE_COMMENT", decision.action)
 
         pass_decision = executor.evaluate_regression_pass(
             pass_count=0,
@@ -377,6 +406,49 @@ class TinnoRegressionExecutorTest(unittest.TestCase):
         )
         self.assertEqual("REGRESSION_PASS_SKIP", non_sprd_decision.action)
         self.assertEqual("CURRENT_VERSION_BEFORE_FIX_VERSION", non_sprd_decision.reason)
+
+    def test_sprd_532_short_version_equals_dailybuild_on_same_date(self) -> None:
+        short_version = "P532A-16-1221V231"
+        dailybuild_version = "P532AA_EVT_16.0_DailyBuild_userdebug_202612210001"
+        self.assertEqual(0, executor._compare_sprd_versions(short_version, dailybuild_version))
+        self.assertEqual(0, executor._compare_sprd_versions(dailybuild_version, short_version))
+
+        pass_decision = executor.evaluate_regression_pass(
+            pass_count=0,
+            required_versions=2,
+            current_version=dailybuild_version,
+            fix_version="P532AA_EVT_16.0_DailyBuild_user_202612201200_FLASHER",
+            already_verified=[],
+            build_version=short_version,
+            project_key="PFDCAA",
+            sprd_version_project_keys=["PFDCAA"],
+        )
+        self.assertEqual("REGRESSION_PASS_PROGRESS", pass_decision.action)
+
+    def test_sprd_532_compares_short_version_by_calendar_date_only(self) -> None:
+        self.assertLess(
+            executor._compare_sprd_versions(
+                "P532A-16-1221V231",
+                "P532AA_EVT_16.0_DailyBuild_userdebug_202612220001",
+            ),
+            0,
+        )
+        self.assertGreater(
+            executor._compare_sprd_versions(
+                "P532A-16-1222V231",
+                "P532AA_EVT_16.0_DailyBuild_userdebug_202612210001",
+            ),
+            0,
+        )
+
+    def test_non_sprd_project_does_not_treat_532_short_version_as_dailybuild(self) -> None:
+        self.assertNotEqual(
+            0,
+            executor._compare_versions_by_date(
+                "P532AA_EVT_16.0_DailyBuild_userdebug_202612210001",
+                "P532A-16-1221V231",
+            ),
+        )
 
 
 if __name__ == "__main__":

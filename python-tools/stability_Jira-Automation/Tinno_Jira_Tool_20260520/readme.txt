@@ -62,7 +62,8 @@ Tinno 独立 Jira 工具，不与 Transsion 工具混用。
   - `enable_duplicate_followups=true`
   - `write_audit_report=true`
   - `strict_version_project_keys=["VFFCA"]`
-  - `sprd_version_project_keys=["PFDCAA"]`（532/SPRD DailyBuild 专用校验与比较分支；其余项目走默认规则）
+  - `sprd_version_project_keys=["PFDCAA"]`（532/SPRD 专用校验与比较分支；其余项目走默认规则）
+    532 每天只有一个构建：`P532A-16-1221V231` 与 `P532AA_EVT_..._202612210001` 按日期对齐，同日视为同一版本。
 - `config/regression_comment_config.json`
   结构化 PASS / FAIL 备注模板配置
   - `common`
@@ -127,8 +128,8 @@ python ".\init_tinno_project.py" `
 ```
 
 `MLD-NX2`、`MLD-NX3` 是 Monkey 版本前缀，标题产品名是 `P535AA`，Jira 关键字是 `PFDFAA`。
-`MLD-NX3Carrier`、`MLD-NX3-Claro` 单独对应 `PAANX`（`P535AA-NX3-Carrier`），标题产品名仍是 `P535AA`。
-已登记的前缀按最长匹配，`MLD-NX3` 不会覆盖 `MLD-NX3Carrier` / `MLD-NX3-Claro`。
+`MLD-NX3Carrier`、`MLD-NX3-Claro`、`MLD-NX3-Tigo` 单独对应 `PAANX`（`P535AA-NX3-Carrier`），标题产品名仍是 `P535AA`。
+已登记的前缀按最长匹配，`MLD-NX3` 不会覆盖 `MLD-NX3Carrier` / `MLD-NX3-Claro` / `MLD-NX3-Tigo`。
 未登记的版本仍按板型段（如 `LX2`、`NX2`）取前缀。
 
 工作区里会生成 `config/affect_project_mapping.json`、`config/summary_product_mapping.json`
@@ -201,7 +202,7 @@ python ".\create_tinno_jira_batch_from_excel.py" `
   - 字段 ID：`customfield_10123`；上传模板可带 `Previous Version Status` 列覆盖默认值
 - labels 字段（新建问题时）
   - labels = 该行测试专项标签 + 型号标签 + 固定标签 `稳定性测试`，重复值自动去重
-  - 出现版本前缀 `MLD-NX2`、`MLD-NX3`、`MLD-NX3Carrier`、`MLD-NX3-Claro` 追加 `NX2`、`NX3`、`NX3Carrier`、`NX3Claro`；`MLD-LX1`、`MLD-LX2`、`MLD-LX3`、`ELA-LX2`、`ELA-LX3` 追加 `LX1`、`LX2`、`LX3`。`MLD-NX3` 不会覆盖 `MLD-NX3Carrier` / `MLD-NX3-Claro`。标题产品名 `V552AA`、`V551A` 不加型号标签
+  - 出现版本前缀 `MLD-NX2`、`MLD-NX3`、`MLD-NX3Carrier`、`MLD-NX3-Claro`、`MLD-NX3-Tigo` 追加 `NX2`、`NX3`、`NX3Carrier`、`NX3Claro`、`NX3Tigo`；`MLD-LX1`、`MLD-LX2`、`MLD-LX3`、`ELA-LX2`、`ELA-LX3` 追加 `LX1`、`LX2`、`LX3`。`MLD-NX3` 不会覆盖 `MLD-NX3Carrier` / `MLD-NX3-Claro` / `MLD-NX3-Tigo`。标题产品名 `V552AA`、`V551A` 不加型号标签
   - 专项标签按上传模板 `Test Case` 列经 `test_case_label_mapping` 解析（如 `MTBF专项`→`MTBF`、`Monkey专项`→`MonkeyAEE`）；无 `Test Case` 列时回退取 Summary 版本号后的专项 token；仍解析不到才使用配置 `labels` 的静态值
   - 固定标签可在配置 `fixed_labels` 中调整（默认 `["稳定性测试"]`）
   - 修复历史问题：此前 labels 始终取配置 `labels` 静态值，所有单均为 `MonkeyAEE`，未跟随对应专项
@@ -346,9 +347,16 @@ python ".\retro_patch_tinno_duplicate_links.py" --filter-id 20261 --apply
 - 已支持
   - 新问题创建
   - build_version 随建单成功记录落库
-  - 出现版本一律以本地项目库 `jira_issues_main.build_version` 为准，不从 Jira 标题/描述/备注解析；本地缺失或非法则直接报错退出
+  - 出现版本优先以本地项目库 `jira_issues_main.build_version` 为准；已有本地版本不会被覆盖
+  - 导出历史单后，若本地缺少出现版本，且 Summary/Environment/ExpClass/CausedBy 完整、版本可解析，则自动补录
+  - `--dry-run` 只预演补录并用于本次匹配，不写本地库；真实执行才落库
+  - 字段不完整或版本无法解析时，仍直接报错退出
   - 历史单导出并回填到本地项目缓存库
   - 混合专项上传时，历史单匹配按专项隔离，避免不同专项之间串命中
+  - 历史单匹配比对 Environment 时忽略 `ExpType` 行，仍要求包名、`ExpClass`、进程一致
+  - 报错原因新旧格式混比时，去掉新格式的 ` | at=`、` | id=`、` | component=`、` | root=` 后缀再比较；两边都是新格式时保留后缀
+  - 命中 `needInfo` 状态的历史单时执行 `NEED_INFO_TO_IN_PROGRESS`：先转到 In Progress，再按 Open 单方式更新字段并备注；找不到该流转时记为失败
+  - 已解决单在修复版本或之后再次命中时执行 `RESOLVED_FIXED_RECURRENCE_COMMENT`：只追加复现备注，不改状态
   - `resolution=重复问题` 时按 `当前提单版本 > 历史建单版本` 判断
     - 较新版本仍复现：只追加备注，不重建
     - 非较新版本：跳过，不重建
@@ -367,10 +375,11 @@ python ".\retro_patch_tinno_duplicate_links.py" --filter-id 20261 --apply
 版本前缀在 `init_tinno_project.py` 写入 `affect_project_mapping.json`。
 Jira 项目本身已经隔开 535 / 552 / 551，提交、命中历史单和回归只再区分该项目里登记过的型号前缀。
 
-- `MLD-NX2`、`MLD-NX3` 同属 PFDFAA，彼此不命中、不回归；`MLD-NX3Carrier`、`MLD-NX3-Claro` 单独在 PAANX
+- `MLD-NX2`、`MLD-NX3` 同属 PFDFAA，彼此不命中、不回归；`MLD-NX3Carrier`、`MLD-NX3-Claro`、`MLD-NX3-Tigo` 单独在 PAANX，三者视为同一型号，互相命中、互相回归
 - `MLD-LX2`、`MLD-LX3` 同属 VFFCA，彼此不命中、不回归
 - `ELA-LX2`、`ELA-LX3` 同属 VFFBA，标题产品名是 `V551A`，版本串仍保留 `ELA-LX2`、`ELA-LX3`
 - 同一前缀内仍按构建日期和 V 号比较新旧
+- 仅 PFDCAA/532：`P532A` 与 `P532AA` 视为同一型号；版本只比较解析出的日期，同日视为同一版本
 - `fix_version` 与 `build_version` 的日期比较不看前缀，因为修复版本可能由开发手填
 
 `strict_version_project_keys` 仍只给 VFFCA 追加“当前版本不能早于建单版本、修复版本必须晚于建单版本”的日期链。型号隔离对所有项目生效，不再单独解析 LX 数字。

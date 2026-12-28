@@ -43,7 +43,15 @@
     "jira_project": "PAANX",
     "monkey_project": "PAANX"
   },
+  "MLD-NX3-Tigo": {
+    "jira_project": "PAANX",
+    "monkey_project": "PAANX"
+  },
   "P532AA": {
+    "jira_project": "PFDCAA",
+    "monkey_project": "PFDCAA"
+  },
+  "P532A": {
     "jira_project": "PFDCAA",
     "monkey_project": "PFDCAA"
   }

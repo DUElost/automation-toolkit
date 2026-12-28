@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 
 OPEN_LIKE_STATUSES = {"Open", "开放", "Reopened", "重新打开", "处理中", "In Progress"}
+NEED_INFO_STATUSES = {"needInfo"}
 WONT_FIX_RESOLUTIONS = {"问题不修改", "非问题", "Won't Fix", "Won't Do", "不解决"}
 DUPLICATE_RESOLUTIONS = {"重复问题", "Duplicate"}
 RESOLVED_STATUSES = {"Resolved", "已解决", "Verified"}
@@ -105,6 +106,29 @@ def _compare_versions_by_date(version_a: str, version_b: str) -> int:
     return 0
 
 
+def _is_carrier_version(version: Any) -> bool:
+    return bool(re.match(r"MLD-NX3(?:Carrier|-Claro|-Tigo)(?:-|$)", _normalize_text(version), flags=re.IGNORECASE))
+
+
+def _is_valid_month_day(month: int, day: int) -> bool:
+    return 1 <= month <= 12 and 1 <= day <= 31
+
+
+def _extract_sprd_short_month_day(version: Any) -> tuple[int, int] | None:
+    """Extract MMDD from 532 short versions such as P532A-16-1221V231."""
+    text = _normalize_text(version)
+    if not text:
+        return None
+    match = re.search(r"P532A{1,2}-\d+-(\d{2})(\d{2})V\d+", text, flags=re.IGNORECASE)
+    if not match:
+        return None
+    month = int(match.group(1))
+    day = int(match.group(2))
+    if not _is_valid_month_day(month, day):
+        return None
+    return month, day
+
+
 def _extract_sprd_date_tuple(version: Any) -> tuple[int, int] | None:
     """Extract (YYYYMMDD, suffix_num) from SPRD/DailyBuild versions for 532 project."""
     text = _normalize_text(version)
@@ -121,14 +145,46 @@ def _extract_sprd_date_tuple(version: Any) -> tuple[int, int] | None:
     return None
 
 
+def _extract_sprd_calendar_date(version: Any, year_hint: int | None = None) -> int | None:
+    """Return YYYYMMDD for 532 versions. Short MMDD forms borrow year_hint when needed."""
+    date_tuple = _extract_sprd_date_tuple(version)
+    if date_tuple is not None:
+        return date_tuple[0]
+    month_day = _extract_sprd_short_month_day(version)
+    if month_day is None or year_hint is None:
+        return None
+    month, day = month_day
+    return int(year_hint) * 10000 + month * 100 + day
+
+
+def is_parseable_sprd_build_version(version: Any) -> bool:
+    """True when a 532 version can yield a calendar date."""
+    if _extract_sprd_date_tuple(version) is not None:
+        return True
+    return _extract_sprd_short_month_day(version) is not None
+
+
 def _compare_sprd_versions(version_a: str, version_b: str) -> int:
-    """Compare SPRD versions by extracted build date/timestamp; fallback to token order."""
+    """Compare 532 versions by calendar date; same day means the same build."""
     a_tuple = _extract_sprd_date_tuple(version_a)
     b_tuple = _extract_sprd_date_tuple(version_b)
-    if a_tuple is not None and b_tuple is not None:
-        if a_tuple < b_tuple:
+    a_short = _extract_sprd_short_month_day(version_a)
+    b_short = _extract_sprd_short_month_day(version_b)
+    year_hint = None
+    if a_tuple is not None:
+        year_hint = a_tuple[0] // 10000
+    elif b_tuple is not None:
+        year_hint = b_tuple[0] // 10000
+
+    a_date = a_tuple[0] if a_tuple is not None else _extract_sprd_calendar_date(version_a, year_hint)
+    b_date = b_tuple[0] if b_tuple is not None else _extract_sprd_calendar_date(version_b, year_hint)
+    if a_date is None and a_short is not None and b_short is not None:
+        a_date = a_short[0] * 100 + a_short[1]
+        b_date = b_short[0] * 100 + b_short[1]
+    if a_date is not None and b_date is not None:
+        if a_date < b_date:
             return -1
-        if a_tuple > b_tuple:
+        if a_date > b_date:
             return 1
         return 0
     return _compare_versions(version_a, version_b)
@@ -279,6 +335,14 @@ def decide_action(
             comment_required=True,
         )
 
+    if status in NEED_INFO_STATUSES:
+        return ActionDecision(
+            action="NEED_INFO_TO_IN_PROGRESS",
+            update_jira=True,
+            manual_review=False,
+            comment_required=True,
+        )
+
     if _is_wont_fix(resolution):
         return ActionDecision(
             action="WONT_FIX_KEEP",
@@ -296,11 +360,12 @@ def decide_action(
                 manual_review=True,
                 comment_required=False,
             )
-        dup_cmp = (
-            _compare_sprd_versions(current_version_text, build_version)
-            if use_sprd_compare
-            else _compare_versions(current_version_text, build_version)
-        )
+        if use_sprd_compare:
+            dup_cmp = _compare_sprd_versions(current_version_text, build_version)
+        elif _is_carrier_version(current_version_text) and _is_carrier_version(build_version):
+            dup_cmp = _compare_versions_by_date(current_version_text, build_version)
+        else:
+            dup_cmp = _compare_versions(current_version_text, build_version)
         if dup_cmp > 0:
             return ActionDecision(
                 action="DUPLICATE_COMMENT",
@@ -378,10 +443,10 @@ def decide_action(
         )
         if fix_cmp >= 0:
             return ActionDecision(
-                action="MANUAL_REVIEW",
+                action="RESOLVED_FIXED_RECURRENCE_COMMENT",
                 update_jira=False,
-                manual_review=True,
-                comment_required=False,
+                manual_review=False,
+                comment_required=True,
             )
         return ActionDecision(
             action="RESOLVED_FIXED_WAIT_NEW_VERSION",

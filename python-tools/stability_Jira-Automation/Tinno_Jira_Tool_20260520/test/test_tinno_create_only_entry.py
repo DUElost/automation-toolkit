@@ -43,6 +43,31 @@ class _FakeCreateOnlyJira:
         return None
 
 
+class _FakeNeedInfoJira:
+    def __init__(self, transitions) -> None:
+        self._transitions = transitions
+        self.calls = []
+
+    def issue(self, issue_key):
+        return SimpleNamespace(key=issue_key, fields=SimpleNamespace(status=SimpleNamespace(name="needInfo")))
+
+    def transitions(self, issue, expand_fields=False):
+        return self._transitions
+
+    def transition_issue(self, issue, transition_id, comment=None, fields=None):
+        self.calls.append(("transition", transition_id))
+
+    def update_issue(self, issue_key, fields):
+        self.calls.append(("update", fields))
+
+    def add_comment(self, issue_key, comment):
+        self.calls.append(("comment", comment))
+
+    def create_issue(self, fields):
+        self.calls.append(("create", fields))
+        return {"key": "PFDCAA-9999"}
+
+
 class TinnoCreateOnlyEntryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.module = load_batch_entry_module()
@@ -179,6 +204,67 @@ class TinnoCreateOnlyEntryTest(unittest.TestCase):
         self.assertEqual(2, len(jira.calls))
         self.assertEqual("xiaopeng.wang", jira.calls[1]["assignee"]["name"])
         self.assertEqual([{"name": "Wall Paper"}], jira.calls[1]["components"])
+
+    def _run_need_info_decision(self, jira):
+        return self.module.execute_decision(
+            jira_client=jira,
+            row=pd.Series({"Summary": "[Total Number 3] demo", "PS": ""}),
+            issue_fields={"summary": "[Total Number 3] demo"},
+            decision=SimpleNamespace(
+                action="NEED_INFO_TO_IN_PROGRESS",
+                manual_review=False,
+                update_jira=True,
+                recreate_issue=False,
+                comment_required=True,
+            ),
+            matched_row={"jira_key": "PFDCAA-908", "status": "needInfo", "summary": "[Total Number 2] demo"},
+            args=Namespace(add_comments=False),
+            row_number=5,
+        )
+
+    def test_execute_decision_moves_need_info_to_in_progress_before_update_and_comment(self) -> None:
+        jira = _FakeNeedInfoJira([{"id": "751", "name": "Start Progress", "to": {"name": "In Progress"}}])
+
+        result = self._run_need_info_decision(jira)
+
+        self.assertEqual("SUCCESS", result["status"])
+        self.assertEqual("PFDCAA-908", result["issue_key"])
+        self.assertEqual(["transition", "update", "comment"], [call[0] for call in jira.calls])
+        self.assertEqual("751", jira.calls[0][1])
+        self.assertEqual("[Total Number 5] demo", jira.calls[1][1]["summary"])
+        self.assertIn("再次复现，请继续跟进", jira.calls[2][1])
+
+    def test_execute_decision_fails_when_need_info_cannot_move_to_in_progress(self) -> None:
+        jira = _FakeNeedInfoJira([{"id": "761", "name": "Resolve Issue", "to": {"name": "Resolved"}}])
+
+        result = self._run_need_info_decision(jira)
+
+        self.assertEqual("FAILED", result["status"])
+        self.assertEqual([], jira.calls)
+
+    def test_execute_decision_only_comments_on_resolved_fixed_recurrence(self) -> None:
+        jira = _FakeNeedInfoJira([])
+
+        result = self.module.execute_decision(
+            jira_client=jira,
+            row=pd.Series({"Summary": "[Total Number 2] demo", "PS": ""}),
+            issue_fields={},
+            decision=SimpleNamespace(
+                action="RESOLVED_FIXED_RECURRENCE_COMMENT",
+                manual_review=False,
+                update_jira=False,
+                recreate_issue=False,
+                comment_required=True,
+            ),
+            matched_row={"jira_key": "PFDCAA-1148", "status": "Resolved"},
+            args=Namespace(add_comments=False),
+            row_number=7,
+        )
+
+        self.assertEqual("SUCCESS", result["status"])
+        self.assertEqual("PFDCAA-1148", result["issue_key"])
+        self.assertEqual(["comment"], [call[0] for call in jira.calls])
+        self.assertIn("再次复现，请继续跟进", jira.calls[0][1])
 
     def test_run_excel_mode_create_only_skips_regression_and_syncs_project_db(self) -> None:
         excel_df = pd.DataFrame(

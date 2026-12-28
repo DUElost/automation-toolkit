@@ -356,8 +356,9 @@ def fetch_issue_snapshot_fields(
     def _extract_exp_class(environment_text: Any, summary_text: Any) -> str:
         environment_value = str(environment_text or "")
         for line in environment_value.splitlines():
-            if line.lower().startswith("*expclass:*"):
-                return line.replace("*ExpClass:*", "", 1).replace("*expclass:*", "", 1).strip()
+            stripped = line.strip()
+            if stripped.lower().startswith("*expclass:*"):
+                return stripped.split(":*", 1)[-1].strip()
 
         normalized_tokens = [item.strip() for item in re.findall(r"\[([^\]]+)\]", str(summary_text or "")) if item.strip()]
         version_index = -1
@@ -494,6 +495,20 @@ def transition_issue_to_open(jira_client: TinnoJiraClientAdapter, issue_key: str
             jira_client.transition_issue(issue, str(transition.get("id") or "").strip())
             return True, f"{current_status} -> {transition_name or target_status_name}"
     return False, f"未找到从 {current_status} 转到 Open/开放 的可用流转"
+
+
+def transition_issue_to_in_progress(jira_client: TinnoJiraClientAdapter, issue_key: str) -> Tuple[bool, str]:
+    target_statuses = {"in progress", "处理中"}
+    issue = jira_client.issue(issue_key)
+    current_status = str(getattr(getattr(issue.fields, "status", None), "name", "") or "").strip()
+    if current_status.lower() in target_statuses:
+        return True, f"当前状态已是 {current_status}"
+    for transition in jira_client.transitions(issue):
+        target_status_name = str(((transition.get("to") or {}).get("name")) or "").strip()
+        if target_status_name.lower() in target_statuses:
+            jira_client.transition_issue(issue, str(transition.get("id") or "").strip())
+            return True, f"{current_status} -> {target_status_name}"
+    return False, f"未找到从 {current_status} 转到 In Progress 的可用流转"
 
 
 def transition_issue_to_closed(
@@ -839,6 +854,8 @@ def is_summary_version_token(token: Any) -> bool:
         return True
     if re.search(r"(?:^|[^0-9])20\d{6}(?:\d{4})?(?:[^0-9]|$)", text):
         return True
+    if re.search(r"P532A{1,2}-\d+-\d{4}V\d+", text, flags=re.IGNORECASE):
+        return True
     return False
 
 
@@ -940,6 +957,7 @@ MODEL_LABELS = {
     "MLD-NX3": "NX3",
     "MLD-NX3Carrier": "NX3Carrier",
     "MLD-NX3-Claro": "NX3Claro",
+    "MLD-NX3-Tigo": "NX3Tigo",
     "MLD-LX1": "LX1",
     "MLD-LX2": "LX2",
     "MLD-LX3": "LX3",
