@@ -5,11 +5,12 @@
 # 用法2(推荐命名参数，--key=value，后续只扩展命名参数):
 #   ./run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
 #     --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
-#     --replay=legacy --replay-load=0 [--empty-retry=0]
+#     --replay=legacy --replay-load=0 [--empty-retry=2]
 # 默认: steps=200 throttleMs=500 gesturePct=20 seed=0(随机) runtimeMin=0(不限) depth=12 decider=heuristic
 #       clickVisit=4 clickTried=2 scrollGatePct=40 satSteps=20 pageBudget=40 replay=1(legacy) replayLoad=0
-#   --replay: off|legacy|auto（兼容位置参数 0/1；auto 为阶段 1 预留，阶段 0 行为同 legacy）
-#   --empty-retry: 阶段 1 空窗口恢复预留参数（阶段 0 解析但不改变行为）
+#   --replay: off|legacy|auto（默认 legacy；auto: heuristic 保留现触发 + 动态 10% 比例预算，
+#             fastbot 仅 mode==2 触发 + 5% 预算；兼容位置参数 0/1/非 0）
+#   --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；>0 启用 waitRoot2 并同时汇报 raw/final 空窗口率）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -53,7 +54,7 @@ CTL=/data/local/tmp/ControlMonkey.dex
 WAKE=/data/local/tmp/RearWake.dex
 STEPS=200; THROTTLE=500; GEST=20; SEED=0; RT=0; DEPTH=12; DECIDER=heuristic
 CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
-REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=0
+REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
 _pos=0
 for a in "$@"; do
@@ -195,7 +196,7 @@ else
   "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 fi
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY ----"
 set +e
 "${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY"
 rc=$?

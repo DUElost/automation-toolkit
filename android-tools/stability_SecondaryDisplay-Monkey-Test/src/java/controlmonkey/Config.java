@@ -25,7 +25,7 @@ final class Config {
     /** 0=off, 1=legacy, 2=auto. */
     int replayMode = 1;
     boolean replayLoad = false;
-    int emptyRetry = 0;
+    int emptyRetry = 2;
 
     static Config parse(String[] args) {
         Config cfg = new Config();
@@ -205,6 +205,6 @@ final class Config {
                 + "  or: ControlMonkey --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 "
                 + "--runtime-min=0 --depth=12 --decider=heuristic --click-visit=4 --click-tried=2 "
                 + "--scroll-gate-pct=40 --sat-steps=20 --page-budget=40 --replay=legacy --replay-load=0 "
-                + "[--empty-retry=0]";
+                + "[--empty-retry=2]";
     }
 }

@@ -76,8 +76,11 @@ final class Replay {
     }
 
     static boolean tryReplay(ArrayList<NodeInfo> nodes) {
-        if ((sPageMode != 2 && sSamePageStreak < 6) || sCurStableKey == null
+        if (!sReplayOn || (sPageMode != 2 && sSamePageStreak < 6) || sCurStableKey == null
                 || sTrans == null || sTrans.size() <= 0) {
+            return false;
+        }
+        if (!ReplayPolicy.allowAuto(sReplayMode, sUseFastbot, sPageMode, sStepsDone, sReplays)) {
             return false;
         }
         String cur = sCurStableKey;

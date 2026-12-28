@@ -34,25 +34,25 @@ final class Input {
         return down & up;
     }
 
+    private static final Swipe.Sink SWIPE_SINK = new Swipe.Sink() {
+        @Override
+        public long uptime() {
+            return SystemClock.uptimeMillis();
+        }
+
+        @Override
+        public boolean inject(long downTime, long eventTime, int action, float x, float y) {
+            return injectEvent(makeEvent(downTime, eventTime, action, x, y));
+        }
+
+        @Override
+        public void sleep(long ms) {
+            SystemClock.sleep(ms);
+        }
+    };
+
     static boolean swipe(int x1, int y1, int x2, int y2, int steps, int durationMs) {
-        if (steps <= 0) {
-            return false;
-        }
-        long downTime = SystemClock.uptimeMillis();
-        int stepSleep = durationMs / steps;
-        if (stepSleep <= 0) {
-            stepSleep = 1;
-        }
-        boolean ok = true;
-        ok &= injectEvent(makeEvent(downTime, SystemClock.uptimeMillis(), 0, x1, y1));
-        for (int i = 1; i <= steps; i++) {
-            int x = ((x2 - x1) * i) / steps + x1;
-            int y = ((y2 - y1) * i) / steps + y1;
-            int action = i == steps ? 1 : 2;
-            ok &= injectEvent(makeEvent(downTime, SystemClock.uptimeMillis(), action, x, y));
-            SystemClock.sleep(stepSleep);
-        }
-        return ok;
+        return Swipe.run(SWIPE_SINK, x1, y1, x2, y2, steps, durationMs);
     }
 
     static boolean tapNode(NodeInfo node) {
