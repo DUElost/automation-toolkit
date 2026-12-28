@@ -27,6 +27,14 @@ def test_normalize_ceping_to_study_questions():
     )
 
 
+def test_normalize_excessive_to_study_questions():
+    url = "https://tinno.study.moxueyuan.com/task/exam/excessive/8673401"
+    assert (
+        to_study_exam_url(url)
+        == "https://tinno.study.moxueyuan.com/task/exam/questions/8673401"
+    )
+
+
 def test_study_questions_url_unchanged_target():
     url = "https://tinno.study.moxueyuan.com/task/exam/questions/7720452?resource_relation="
     assert to_study_exam_url(url).startswith(

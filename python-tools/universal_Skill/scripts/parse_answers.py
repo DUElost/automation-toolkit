@@ -123,6 +123,12 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Wrote {len(items)} items -> {out}")
+    answer_count = sum(1 for line in text.splitlines() if _ANSWER_RE.match(line.strip()))
+    if answer_count != len(items):
+        print(
+            f"Warning: found {answer_count} '答案：' lines but parsed {len(items)} items. "
+            "Check that each question has its number on a separate line and a 题型 line below the stem."
+        )
 
 
 if __name__ == "__main__":

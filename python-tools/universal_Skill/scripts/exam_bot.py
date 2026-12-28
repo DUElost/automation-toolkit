@@ -106,7 +106,7 @@ def extract_exam_id(url: str) -> Optional[str]:
     qs = parse_qs(parsed.query)
     if qs.get("id"):
         return str(qs["id"][0]).strip()
-    m = re.search(r"/questions/(\d+)", parsed.path or "")
+    m = re.search(r"/(?:questions|excessive)/(\d+)", parsed.path or "")
     if m:
         return m.group(1)
     m = re.search(r"[?&]id=(\d+)", url)

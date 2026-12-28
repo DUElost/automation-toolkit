@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from parse_answers import parse_answers_text
+from parse_answers import main, parse_answers_text
 
 
 FIXTURE = (ROOT / "tests" / "fixtures" / "sample_answers.txt").read_text(encoding="utf-8")
@@ -66,3 +66,23 @@ def test_july_file_parses_all_60():
     items = parse_answers_text(text)
     assert len(items) == 60
     assert "Bug的未关闭" in items[0]["stem_raw"] or "未关闭前的状态" in items[0]["stem_raw"]
+
+
+def _run_main(tmp_path, monkeypatch, capsys, text):
+    src = tmp_path / "answers.txt"
+    src.write_text(text, encoding="utf-8")
+    out = tmp_path / "answers.json"
+    monkeypatch.setattr(sys, "argv", ["parse_answers.py", "--input", str(src), "--output", str(out)])
+    main()
+    return capsys.readouterr().out
+
+
+def test_warns_when_answer_count_mismatches(tmp_path, monkeypatch, capsys):
+    text = FIXTURE + "\n4.题号与题干同行（ ）\n判断题2.5分\nA. 正确\nB. 错误\n答案： A\n"
+    output = _run_main(tmp_path, monkeypatch, capsys, text)
+    assert "Warning: found 4 '答案：' lines but parsed 3 items" in output
+
+
+def test_no_warning_when_answer_count_matches(tmp_path, monkeypatch, capsys):
+    output = _run_main(tmp_path, monkeypatch, capsys, FIXTURE)
+    assert "Warning" not in output
