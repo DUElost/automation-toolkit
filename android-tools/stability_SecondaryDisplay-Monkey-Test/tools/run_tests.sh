@@ -2,6 +2,7 @@
 # 运行 ControlMonkey 测试：
 #   tools/run_tests.sh host   —— 宿主 JVM 纯逻辑测试（无需 Android SDK，CI 可跑）
 #   tools/run_tests.sh device —— 构建 dex 并在已连接设备上运行 DeviceSelfTest（需 adb + 副屏设备）
+#   tools/run_tests.sh e2e    —— 拉起副屏相机后运行 hardReset 真机 E2E（需 adb + 副屏设备）
 #   tools/run_tests.sh all    —— host + device
 # 环境变量: JAVAC / JAVA / D8 / ANDROID_JAR / ANDROID_HOME / ANDROID_SERIAL
 set -euo pipefail
@@ -18,6 +19,9 @@ PURE_SOURCES=(
   src/java/controlmonkey/State.java
   src/java/controlmonkey/UiAutomationHandle.java
   src/java/controlmonkey/Util.java
+  src/java/controlmonkey/Empty.java
+  src/java/controlmonkey/ReplayPolicy.java
+  src/java/controlmonkey/Swipe.java
   src/java/controlmonkey/NodeOps.java
   src/java/controlmonkey/Pages.java
   src/java/controlmonkey/Dialogs.java
@@ -49,14 +53,12 @@ find_serial() {
   return 1
 }
 
-run_device() {
+build_and_push_test_dex() {
+  local serial="$1"
   if [ -z "$JAVAC" ] || [ -z "$D8" ] || [ -z "$ANDROID_JAR" ]; then
     echo "缺少构建工具（JAVAC/D8/ANDROID_JAR）" >&2
     exit 1
   fi
-  local serial
-  serial="$(find_serial || true)"
-  if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
   local main_out="$ROOT/build/device_main_classes"
   local main_dex="$ROOT/build/device_main_dex"
   local test_out="$ROOT/build/device_test_classes"
@@ -73,14 +75,56 @@ run_device() {
   "$D8" --min-api 26 --lib "$ANDROID_JAR" --output "$test_dex" $(find "$test_out" -name '*.class' | sort)
   adb -s "$serial" push "$main_dex/classes.dex" /data/local/tmp/ControlMonkey.dex >/dev/null
   adb -s "$serial" push "$test_dex/classes.dex" /data/local/tmp/ControlMonkeyTests.dex >/dev/null
+}
+
+run_device() {
+  local serial
+  serial="$(find_serial || true)"
+  if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
+  build_and_push_test_dex "$serial"
   local rc=0
   adb -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest" || rc=$?
   if [ "$rc" -ne 0 ]; then echo "device tests failed rc=$rc" >&2; exit "$rc"; fi
 }
 
+run_e2e() {
+  local serial
+  serial="$(find_serial || true)"
+  if [ -z "$serial" ]; then echo "未发现带 Display 2 的设备" >&2; exit 1; fi
+  build_and_push_test_dex "$serial"
+  adb -s "$serial" shell "am force-stop com.myos.camera; input -d 2 keyevent KEYCODE_BACK; input -d 2 motionevent CANCEL 150 120" >/dev/null 2>&1 || true
+  sleep 1
+  adb -s "$serial" shell "input -d 2 swipe 30 120 260 120 200" >/dev/null 2>&1 || true
+  local i pid=""
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    pid="$(adb -s "$serial" shell "pidof com.myos.camera 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"
+    [ -n "$pid" ] && break
+    sleep 0.5
+  done
+  if [ -z "$pid" ]; then
+    echo "E2E 未能拉起副屏相机（pidof com.myos.camera 为空）" >&2
+    exit 1
+  fi
+  local rc=0
+  local out
+  out="$(adb -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest hardreset" 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q "HARD_RESET_E2E_OK"; then
+    echo "hardReset E2E failed rc=$rc" >&2
+    exit "${rc:-1}"
+  fi
+  local after
+  after="$(adb -s "$serial" shell "pidof com.myos.camera 2>/dev/null" 2>/dev/null | tr -d '\r\n ' || true)"
+  if [ -n "$after" ]; then
+    echo "hardReset E2E failed: camera still running pid=$after" >&2
+    exit 1
+  fi
+}
+
 case "$mode" in
   host) run_host ;;
   device) run_device ;;
+  e2e) run_e2e ;;
   all) run_host; run_device ;;
-  *) echo "用法: tools/run_tests.sh [host|device|all]" >&2; exit 2 ;;
+  *) echo "用法: tools/run_tests.sh [host|device|e2e|all]" >&2; exit 2 ;;
 esac

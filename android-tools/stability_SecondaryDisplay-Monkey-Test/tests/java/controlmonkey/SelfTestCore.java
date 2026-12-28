@@ -65,6 +65,11 @@ final class SelfTestCore {
         sInjectedOk = 0;
         sInjectedFail = 0;
         sEmptyTree = 0;
+        sEmptyOff = 0;
+        sEmptyNoWin = 0;
+        sEmptyNoRoot = 0;
+        sEmptyRetries = 0;
+        sEmptyRecovered = 0;
         sRewakes = 0;
         sHardResets = 0;
         sVisited = new HashMap<String, Integer>();
@@ -136,6 +141,8 @@ final class SelfTestCore {
         testDialogs();
         testConfig();
         testArtifacts();
+        testEmptyAndReplayPolicy();
+        testSwipe();
     }
 
     private static void testUtil() {
@@ -592,7 +599,7 @@ final class SelfTestCore {
         eqi(40, c.pageBudget, "default pageBudget");
         eqi(1, c.replayMode, "default replay legacy");
         check(!c.replayLoad, "default replayLoad");
-        eqi(0, c.emptyRetry, "default emptyRetry");
+        eqi(2, c.emptyRetry, "default emptyRetry");
 
         String[] pos = {"60", "300", "15", "20261228", "2", "8", "fastbot", "3", "1", "50", "10", "20", "0", "1"};
         Config p = Config.parse(pos);
@@ -635,6 +642,7 @@ final class SelfTestCore {
         eqi(1, Config.parse(new String[]{"--replay=legacy"}).replayMode, "named replay legacy");
         eqi(0, Config.parse(new String[]{"--replay=off"}).replayMode, "named replay off");
         eqi(0, Config.parse(new String[]{"--replay=0"}).replayMode, "named replay 0");
+        eqi(0, Config.parse(new String[]{"--empty-retry=0"}).emptyRetry, "named empty-retry zero");
         check(!Config.parse(new String[]{"--replay-load=off"}).replayLoad, "named replay-load off");
 
         Config mix = Config.parse(new String[]{"10", "--steps=20", "--depth", "7"});
@@ -695,6 +703,11 @@ final class SelfTestCore {
         sInjectedOk = 2;
         sInjectedFail = 1;
         sEmptyTree = 4;
+        sEmptyOff = 1;
+        sEmptyNoWin = 2;
+        sEmptyNoRoot = 3;
+        sEmptyRetries = 4;
+        sEmptyRecovered = 5;
         sVisited.put("a", 1);
         sVisited.put("b", 2);
         sPages.put("p", 1);
@@ -714,6 +727,8 @@ final class SelfTestCore {
         sPageBudget = 40;
         String json = Artifacts.buildSummaryJson();
         eq("{\"decider\":\"fastbot\",\"seed\":7,\"steps\":3,\"ok\":2,\"fail\":1,\"empty\":4,"
+                + "\"emptyReasons\":{\"off\":1,\"noWin\":2,\"noRoot\":3},"
+                + "\"emptyRetries\":4,\"emptyRecovered\":5,\"emptyRaw\":9,"
                 + "\"uniqueNodes\":2,\"pages\":1,\"rewakes\":0,\"hardResets\":0,\"dialogs\":1,"
                 + "\"dialogPages\":1,\"satEscapes\":2,\"escapes\":3,\"adapts\":4,\"replays\":5,"
                 + "\"transitions\":1,\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
@@ -728,5 +743,110 @@ final class SelfTestCore {
         Artifacts.writeText(path, null);
         eq(null, Artifacts.readText(null), "read null path");
         eq(null, Artifacts.readText(new File(tmpDir, "no_such_controlmonkey_file").getAbsolutePath()), "read missing");
+    }
+
+    private static void testEmptyAndReplayPolicy() {
+        reset();
+        eqi(Empty.OFF, Empty.classifyEmpty(false, 0), "empty off zero wins");
+        eqi(Empty.OFF, Empty.classifyEmpty(false, 5), "empty off priority");
+        eqi(Empty.NO_WIN, Empty.classifyEmpty(true, 0), "empty no_win");
+        eqi(Empty.NO_WIN, Empty.classifyEmpty(true, -1), "empty no_win neg");
+        eqi(Empty.NO_ROOT, Empty.classifyEmpty(true, 2), "empty no_root");
+        eq("off", Empty.reasonName(Empty.OFF), "empty reason off");
+        eq("no_win", Empty.reasonName(Empty.NO_WIN), "empty reason no_win");
+        eq("no_root", Empty.reasonName(Empty.NO_ROOT), "empty reason no_root");
+        Empty.record(Empty.OFF);
+        Empty.record(Empty.NO_WIN);
+        Empty.record(Empty.NO_WIN);
+        Empty.record(Empty.NO_ROOT);
+        eqi(1, sEmptyOff, "empty off count");
+        eqi(2, sEmptyNoWin, "empty no_win count");
+        eqi(1, sEmptyNoRoot, "empty no_root count");
+        sEmptyTree = 3;
+        sEmptyRecovered = 2;
+        eqi(5, Empty.rawEmpty(), "empty raw count");
+
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_LEGACY, true, 0, 100, 50), "replay legacy always");
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_OFF, false, 0, 100, 50), "replay off gate unused");
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, false, 0, 19, 100), "replay auto min steps");
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, false, 0, 20, 1), "replay auto heuristic allowed");
+        check(!ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, false, 0, 20, 2), "replay auto heuristic budget");
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, false, 0, 100, 9), "replay auto heuristic below");
+        check(!ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, false, 0, 100, 10), "replay auto heuristic at cap");
+        check(!ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, true, 0, 100, 0), "replay auto fastbot mode0");
+        check(!ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, true, 1, 100, 0), "replay auto fastbot mode1");
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, true, 2, 100, 0), "replay auto fastbot mode2");
+        check(ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, true, 2, 20, 0), "replay auto fastbot under budget");
+        check(!ReplayPolicy.allowAuto(ReplayPolicy.MODE_AUTO, true, 2, 20, 1), "replay auto fastbot budget");
+    }
+
+    static final class FakeSwipeSink implements Swipe.Sink {
+        final StringBuilder log = new StringBuilder();
+        int downFailures;
+        int failAction = -1;
+        boolean failedOnce;
+        int calls;
+        long now = 1000L;
+        int sleeps;
+
+        @Override
+        public long uptime() {
+            now += 1L;
+            return now;
+        }
+
+        @Override
+        public boolean inject(long downTime, long eventTime, int action, float x, float y) {
+            calls++;
+            log.append(action).append('@').append((int) x).append(',').append((int) y).append(';');
+            if (action == Swipe.ACTION_DOWN && downFailures > 0) {
+                downFailures--;
+                return false;
+            }
+            if (action == failAction && !failedOnce) {
+                failedOnce = true;
+                return false;
+            }
+            return true;
+        }
+
+        @Override
+        public void sleep(long ms) {
+            sleeps++;
+            now += ms;
+        }
+    }
+
+    private static void testSwipe() {
+        FakeSwipeSink sink = new FakeSwipeSink();
+        check(!Swipe.run(sink, 10, 20, 20, 20, 0, 200), "swipe zero steps");
+        eqi(0, sink.calls, "swipe zero steps no calls");
+
+        sink = new FakeSwipeSink();
+        check(Swipe.run(sink, 10, 20, 20, 20, 2, 200), "swipe success");
+        eq("0@10,20;2@15,20;1@20,20;", sink.log.toString(), "swipe success actions");
+        eqi(2, sink.sleeps, "swipe success sleeps");
+
+        sink = new FakeSwipeSink();
+        sink.downFailures = 1;
+        check(Swipe.run(sink, 10, 20, 20, 20, 2, 200), "swipe down retry success");
+        eq("0@10,20;0@10,20;2@15,20;1@20,20;", sink.log.toString(), "swipe down retry actions");
+        eqi(2, sink.sleeps, "swipe down retry sleeps");
+
+        sink = new FakeSwipeSink();
+        sink.downFailures = 2;
+        check(!Swipe.run(sink, 10, 20, 20, 20, 2, 200), "swipe down twice fails");
+        eq("0@10,20;0@10,20;", sink.log.toString(), "swipe down twice actions");
+
+        sink = new FakeSwipeSink();
+        sink.failAction = Swipe.ACTION_MOVE;
+        check(!Swipe.run(sink, 10, 20, 20, 20, 2, 200), "swipe mid failure");
+        eq("0@10,20;2@15,20;3@15,20;", sink.log.toString(), "swipe mid failure cancel");
+        eqi(3, sink.calls, "swipe mid failure no retry");
+
+        sink = new FakeSwipeSink();
+        sink.failAction = Swipe.ACTION_UP;
+        check(!Swipe.run(sink, 10, 20, 20, 20, 1, 100), "swipe up failure");
+        eq("0@10,20;1@20,20;3@20,20;", sink.log.toString(), "swipe up failure cancel");
     }
 }

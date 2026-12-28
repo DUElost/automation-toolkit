@@ -198,7 +198,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ```bash
 ./scripts/run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
-  --replay=legacy --replay-load=0 [--empty-retry=0]
+  --replay=legacy --replay-load=0 [--empty-retry=2]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -212,9 +212,9 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 #   clickVisit<=0 或 clickTried<=0 表示禁用对应点击门控；scrollGatePct=0 表示禁用滚动门控
 # satSteps/pageBudget: 按页调度/自适应参数（P1-M2 生效，默认 20/40）；两者同时 <=0 时关闭按页调度与自适应
 #   clickVisit/clickTried/scrollGatePct 在 P1-M2 中作为自适应基线（sBase*），仅 fastbot 门控受自适应影响
-# replay: 1=legacy 启用卡页转移回放（默认 1）；0=off 关闭；--replay=off|legacy|auto（auto 阶段 1 生效，阶段 0 等同 legacy）
+# replay: off|legacy|auto（位置参数 0=off，非 0=legacy；默认 legacy；auto: heuristic 保留现触发+动态 10% 比例预算，fastbot 仅 mode==2+5% 预算）
 # replayLoad: 非 0=启动加载上一轮 transitions.txt（跨轮次复用，默认 0）；0=运行前清空目录并重建轨迹
-# --empty-retry: 阶段 1 空窗口恢复预留参数（阶段 0 解析但不改变行为）
+# --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；启用 waitRoot2，同时输出 raw/final 空窗口率）
 ```
 
 设备端直接运行（等价；位置参数与命名参数均支持）：
@@ -427,7 +427,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   `tools/run_tests.sh device`（`tests/java/controlmonkey/DeviceSelfTest.java`：纯逻辑 + 隐藏 API 桥 + 产物 I/O（临时目录 + 清理），231 checks 通过）。
 - 命名参数契约：`--steps --throttle-ms --gesture-pct --seed --runtime-min --depth --decider --click-visit --click-tried
   --scroll-gate-pct --sat-steps --page-budget --replay=off|legacy|auto --replay-load=0|1 --empty-retry=N`；
-  仅保留原 14 个位置参数向后兼容；脚本内部已改用命名参数调用引擎。`--replay=auto` 与 `--empty-retry` 为阶段 1 预留（阶段 0 分别等同 legacy/忽略）。
+  仅保留原 14 个位置参数向后兼容；脚本内部已改用命名参数调用引擎。`--replay=auto` 与 `--empty-retry` 在阶段 0 仅解析预留（阶段 1 已实现）。
 - 等价性：与 `main@b24cee0`（smali dex 31,888 B md5 `aef9bb95…`）在相同 seed=555、20 步 heuristic 直接运行下完整日志 **0 差异**（逐字节一致，含 PAGE/步骤/SUMMARY/PAGES/elements；在 `816d3c9` 验证）；
   fastbot 25 步冒烟通过（含 `FB_CLICK/FB_SCROLL_*` 经反射适配正常）。
 - PR #63 复核 P2 修复：`DeviceSelfTest` 改用独立临时产物目录 `/data/local/tmp/ControlMonkeyTest` 并在 `finally` 清理（不污染 `--replay-load=1` 正式产物），`SelfTestCore` 临时文件改用 `java.io.tmpdir`；`tools/run_tests.sh device` 直接 d8 测试用主 dex 到 `build/` 推送，不再覆写版本控制的 `bin/ControlMonkey.dex`；`Config` 校验 `--decider=heuristic|fastbot`、拒绝 >14 位置参数及以 `--` 开头的空格取值；`toolchain.sh` 增加 macOS SDK 路径并新增 GitHub Actions host 单测 CI（`.github/workflows/stability-secondary-display-monkey.yml`）。
@@ -437,6 +437,25 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   与 PR #60 基线（heuristic 1921 ok+79 empty/unique 17.75/并集 19/pages 8.25；fastbot 1904 ok+94 empty+2 fail/unique 16.75/并集 19/pages 8.25）
   相比无覆盖/稳定性回归（并集均 19、rewakes/hardResets 0、无新增 crash/tombstone）；因逻辑等价，数值差异归因于运行批次波动。
   详见 `evidence/p2_stage0_foundation_20261228.md` 与 `evidence/stage0_equiv_seed555.txt`。
+
+### P2 阶段 1：精简版 P2（2026-12-28）：空窗口观测 / auto 回放 / 安全滑动 / hardReset E2E
+
+- 引擎：`bin/ControlMonkey.dex` 51,500 B，md5 `9bd82799783bbbcadbec50cae16251d6`。
+- **空窗口观测 + `waitRoot2()`**：`Empty.classifyEmpty(displayOn,winCount)`（off>no_win>no_root）+ `summary.json` 新字段
+  `emptyReasons`/`emptyRetries`/`emptyRecovered`/`emptyRaw` + `[ControlMonkey] EMPTY_STATS ... rawPct/finalPct`；
+  `Engine` 仅在最终 SKIP 时重新分类并累计原因，恢复成功时同一步继续（不记 SKIP/步号）；观测 A/B（`empty-retry=0`，4×500×2）中 133 次空窗口
+  全为 `no_root` 106（79.7%）/`no_win` 27（20.3%），`off=0` → 默认开启 `--empty-retry=2`（2×120ms）。
+- **`--replay=auto`**：`ReplayPolicy.allowAuto` — heuristic 保留原触发 + 动态 10% 比例预算（`sStepsDone>=20 && sReplays*100 >= sStepsDone*10` 暂停）；
+  fastbot 仅 `mode==2` 触发 + 动态 5% 预算；`off/legacy/auto` 命名参数可用，默认仍 `legacy` 兼容。
+- **安全 `swipe()`**：新增 `Swipe.run` 状态机 — DOWN 失败仅重试 1 次；DOWN 成功后 MOVE/UP 失败补发 `ACTION_CANCEL` 且不重试；`Input.swipe` 委托之。
+- **`clearPending()` 下沉 + E2E**：`A11yTree.tryWake()`/`hardReset()` 内部清 pending；`tools/run_tests.sh e2e` 拉起副屏相机后调用 `hardReset()`，
+  验证进程退出、副屏恢复、pending 清空（`HARD_RESET_E2E_OK`）。
+- 测试：`tools/run_tests.sh host` 255 checks；`tools/run_tests.sh device` 271 checks；`e2e` 通过。
+- 验证 A/B（`--replay=auto --empty-retry=2`，4×500×2，15:19–16:01）：heuristic `1980 ok + 20 empty`、`fail=0`、replays 117（5.9%，未触顶 10% 预算）、
+  unique 均值 15.25 / 并集 16（本轮批次缺封面屏 3 元素）；fastbot `1929 ok + 68 empty + 3 fail`（瞬态 FB_CLICK）、replays 19（仅 mode==2，较 legacy 143 降 86.7%）、
+  unique 均值 18.25 / 并集 19；`emptyRecovered=3`（fastbot raw 71→final 68）。
+- 2000 步长跑（`--replay=auto --empty-retry=2`）：heuristic `1958 ok + 42 empty`、`fail=0`、unique 19 / pages 8、replays 115；
+  fastbot `1928 ok + 66 empty + 6 fail`（既有 loading 过场页瞬态）、unique 19 / pages 12、replays 18（0.93%）。详见 `evidence/p2_stage1_minimal_20261228.md`。
 
 ## 实测结果（2026-12-24）
 
@@ -585,7 +604,7 @@ fastbot_local/
 - 页面签名基于节点 `cls#text#desc#rid`，不含位置/选中态；结构相同但内容不同的轮播页无法细粒度区分。
 - fastbot 门控在 P1-M2 中按页自适应（高产页 visit+1/scroll-10，停滞页 visit-1/tried-1/scroll+20），但仍为启发式规则；
   fastbot 在 A/B 中回退启发式约 50%，页面形态并集存在批次波动，空窗口占比 M2 后有所上升（5.35% vs 2.45%），需在后续迭代评估逃逸手势影响。
-- 阶段 0（2026-12-28）已完成 Java 源码化、javac/d8 构建、入库单测与命名参数；`--replay=auto` 与 `--empty-retry` 目前仅解析预留（阶段 1 实施精简版 P2-M1/M2 时生效）。
+- 阶段 0（2026-12-28）已完成 Java 源码化、javac/d8 构建、入库单测与命名参数；阶段 1（同日）已实现 `--replay=auto`、空窗口 `EMPTY_STATS`/`waitRoot2`（默认 `--empty-retry=2`）、安全 `swipe()` 及 `hardReset` E2E。
 - 动作回放/转移图（P1-M3）已实现：回放触发于卡页（mode=2 或同页 ≥6 步），每页连续回放上限 2（切页重置），未尝试边耗尽后按页前缀轮转复用；目标键 `R:`>`D:`>`C:` 且 `findNodeByKey` 仅命中候选节点；跨轮次 `replayLoad` 默认关闭（0），`replay=0` 可关闭回放。`replay=0` 消融（4×500×2）显示：heuristic 覆盖明显依赖回放（unique 均值 17.75 vs 15.75、并集 19 vs 16、pages 8.25 vs 7.00），fastbot 侧无稳定增益（16.75 vs 18.25，受 seed 27182818 离群影响）且回放约占 8% 步数；两组合计空窗口基本持平（4.33% vs 4.28%）。fastbot 覆盖批次波动仍需后续观察。
 - 硬复位只在连续 5 步空窗口时触发，A/B 中未自然触发（仅单元级验证）；fastbot 在窗口切换过渡期偶发瞬态注入失败（历史上 2/2000 步量级）。
 - 如需上 STP：可把本引擎包装进自定义 `aimonkey` bundle（`monkey_resource_push` 的 `aimonkey_dir` 指向自定义目录，

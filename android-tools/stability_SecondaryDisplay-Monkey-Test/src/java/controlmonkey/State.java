@@ -23,6 +23,11 @@ final class State {
     static int sInjectedOk;
     static int sInjectedFail;
     static int sEmptyTree;
+    static int sEmptyOff;
+    static int sEmptyNoWin;
+    static int sEmptyNoRoot;
+    static int sEmptyRetries;
+    static int sEmptyRecovered;
     static int sRewakes;
     static HashMap<String, Integer> sVisited;
     static HashMap<String, Integer> sPages;
@@ -85,9 +90,9 @@ final class State {
     static boolean sReplayLoad;
     static String sReplayPage;
     static int sReplayCnt;
-    /** 0=off, 1=legacy, 2=auto. Stage 0 treats 2 like legacy until the replay policy PR lands. */
+    /** 0=off, 1=legacy, 2=auto. */
     static int sReplayMode;
-    /** Reserved for the empty-window recovery PR; parsed now for the named-argument contract. */
+    /** Bounded in-step recovery attempts before declaring SKIP_NO_WINDOW; 0 disables recovery. */
     static int sEmptyRetryLimit;
     static Random sRandom;
 }

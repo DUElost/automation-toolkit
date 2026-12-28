@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
@@ -76,6 +77,11 @@ public final class Engine {
         sDialogs = 0;
         sDlgLogN = 0;
         sPageMode = 0;
+        sEmptyOff = 0;
+        sEmptyNoWin = 0;
+        sEmptyNoRoot = 0;
+        sEmptyRetries = 0;
+        sEmptyRecovered = 0;
         sSatEscapes = 0;
         sEscapes = 0;
         sAdapts = 0;
@@ -107,29 +113,42 @@ public final class Engine {
             }
             AccessibilityNodeInfo root = A11yTree.getRoot2();
             if (root == null) {
-                sEmptyTree++;
-                emptyStreak++;
-                if (emptyStreak == 3 && !A11yTree.isDisplay2On()) {
-                    sRewakes++;
-                    p("action=REWAKE (send REAR_GESTURE_KEY)");
-                    A11yTree.tryWake();
-                    NodeOps.clearPending();
+                if (sEmptyRetryLimit > 0 && A11yTree.isDisplay2On()) {
+                    int beforeRetries = sEmptyRetries;
+                    root = A11yTree.waitRoot2();
+                    if (root != null) {
+                        sEmptyRecovered++;
+                        p("[ControlMonkey] EMPTY_RECOVERED step=" + step
+                                + " tries=" + (sEmptyRetries - beforeRetries));
+                    }
                 }
-                if (emptyStreak >= 5) {
-                    emptyStreak = 0;
-                    sHardResets++;
-                    p("action=HARD_RESET (force-stop camera + cancel touch)");
-                    A11yTree.hardReset();
-                    NodeOps.clearPending();
+                if (root == null) {
+                    int reason = Empty.classifyEmpty(A11yTree.isDisplay2On(), sWinCount);
+                    Empty.record(reason);
+                    p("[ControlMonkey] EMPTY step=" + step + " reason=" + Empty.reasonName(reason)
+                            + " wins=" + sWinCount);
+                    sEmptyTree++;
+                    emptyStreak++;
+                    if (emptyStreak == 3 && !A11yTree.isDisplay2On()) {
+                        sRewakes++;
+                        p("action=REWAKE (send REAR_GESTURE_KEY)");
+                        A11yTree.tryWake();
+                    }
+                    if (emptyStreak >= 5) {
+                        emptyStreak = 0;
+                        sHardResets++;
+                        p("action=HARD_RESET (force-stop camera + cancel touch)");
+                        A11yTree.hardReset();
+                    }
+                    p("step=" + step + " action=SKIP_NO_WINDOW");
+                    step++;
+                    long sleep = sThrottleMs + sRandom.nextInt(150);
+                    if (sleep < 350) {
+                        sleep = 350;
+                    }
+                    SystemClock.sleep(sleep);
+                    continue;
                 }
-                p("step=" + step + " action=SKIP_NO_WINDOW");
-                step++;
-                long sleep = sThrottleMs + sRandom.nextInt(150);
-                if (sleep < 350) {
-                    sleep = 350;
-                }
-                SystemClock.sleep(sleep);
-                continue;
             }
             emptyStreak = 0;
             ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
@@ -202,6 +221,15 @@ public final class Engine {
     }
 
     private static void printSummary() {
+        int total = sStepsDone + sEmptyTree;
+        int rawEmpty = sEmptyTree + sEmptyRecovered;
+        String rawPct = total > 0 ? String.format(Locale.US, "%.2f", 100.0 * rawEmpty / total) : "0.00";
+        String finalPct = total > 0 ? String.format(Locale.US, "%.2f", 100.0 * sEmptyTree / total) : "0.00";
+        p("[ControlMonkey] EMPTY_STATS off=" + sEmptyOff + " noWin=" + sEmptyNoWin
+                + " noRoot=" + sEmptyNoRoot + " retries=" + sEmptyRetries
+                + " recovered=" + sEmptyRecovered + " rawEmpty=" + rawEmpty
+                + " finalEmpty=" + sEmptyTree + " total=" + total
+                + " rawPct=" + rawPct + " finalPct=" + finalPct);
         p("SUMMARY steps=" + sStepsDone + " ok=" + sInjectedOk + " fail=" + sInjectedFail
                 + " empty=" + sEmptyTree + " uniqueNodes=" + sVisited.size()
                 + " pages=" + sPages.size() + " rewakes=" + sRewakes + " hardResets=" + sHardResets);

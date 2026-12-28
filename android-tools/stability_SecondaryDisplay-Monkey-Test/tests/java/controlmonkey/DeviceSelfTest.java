@@ -1,8 +1,11 @@
 package controlmonkey;
 
+import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 
 import static controlmonkey.State.*;
@@ -26,6 +29,10 @@ public final class DeviceSelfTest {
     }
 
     public static void main(String[] args) {
+        if (args != null && args.length > 0 && "hardreset".equals(args[0])) {
+            runHardResetE2E();
+            return;
+        }
         SelfTestCore.run();
         System.out.println("SELF_TEST_CORE_OK checks=" + SelfTestCore.passed);
 
@@ -110,6 +117,61 @@ public final class DeviceSelfTest {
         }
         System.out.println("DEVICE_TREE_NODES=" + nodes + " WINS=" + sWinCount);
         System.out.println("DEVICE_TESTS_OK checks=" + SelfTestCore.passed);
+        System.exit(0);
+    }
+
+    private static String pidOfCamera() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", "pidof com.myos.camera"});
+            BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String line = reader.readLine();
+            reader.close();
+            p.waitFor();
+            return line == null ? "" : line.trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void runHardResetE2E() {
+        try {
+            String cameraBefore = pidOfCamera();
+            SelfTestCore.check(cameraBefore.length() > 0, "hardReset E2E requires running camera");
+            A11yTree.connect();
+            AccessibilityNodeInfo beforeRoot = A11yTree.getRoot2();
+            String pkgBefore = beforeRoot == null ? "" : Util.cs(beforeRoot.getPackageName());
+            sPendingSrc = "sentinel";
+            sPendingKind = "TAP";
+            sPendingTarget = "sentinel";
+            A11yTree.hardReset();
+            SelfTestCore.check(sPendingSrc == null && sPendingKind == null && sPendingTarget == null,
+                    "hardReset clears pending");
+            String cameraAfter = pidOfCamera();
+            SelfTestCore.check(cameraAfter.length() == 0, "hardReset stops camera process");
+            SelfTestCore.check(Platform.isDisplay2On(), "display2 on after hardReset");
+            AccessibilityNodeInfo afterRoot = null;
+            for (int i = 0; i < 10 && afterRoot == null; i++) {
+                SystemClock.sleep(200L);
+                afterRoot = A11yTree.getRoot2();
+            }
+            SelfTestCore.check(afterRoot != null, "display2 root restored after hardReset");
+            String pkgAfter = afterRoot == null ? "" : Util.cs(afterRoot.getPackageName());
+            SelfTestCore.check(!pkgAfter.contains("com.myos.camera"), "hardReset leaves camera UI");
+            sPendingSrc = "sentinel2";
+            sPendingKind = "TAP";
+            sPendingTarget = "sentinel2";
+            A11yTree.tryWake();
+            SelfTestCore.check(sPendingSrc == null && sPendingKind == null && sPendingTarget == null,
+                    "tryWake clears pending");
+            System.out.println("HARD_RESET_E2E camera_before=" + cameraBefore + " camera_after=" + cameraAfter
+                    + " pkg_before=" + pkgBefore + " pkg_after=" + pkgAfter
+                    + " display2_on=" + Platform.isDisplay2On());
+            System.out.println("HARD_RESET_E2E_OK checks=" + SelfTestCore.passed);
+        } catch (Throwable t) {
+            System.out.println("HARD_RESET_E2E_FAIL " + t);
+            t.printStackTrace(System.out);
+            System.exit(1);
+        }
         System.exit(0);
     }
 }

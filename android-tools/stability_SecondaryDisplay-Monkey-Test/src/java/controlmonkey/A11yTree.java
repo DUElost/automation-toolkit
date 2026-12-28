@@ -189,6 +189,18 @@ final class A11yTree {
         return Platform.isDisplay2On();
     }
 
+    static AccessibilityNodeInfo waitRoot2() {
+        for (int i = 0; i < sEmptyRetryLimit; i++) {
+            sEmptyRetries++;
+            SystemClock.sleep(120L);
+            AccessibilityNodeInfo root = getRoot2();
+            if (root != null) {
+                return root;
+            }
+        }
+        return null;
+    }
+
     static void tryWake() {
         Context ctx = Platform.getSystemContext();
         KeyEvent keyEvent = new KeyEvent(0, 49);
@@ -198,6 +210,7 @@ final class A11yTree {
         intent.setComponent(new ComponentName("com.android.externaldisplay",
                 "com.android.externaldisplay.secondary.RearGestureKeyReceiver"));
         ctx.sendBroadcast(intent);
+        NodeOps.clearPending();
     }
 
     static void hardReset() {
@@ -213,5 +226,6 @@ final class A11yTree {
             tryWake();
         }
         SystemClock.sleep(800L);
+        NodeOps.clearPending();
     }
 }
