@@ -1,0 +1,35 @@
+name: Secondary Display ControlMonkey CI
+
+on:
+  push:
+    paths:
+      - 'android-tools/stability_SecondaryDisplay-Monkey-Test/**'
+      - '.github/workflows/stability-secondary-display-monkey.yml'
+  pull_request:
+    paths:
+      - 'android-tools/stability_SecondaryDisplay-Monkey-Test/**'
+      - '.github/workflows/stability-secondary-display-monkey.yml'
+
+jobs:
+  host-tests:
+    name: Host unit tests (pure Java, no Android SDK)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-tools/stability_SecondaryDisplay-Monkey-Test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Shell syntax check
+        run: bash -n scripts/run_control_d2.sh tools/build_dex.sh tools/run_tests.sh tools/toolchain.sh
+
+      - name: Host unit tests
+        run: ./tools/run_tests.sh host

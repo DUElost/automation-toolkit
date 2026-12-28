@@ -1,0 +1,93 @@
+package controlmonkey;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Random;
+
+/**
+ * All mutable state of one ControlMonkey run.
+ * Kept in one place so the logic modules stay stateless static helpers and tests can reset it.
+ */
+final class State {
+    static UiAutomationHandle sUi = null;
+
+    static long sThrottleMs;
+    static long sRuntimeMs;
+    static long sSeed;
+    static long sStartTime;
+    static int sMaxSteps;
+    static int sGesturePct;
+    static int sMaxDepth;
+    static int sStepsDone;
+    static int sInjectedOk;
+    static int sInjectedFail;
+    static int sEmptyTree;
+    static int sRewakes;
+    static HashMap<String, Integer> sVisited;
+    static HashMap<String, Integer> sPages;
+    static ArrayList<String> sPageLabels;
+    static HashMap<String, Integer> sTried;
+    static String sLastPage;
+    static int sSamePageStreak;
+    static int sCurPageId;
+    static boolean sFocused;
+    static String sLastLabel;
+    static String sLastTarget;
+    static int sLastOk;
+    static int sGestureSeq;
+    static boolean sUseFastbot;
+    static int sHardResets;
+    static int sThrVisit;
+    static int sThrTried;
+    static int sThrScrollPct;
+    static int sSatSteps;
+    static int sPageBudget;
+    static int sWinCount;
+    static String sRootPkg;
+    static String sDlgSig;
+    static int sDlgCount;
+    static int sDialogs;
+    static HashSet<String> sDlgSeen;
+    static StringBuilder sDlgLog;
+    static int sDlgLogN;
+    static int sCurStep;
+    static String[] sKwAllow;
+    static String[] sKwWait;
+    static String[] sKwClose;
+    static String[] sKwCancel;
+    static String[] sKwOk;
+    static int[] sPgSteps;
+    static int[] sPgLastNew;
+    static int[] sPgEnter;
+    static int[] sPgDone;
+    static int[] sPgUntried;
+    static int sPageMode;
+    static int sSatEscapes;
+    static int sEscapes;
+    static int sAdapts;
+    static int sBaseVisit;
+    static int sBaseTried;
+    static int sBaseScrollPct;
+    static int sPrevVisitedSize;
+    static int sLastActPageId;
+    static int sLogPage;
+    static int sLogMode;
+    static String sCurStableKey;
+    static String sPendingSrc;
+    static String sPendingKind;
+    static String sPendingTarget;
+    static String sLastTargetKey;
+    static HashMap<String, String> sTrans;
+    static HashSet<String> sTransTried;
+    static int sReplays;
+    static boolean sReplayOn;
+    static boolean sReplayLoad;
+    static String sReplayPage;
+    static int sReplayCnt;
+    /** 0=off, 1=legacy, 2=auto. Stage 0 treats 2 like legacy until the replay policy PR lands. */
+    static int sReplayMode;
+    /** Reserved for the empty-window recovery PR; parsed now for the named-argument contract. */
+    static int sEmptyRetryLimit;
+    static Random sRandom;
+}

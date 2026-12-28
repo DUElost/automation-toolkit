@@ -1,0 +1,217 @@
+package controlmonkey;
+
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Random;
+
+import static controlmonkey.State.*;
+import static controlmonkey.Util.p;
+
+/** Entry point and main loop of ControlMonkey. */
+public final class Engine {
+    private Engine() {
+    }
+
+    public static void main(String[] args) {
+        Config cfg;
+        try {
+            cfg = Config.parse(args);
+        } catch (IllegalArgumentException e) {
+            System.err.println("[ControlMonkey] " + e.getMessage());
+            System.err.println(Config.usage());
+            System.exit(2);
+            return;
+        }
+        cfg.apply();
+        initState();
+        p("[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth decider clickVisit clickTried scrollGatePct satSteps pageBudget replay replayLoad]");
+        if (sReplayLoad) {
+            Artifacts.loadTransitions();
+        }
+        A11yTree.connect();
+        if (sUseFastbot) {
+            Fastbot.fbInit();
+        }
+        sStartTime = SystemClock.uptimeMillis();
+        runLoop();
+        printSummary();
+        Artifacts.writeSummaryJson();
+        Artifacts.writeDialogsJson();
+        Artifacts.writeTransitions();
+        System.exit(0);
+    }
+
+    private static void initState() {
+        sBaseVisit = sThrVisit;
+        sBaseTried = sThrTried;
+        sBaseScrollPct = sThrScrollPct;
+        long seed = sSeed;
+        sRandom = seed != 0 ? new Random(seed) : new Random();
+        sVisited = new HashMap<String, Integer>();
+        sPages = new HashMap<String, Integer>();
+        sPageLabels = new ArrayList<String>();
+        sTried = new HashMap<String, Integer>();
+        sDlgSeen = new HashSet<String>();
+        sDlgLog = new StringBuilder();
+        sRootPkg = "";
+        Dialogs.initDlgKeywords();
+        sPgSteps = new int[256];
+        sPgLastNew = new int[256];
+        sPgEnter = new int[256];
+        sPgDone = new int[256];
+        sPgUntried = new int[256];
+        sLastPage = null;
+        sSamePageStreak = 0;
+        sCurPageId = 0;
+        sFocused = false;
+        sGestureSeq = 0;
+        sWinCount = 0;
+        sDlgSig = null;
+        sDlgCount = 0;
+        sDialogs = 0;
+        sDlgLogN = 0;
+        sPageMode = 0;
+        sSatEscapes = 0;
+        sEscapes = 0;
+        sAdapts = 0;
+        sPrevVisitedSize = 0;
+        sLastActPageId = 0;
+        sLogPage = 0;
+        sLogMode = 0;
+        sTrans = new HashMap<String, String>();
+        sTransTried = new HashSet<String>();
+        sCurStableKey = null;
+        sPendingSrc = null;
+        sPendingKind = null;
+        sPendingTarget = null;
+        sReplayPage = null;
+        sReplays = 0;
+        sReplayCnt = 0;
+    }
+
+    private static void runLoop() {
+        int step = 0;
+        int emptyStreak = 0;
+        while (true) {
+            if (sMaxSteps > 0 && step >= sMaxSteps) {
+                break;
+            }
+            sCurStep = step;
+            if (sRuntimeMs > 0 && SystemClock.uptimeMillis() - sStartTime >= sRuntimeMs) {
+                break;
+            }
+            AccessibilityNodeInfo root = A11yTree.getRoot2();
+            if (root == null) {
+                sEmptyTree++;
+                emptyStreak++;
+                if (emptyStreak == 3 && !A11yTree.isDisplay2On()) {
+                    sRewakes++;
+                    p("action=REWAKE (send REAR_GESTURE_KEY)");
+                    A11yTree.tryWake();
+                    NodeOps.clearPending();
+                }
+                if (emptyStreak >= 5) {
+                    emptyStreak = 0;
+                    sHardResets++;
+                    p("action=HARD_RESET (force-stop camera + cancel touch)");
+                    A11yTree.hardReset();
+                    NodeOps.clearPending();
+                }
+                p("step=" + step + " action=SKIP_NO_WINDOW");
+                step++;
+                long sleep = sThrottleMs + sRandom.nextInt(150);
+                if (sleep < 350) {
+                    sleep = 350;
+                }
+                SystemClock.sleep(sleep);
+                continue;
+            }
+            emptyStreak = 0;
+            ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
+            A11yTree.collectNodes(root, 0, nodes);
+            int nodeCount = nodes.size();
+            int pagesBefore = sPages.size();
+            int pageId = Pages.beginPage(nodes);
+            if (sPages.size() != pagesBefore) {
+                String xml = A11yTree.buildPageXml(root);
+                Artifacts.savePageXml(pageId, xml);
+            }
+            Pages.computeStableKey(nodes);
+            Pages.recordTransition();
+            int dlg = Dialogs.detectDialog(nodes);
+            boolean normalChoose = false;
+            if (dlg != 0) {
+                Dialogs.registerDialog();
+                if (dlg == 2 && sDlgCount < 3) {
+                    normalChoose = true;
+                } else {
+                    sPageMode = 0;
+                    Actions.popupAct(root, nodes, dlg);
+                    sPrevVisitedSize = sVisited.size();
+                }
+            } else {
+                sDlgSig = null;
+                sDlgCount = 0;
+                normalChoose = true;
+            }
+            if (normalChoose) {
+                Pages.updatePageStats(nodes);
+                boolean replayed = false;
+                if (sReplayOn) {
+                    replayed = Replay.tryReplay(nodes);
+                }
+                if (!replayed) {
+                    if (sPageMode != 2) {
+                        boolean handled = false;
+                        if (sUseFastbot) {
+                            handled = Fastbot.fastbotAct(root, nodes);
+                        }
+                        if (!handled) {
+                            Actions.chooseAndAct(nodes);
+                        }
+                    } else {
+                        sSamePageStreak = 6;
+                        Actions.chooseAndAct(nodes);
+                    }
+                }
+            }
+            String label = sLastLabel;
+            String target = sLastTarget;
+            int ok = sLastOk;
+            Pages.setPendingAction();
+            sStepsDone++;
+            if (ok != 0) {
+                sInjectedOk++;
+            } else {
+                sInjectedFail++;
+            }
+            p("step=" + step + " action=" + label + " ok=" + ok + " nodes=" + nodeCount
+                    + " unique=" + sVisited.size() + " target=" + target + " mode=" + sPageMode);
+            step++;
+            long sleep = sThrottleMs + sRandom.nextInt(150);
+            if (sleep < 350) {
+                sleep = 350;
+            }
+            SystemClock.sleep(sleep);
+        }
+    }
+
+    private static void printSummary() {
+        p("SUMMARY steps=" + sStepsDone + " ok=" + sInjectedOk + " fail=" + sInjectedFail
+                + " empty=" + sEmptyTree + " uniqueNodes=" + sVisited.size()
+                + " pages=" + sPages.size() + " rewakes=" + sRewakes + " hardResets=" + sHardResets);
+        int n = sPageLabels.size();
+        p("PAGES n=" + n);
+        for (int i = 0; i < n; i++) {
+            p("  page#" + (i + 1) + ": " + sPageLabels.get(i));
+        }
+        for (Map.Entry<String, Integer> entry : sVisited.entrySet()) {
+            p("  elem: " + entry.getKey() + " x" + entry.getValue().intValue());
+        }
+    }
+}
