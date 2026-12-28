@@ -44,7 +44,7 @@
   - 其余为基线值；`base<=0` 的项保持禁用。
 - 阈值变化时 `sAdapts++` 并打印 `[ControlMonkey] ADAPT page=<id> visit=<v> tried=<t> scroll=<s>`；`summary.json` 的 `thresholds` 为当前生效值。
 
-### PR #59 复核修复（3 项 P1 中 2 项 + 4 项 P2，全部核实成立）
+### PR #59 复核修复（2 项 P1 + 4 项 P2，全部核实成立）
 
 1. **P1-1 零产出误判高产 / stale==10 边界重叠**：引入 `sPgEnter`（进页步号）与“本次访问确有新元素才置 `sPgLastNew`”；
    高产条件收紧为 `sPgLastNew!=0 && steps>=5 && stale < half`；停滞条件 `stale >= half`（互斥）；`half = satSteps>0 ? satSteps/2 : 10`。
