@@ -43,6 +43,13 @@ public final class DeviceSelfTest {
             runHardResetE2E();
             return;
         }
+        if (args != null && args.length > 0) {
+            try {
+                sProfile.displayId = Integer.parseInt(args[0]);
+            } catch (NumberFormatException e) {
+                SelfTestCore.check(false, "invalid display id: " + args[0]);
+            }
+        }
         SelfTestCore.run();
         System.out.println("SELF_TEST_CORE_OK checks=" + SelfTestCore.passed);
 

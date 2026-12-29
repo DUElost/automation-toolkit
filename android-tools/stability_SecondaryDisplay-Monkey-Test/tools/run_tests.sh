@@ -66,7 +66,7 @@ find_serial() {
   if [ -n "${ANDROID_SERIAL:-}" ]; then printf '%s\n' "$ANDROID_SERIAL"; return 0; fi
   local d
   for d in $("$ADB_CMD" devices | awk 'NR>1 && $2=="device"{print $1}'); do
-    if "$ADB_CMD" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q "Display id $PROFILE_DISPLAY_ID"; then
+    if "$ADB_CMD" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -qE "Display id ${PROFILE_DISPLAY_ID}([^0-9]|\$)"; then
       printf '%s\n' "$d"
       return 0
     fi
@@ -104,7 +104,7 @@ run_device() {
   if [ -z "$serial" ]; then echo "未发现带 Display $PROFILE_DISPLAY_ID 的设备" >&2; exit 1; fi
   build_and_push_test_dex "$serial"
   local rc=0
-  "$ADB_CMD" -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest" || rc=$?
+  "$ADB_CMD" -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex:/data/local/tmp/ControlMonkeyTests.dex app_process /system/bin controlmonkey.DeviceSelfTest $PROFILE_DISPLAY_ID" || rc=$?
   if [ "$rc" -ne 0 ]; then echo "device tests failed rc=$rc" >&2; exit "$rc"; fi
 }
 
@@ -115,10 +115,12 @@ run_e2e() {
   build_and_push_test_dex "$serial"
   "$ADB_CMD" -s "$serial" shell "am force-stop $E2E_CAMERA_PKG; input -d $PROFILE_DISPLAY_ID keyevent KEYCODE_BACK; input -d $PROFILE_DISPLAY_ID motionevent CANCEL $E2E_CANCEL_X $E2E_CANCEL_Y" >/dev/null 2>&1 || true
   # 先唤醒副屏（ControlMonkey --wake-only），避免息屏时 input swipe 无法拉起相机
-  "$ADB_CMD" -s "$serial" shell "settings put system $SLEEP_SETTING 0" >/dev/null 2>&1 || true
+  if [ -n "$SLEEP_SETTING" ]; then
+    "$ADB_CMD" -s "$serial" shell "settings put system $SLEEP_SETTING 0" >/dev/null 2>&1 || true
+  fi
   "$ADB_CMD" -s "$serial" shell "CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey --wake-only --display-id=$PROFILE_DISPLAY_ID --camera-pkg=$E2E_CAMERA_PKG" >/dev/null 2>&1 || true
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    "$ADB_CMD" -s "$serial" shell "cmd display get-displays 2>/dev/null | grep 'Display id $PROFILE_DISPLAY_ID' | grep -q 'state ON'" >/dev/null 2>&1 && break
+    "$ADB_CMD" -s "$serial" shell "cmd display get-displays 2>/dev/null | grep -E 'Display id $PROFILE_DISPLAY_ID([^0-9]|$)' | grep -q 'state ON'" >/dev/null 2>&1 && break
     sleep 0.5
   done
   sleep 1

@@ -67,7 +67,7 @@ stability_SecondaryDisplay-Monkey-Test/
 ```
 
 脚本行为：
-1. 若设备上没有 `/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/ControlMonkey.dex` 则自动 push；
+1. `/data/local/tmp/monkey_d2.dex`、`/data/local/tmp/ControlMonkey.dex` 与本地 md5 不一致时自动重新 push；
 2. `settings put system rear_display_sleep_timeout_sec 0`（原值未设置，恢复：
    `adb shell settings delete system rear_display_sleep_timeout_sec`）；
 3. 运行 `ControlMonkey --wake-only --display-id=<displayId>` 唤醒副屏并等待 Display 状态变为 ON；
@@ -236,7 +236,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 运行前对 profile 的 `camera.pkg`、`shell.pkg` 执行 `pm grant` 预授权
   （CAMERA / RECORD_AUDIO / READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ|WRITE_EXTERNAL_STORAGE /
   ACCESS_FINE_LOCATION / POST_NOTIFICATIONS，不支持的项忽略），减少权限弹窗阻塞；
-- 按 DeviceProfile 设置副屏不休眠（`sleep.timeout.setting`）、`--wake-only` 唤醒、`cancel.x/y %% display.id` 清理残留触点；
+- 按 DeviceProfile 设置副屏不休眠（`sleep.timeout.setting`）、`--wake-only` 唤醒、`cancel.x/y` 与 `display.id` 清理残留触点；
 - 运行前清理产物：`replayLoad=0` 时删除整个 `/data/local/tmp/ControlMonkey`；`replayLoad` 非 0 时保留 `transitions.txt`
   仅清理 `pages/`、`summary.json`、`dialogs.json`；运行后设备端留下本轮产物：
   `summary.json`、`dialogs.json`、`pages/page-<id>.xml`（每新页面首次快照）与 `transitions.txt`（稳定页面键转移图 TSV，上限 200 条）。
@@ -467,7 +467,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ### P3-M2：DeviceProfile + 硬编码收口 + `--wake-only`（2026-12-28）
 
-- 引擎：`bin/ControlMonkey.dex` 57,032 B，md5 `cf56b3c7a432a1c1180b9f602036f2f4`（后续若变更以最新构建为准）。
+- 引擎：`bin/ControlMonkey.dex` 57,264 B，md5 `9948bfe9bca0d96f2d066c75661058b2`（含 PR #67 复核修复；初始提交为 57,032 B `cf56b3c7…`）。
 - **DeviceProfile**：新增 `src/java/controlmonkey/DeviceProfile.java`，字段含 `displayId/width/height/cameraPkg/shellPkg/wakeAction/
   wakeComponentPkg/wakeComponentClass/wakeKeyCode/wakeFlags/sleepTimeoutSetting/fastbotModel/fastbotPagePrefix/cancelX/cancelY`；
   内置默认 `mly_lx2`，支持 `--profile=<内置名|本地 properties 文件>`（脚本自动推送为 `/data/local/tmp/ControlMonkey-profile.properties`）
@@ -483,9 +483,12 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - 脚本/E2E：`run_control_d2.sh` 通过 `tools/profile.sh` 读取 profile 属性（预授权包、睡眠设置、显示检测、CANCEL 坐标、wake-only/引擎参数），
     本地 profile 自动推送；`tools/run_tests.sh e2e` 的 display id/camera 包/CANCEL/swipe 坐标可由 `E2E_*` 环境变量覆盖并从 profile 派生默认值；
     `tools/toolchain.sh` 增补 `ADB_BIN` 自动发现（含 macOS `$HOME/Library/Android/sdk/platform-tools/adb`）。
-- 测试：host `302` checks；device `318` checks（`DEVICE_DISPLAY_ON=true SIZE=296x240`、`DEVICE_TREE_NODES=...`）；e2e `7` checks 通过。
+- 测试：host `308` checks；device `324` checks（`DEVICE_DISPLAY_ON=true SIZE=296x240`、`DEVICE_TREE_NODES=...`）；e2e `7` checks 通过。
 - 等价性：旧 dex（`0f1a7d52…`）与新 dex（`cf56b3c7…`）同初始状态、seed=555、20 步 heuristic 位置参数直跑完整日志 **0 差异**（逐字节一致）；
-  冒烟/命名参数/`--profile` 文件/`--display-id`/`--camera-pkg` 与 `--wake-only` 均通过。
+  PR #67 复核修复仅新增边界校验/`positiveSpan`（296x240 下数值不变），冒烟/命名参数/`--profile` 文件/`--display-id`/`--camera-pkg` 与 `--wake-only` 均通过。
+- PR #67 复核修复：`run_monkey_d2.sh` 两个 dex 改为 md5 比对重推（实测设备残留旧 dex 时自动更新并运行成功）；空 `sleep.timeout.setting` 跳过设置；
+  `DeviceProfile.validate()` 校验 `wake.action` 非空与 `cancel.x/y >= 0`；`Input.globalGesture()` 使用 `Util.positiveSpan()` 防 1px 越界并补 host 单测；
+  脚本 display id 匹配改为数字边界正则；`run_device` 透传 display id；`run_control_d2.sh` 拒绝空 `--display-id=`/`--camera-pkg=`。
 
 ## 实测结果（2026-12-24）
 

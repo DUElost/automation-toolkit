@@ -106,10 +106,10 @@ final class Input {
         int h = sProfile.height;
         int yMin = (h * 50) / DeviceProfile.DEFAULT_HEIGHT;
         int yMax = (h * 200) / DeviceProfile.DEFAULT_HEIGHT;
-        int a = rnd.nextInt(yMax - yMin) + yMin;
+        int a = rnd.nextInt(positiveSpan(yMin, yMax)) + yMin;
         int xMin = (w * 50) / DeviceProfile.DEFAULT_WIDTH;
         int xMax = (w * 245) / DeviceProfile.DEFAULT_WIDTH;
-        int b = rnd.nextInt(xMax - xMin) + xMin;
+        int b = rnd.nextInt(positiveSpan(xMin, xMax)) + xMin;
         int left = (w * 20) / DeviceProfile.DEFAULT_WIDTH;
         int right = (w * 275) / DeviceProfile.DEFAULT_WIDTH;
         int upper = (h * 30) / DeviceProfile.DEFAULT_HEIGHT;

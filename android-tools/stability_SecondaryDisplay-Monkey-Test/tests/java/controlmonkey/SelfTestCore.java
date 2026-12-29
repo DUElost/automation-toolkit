@@ -874,6 +874,9 @@ final class SelfTestCore {
 
     private static void testDeviceProfile() {
         reset();
+        eqi(1, positiveSpan(10, 10), "positiveSpan equal");
+        eqi(1, positiveSpan(20, 10), "positiveSpan reversed");
+        eqi(150, positiveSpan(50, 200), "positiveSpan normal");
         DeviceProfile p = DeviceProfile.load(null);
         eq(DeviceProfile.DEFAULT_PROFILE, p.profileName, "profile default name");
         eqi(2, p.displayId, "profile default display id");
@@ -924,6 +927,27 @@ final class SelfTestCore {
             custom.applyOverrides(5, "com.override.cam");
             eqi(5, custom.displayId, "override display id");
             eq("com.override.cam", custom.cameraPkg, "override camera pkg");
+            Artifacts.writeText(f.getAbsolutePath(), "wake.action=\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "empty wake.action must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
+            Artifacts.writeText(f.getAbsolutePath(), "cancel.x=-1\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "negative cancel.x must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
+            Artifacts.writeText(f.getAbsolutePath(), "cancel.y=-5\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "negative cancel.y must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
         } finally {
             f.delete();
         }

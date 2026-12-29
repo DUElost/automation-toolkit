@@ -8,7 +8,7 @@
 #   ./run_monkey_d2.sh --pct-touch 100 -s 12345 -v 500
 #
 # 说明:
-#  - 自动把 bin/*.dex 推到设备 /data/local/tmp（若不存在）
+#  - 自动把 bin/*.dex 推到设备 /data/local/tmp（md5 不一致时重推）
 #  - 自动设置 rear_display_sleep_timeout_sec=0，测试期间副屏不自动休眠
 #    （原值未设置；恢复命令: adb shell settings delete system rear_display_sleep_timeout_sec）
 #  - 通过发送 REAR_GESTURE_KEY(KEYCODE_U) 唤醒副屏
@@ -44,7 +44,7 @@ if [ -z "${ANDROID_SERIAL:-}" ]; then
     ANDROID_SERIAL="$_devs"
   else
     for d in $_devs; do
-      if "$ADB_BIN" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q "Display id $DISPLAY_ID"; then
+      if "$ADB_BIN" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -qE "Display id ${DISPLAY_ID}([^0-9]|\$)"; then
         ANDROID_SERIAL="$d"; break
       fi
     done
@@ -60,16 +60,26 @@ CTL=/data/local/tmp/ControlMonkey.dex
 
 "${ADB[@]}" get-state >/dev/null
 
-# 推送运行所需的 dex（若设备上不存在）
+# 推送运行所需的 dex（md5 不一致时重推，避免设备残留旧版 dex）
+_md5_local() {
+  if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | awk '{print $1}'
+  elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
+  fi
+}
 for pair in "bin/monkey_d2.dex:$D2" "bin/ControlMonkey.dex:$CTL"; do
   src="$ROOT/${pair%%:*}"; dst="${pair##*:}"
-  if ! "${ADB[@]}" shell "[ -f $dst ]" >/dev/null 2>&1; then
+  if [ ! -f "$src" ]; then echo "缺少本地 dex: $src" >&2; exit 1; fi
+  lh=$(_md5_local "$src" || true)
+  rh=$("${ADB[@]}" shell "if command -v md5sum >/dev/null 2>&1; then md5sum $dst 2>/dev/null | awk '{print \$1}'; elif command -v md5 >/dev/null 2>&1; then md5 $dst 2>/dev/null | awk '{print \$1}'; fi" 2>/dev/null | tr -d '\r' || true)
+  if [ -z "$lh" ] || [ "$lh" != "$rh" ]; then
     "${ADB[@]}" push "$src" "$dst" >/dev/null
   fi
 done
 
 # 1) 测试期间副屏不自动休眠 (0 = keep awake)
-"${ADB[@]}" shell settings put system "$SLEEP_SETTING" 0
+if [ -n "$SLEEP_SETTING" ]; then
+  "${ADB[@]}" shell settings put system "$SLEEP_SETTING" 0
+fi
 
 # 2) 唤醒副屏（ControlMonkey --wake-only，按 DeviceProfile 发送 REAR_GESTURE_KEY）
 "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin ControlMonkey --wake-only --display-id=$DISPLAY_ID" >/dev/null
@@ -77,7 +87,7 @@ done
 # 3) 等待副屏进入 ON 状态
 st=""
 for _ in $(seq 1 20); do
-  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep 'Display id $DISPLAY_ID' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
+  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep -E 'Display id $DISPLAY_ID([^0-9]|$)' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
   [ "$st" = "state ON" ] && break
   sleep 0.5
 done

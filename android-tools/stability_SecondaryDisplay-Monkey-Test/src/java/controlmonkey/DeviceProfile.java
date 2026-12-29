@@ -126,8 +126,14 @@ final class DeviceProfile {
         if (cameraPkg.length() == 0 || shellPkg.length() == 0) {
             throw new IllegalArgumentException("camera.pkg/shell.pkg must be non-empty");
         }
+        if (wakeAction.length() == 0) {
+            throw new IllegalArgumentException("wake.action must be non-empty");
+        }
         if (wakeComponentPkg.length() == 0 || wakeComponentClass.length() == 0) {
             throw new IllegalArgumentException("wake.component.pkg/class must be non-empty");
+        }
+        if (cancelX < 0 || cancelY < 0) {
+            throw new IllegalArgumentException("cancel.x/y must be >= 0");
         }
         if (fastbotModel.length() == 0 || fastbotPagePrefix.length() == 0) {
             throw new IllegalArgumentException("fastbot.model/page.prefix must be non-empty");

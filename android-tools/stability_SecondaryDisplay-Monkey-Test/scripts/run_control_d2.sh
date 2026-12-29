@@ -94,8 +94,15 @@ for a in "$@"; do
       ;;
     --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
     --profile=*) PROFILE="${a#*=}" ;;
-    --display-id=*) DISPLAY_ID_CLI="${a#*=}" ;;
-    --camera-pkg=*) CAMERA_PKG_CLI="${a#*=}" ;;
+    --display-id=*)
+      DISPLAY_ID_CLI="${a#*=}"
+      [ -n "$DISPLAY_ID_CLI" ] || { echo "--display-id 不能为空" >&2; exit 2; }
+      case "$DISPLAY_ID_CLI" in *[!0-9]*) echo "无效 --display-id=$DISPLAY_ID_CLI（需非负整数）" >&2; exit 2 ;; esac
+      ;;
+    --camera-pkg=*)
+      CAMERA_PKG_CLI="${a#*=}"
+      [ -n "$CAMERA_PKG_CLI" ] || { echo "--camera-pkg 不能为空" >&2; exit 2; }
+      ;;
     --*=*) echo "未知命名参数: $a" >&2; exit 2 ;;
     --*) echo "命名参数请使用 --key=value 形式: $a" >&2; exit 2 ;;
   esac
@@ -143,7 +150,7 @@ if [ -z "${ANDROID_SERIAL:-}" ]; then
     ANDROID_SERIAL="$_devs"
   else
     for d in $_devs; do
-      if "$ADB_BIN" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -q "Display id $DISPLAY_ID"; then
+      if "$ADB_BIN" -s "$d" shell "cmd display get-displays 2>/dev/null" 2>/dev/null | grep -qE "Display id ${DISPLAY_ID}([^0-9]|\$)"; then
         ANDROID_SERIAL="$d"; break
       fi
     done
@@ -212,14 +219,16 @@ elif [ "$DECIDER" != "heuristic" ]; then
 fi
 
 # 副屏测试期间不自动休眠
-"${ADB[@]}" shell settings put system "$SLEEP_SETTING" 0
+if [ -n "$SLEEP_SETTING" ]; then
+  "${ADB[@]}" shell settings put system "$SLEEP_SETTING" 0
+fi
 
 # 唤醒副屏（HonorExternalDisplay REAR_GESTURE_KEY / KEYCODE_U）
 "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin ControlMonkey --wake-only --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG" >/dev/null
 
 st=""
 for _ in $(seq 1 20); do
-  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep 'Display id $DISPLAY_ID' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
+  st=$("${ADB[@]}" shell "cmd display get-displays 2>/dev/null | grep -E 'Display id $DISPLAY_ID([^0-9]|$)' | grep -oE 'state [A-Z]+' | head -1" | tr -d '\r')
   [ "$st" = "state ON" ] && break
   sleep 0.5
 done

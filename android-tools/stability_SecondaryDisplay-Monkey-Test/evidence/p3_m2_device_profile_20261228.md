@@ -2,7 +2,7 @@
 
 - 设备：`MLY-LX2`（Android 16 / API 36，root），副屏 logical display id = 2（296x240）
 - 分支/基线：`main@6c129e5`（PR #66 合入后）；依据 Issue #65 评审顺序 P3-M2
-- 引擎：`bin/ControlMonkey.dex` 57,032 B，md5 `cf56b3c7a432a1c1180b9f602036f2f4`（Java 源码构建）
+- 引擎：`bin/ControlMonkey.dex` 57,264 B，md5 `9948bfe9bca0d96f2d066c75661058b2`（Java 源码构建，含 PR #67 复核修复；初始提交 57,032 B `cf56b3c7…`）
 - 对照基线：P2 阶段 1 dex（51,524 B，md5 `0f1a7d52b94bdbc6fae94da58d3c48e3`）
 - 变更文件：`src/java/controlmonkey/{DeviceProfile,State,Config,Platform,A11yTree,Input,Fastbot,Engine}.java`、
   `tests/java/controlmonkey/{SelfTestCore,DeviceSelfTest}.java`、`tools/{build_dex,run_tests,toolchain}.sh` + 新增 `tools/profile.sh`、
@@ -20,20 +20,20 @@
 - `load(String spec)`：接受内置名 `mly_lx2` 或 `.properties` 文件；逐键解析并严格校验（缺文件/非法数字/非法 hex/空关键字段抛
   `IllegalArgumentException`，`Engine` 捕获后打印错误+用法并 exit 2）。
 - `applyOverrides(displayId, cameraPkg)`：CLI 高频覆盖 `--display-id`、`--camera-pkg`（`--display-id` 负数在 `Config` 阶段拒绝）。
-- 示例/默认属性文件 `profiles/mly_lx2.properties`（13 个键）。
+- 示例/默认属性文件 `profiles/mly_lx2.properties`（15 个键）。
 
 ### 2. 硬编码收口
 
 - **几何尺寸**：`Platform.detectDisplaySize(displayId)` 通过 `Display.getRealMetrics()` 读取逻辑真实尺寸（rotation 自动生效；
   MLY-LX2 实测返回 **296x240**，不是物理 mode 240x296）；探测失败回退 profile `display.width/height`；`Engine` 启动时探测并覆盖
   `sProfile.width/height`。`Input.globalGesture()` 改为按 profile 宽高比例计算，296x240 下与原计算数值范围完全一致
-  （x 50..199、y 50..244、left=20/right=275、upper=30/lower=200）；`randTap`、`fbSwipeRect` 复位矩形同步使用 profile 尺寸。
+  （y 50..199、x 50..244、left=20/right=275、upper=30/lower=200）；`randTap`、`fbSwipeRect` 复位矩形同步使用 profile 尺寸。
 - **显示 id**：`Platform.isDisplay2On()` 改为 `isDisplayOn(int displayId)`；`A11yTree.getRoot2()` 使用 `getWindowsOnAllDisplays().get(profile.displayId)`；
   `Input.makeMotionEvent`/`backKey`、`Platform.makeKeyEvent` 的 `setDisplayId` 全部改用 `sProfile.displayId`。
 - **唤醒/包名/硬复位**：`A11yTree.tryWake()` 使用 profile 的 wake keycode/action/flags/component；`hardReset()` 构造
   `(am force-stop <cameraPkg>; input -d <displayId> motionevent CANCEL <cancelX> <cancelY>) >/dev/null 2>&1` 并保留 `clearPending`。
 - **Fastbot 适配**：`fbInit` 模型名改用 `sProfile.fastbotModel`（消息/调用一致），`pageActId` 前缀改用 `sProfile.fastbotPagePrefix`
-  （默认 `d2_`），默认点击矩形 x2/y2 使用 profile 宽高。Fastbot 工件仍仅本地 `/home/debian13/fastbot_local/`，未入库。
+  （默认 `d2_`），默认点击矩形 x2/y2 使用 profile 宽高。Fastbot 工件仍仅本地 `$HOME/fastbot_local/`（或 `$FASTBOT_LOCAL_DIR`），未入库。
 - **`--wake-only` 替代 RearWake**：`Config` 支持裸 `--wake-only` 及 `--wake-only=0/1/true/false/on/off/yes/no`；
   `A11yTree.wakeOnly()` 执行 `Looper.prepareMainLooper()` + `tryWake()`，不初始化 UiAutomation；`Engine.main` 在加载 profile /
   applyOverrides 后若 `wakeOnly` 直接调用并 `System.exit(0)`。未设置 `--profile` 时默认 `mly_lx2`，行为与旧 RearWake 一致。
@@ -59,17 +59,17 @@
 
 ### 自动测试（设备在线，MLY-LX2）
 
-- `./tools/run_tests.sh host`：`SELF_TEST_CORE_OK checks=302`（新增 Config `--profile/--display-id/--camera-pkg/--wake-only` 校验与
+- `./tools/run_tests.sh host`：`SELF_TEST_CORE_OK checks=308`（新增 Config `--profile/--display-id/--camera-pkg/--wake-only` 校验与
   `testDeviceProfile`：默认值/内置加载/临时 properties 全字段+覆盖/缺失 profile 抛错）。
-- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=302`、`DEVICE_DISPLAY_ON=true SIZE=296x240`、
-  `DEVICE_TREE_NODES=... WINS=1`、`DEVICE_TESTS_OK checks=318`。
+- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=308`、`DEVICE_DISPLAY_ON=true SIZE=296x240`、
+  `DEVICE_TREE_NODES=9 WINS=1`、`DEVICE_TESTS_OK checks=324`（run_device 透传 display id）。
 - `./tools/run_tests.sh e2e`：
   `HARD_RESET_E2E camera_before=10175 camera_after= pkg_before=com.myos.camera pkg_after=com.android.externaldisplay display_on=true`、
   `HARD_RESET_E2E_OK checks=7`（e2e 唤醒已走 `--wake-only`，未 push RearWake）。
 
 ### 默认行为等价性（旧/新 dex）
 
-- 条件：初始副屏相机状态一致，`steps=20 throttle=500 gesture=20 seed=555 depth=12`，heuristic，位置参数直跑，完整 stdout/stderr 对比。
+- 条件：初始副屏相机状态一致，`steps=20 throttle=500 gesture=20 seed=555 depth=12`，heuristic，位置参数直跑，完整 stdout/stderr 对比（初始构建 `cf56b3c7…`；复核修复仅增边界校验与 `positiveSpan`，296x240 下数值不变）。
 - 结果：`diff=0`（逐字节一致），两侧均 `SUMMARY steps=20 ok=20 fail=0 empty=0 uniqueNodes=10 pages=4`；完整日志见
   `evidence/p3_m2_equiv_seed555.txt`。
 
@@ -79,6 +79,16 @@
 - 自定义 profile 文件（复制 `mly_lx2.properties` 后本地运行，脚本自动 push 到设备 `ControlMonkey-profile.properties`）：
   `SUMMARY steps=5 ok=5 fail=0 empty=0`，设备端已加载推送文件；`--display-id`/`--camera-pkg` 覆盖可用。
 - `--wake-only` 直接调用 `CLASSPATH=... app_process /system/bin ControlMonkey --wake-only` 返回 rc=0 且副屏恢复点亮。
+
+## PR #67 复核修复
+
+- **P1**：`run_monkey_d2.sh` 对 `monkey_d2.dex` 与 `ControlMonkey.dex` 均改为本地/设备 md5 比对，不一致即重推；实测先向设备推送旧版
+  `ControlMonkey.dex`（`6c129e5` 基线）再执行 `run_monkey_d2.sh --pct-touch 100 -s 1 -v 1`，设备端 dex 自动更新为 `9948bfe9…` 且 rc=0。
+- **P2**：空 `sleep.timeout.setting` 时跳过 `settings put`（`run_control_d2.sh`/`run_monkey_d2.sh`/`tools/run_tests.sh`；实测自定义空 sleep profile 跑 2 步正常）；
+  `DeviceProfile.validate()` 校验 `wake.action` 非空与 `cancel.x/y >= 0`（host 单测覆盖）；`Util.positiveSpan()` 兜底 1px/反向区间，`Input.globalGesture`
+  改用该函数（host 单测覆盖相等/反向/正常区间）；所有 `Display id` grep 改为数字边界正则 `Display id N([^0-9]|$)`；`run_tests.sh run_device` 透传
+  `PROFILE_DISPLAY_ID` 给 `DeviceSelfTest`；`run_control_d2.sh` 拒绝空 `--display-id=`/`--camera-pkg=` 与非数字 display id（实测 rc=2）；
+  文档修正绝对路径、README `%%` 笔误、profile 键数（15）与手势范围（y 50..199 / x 50..244），项目索引语言列更新为 `Java / Bash / smali`。
 
 ## 边界与后续
 
