@@ -72,6 +72,20 @@ run_host() {
   mkdir -p "$out"
   "$JAVAC" -d "$out" "${PURE_SOURCES[@]}" tests/java/controlmonkey/SelfTestCore.java tests/java/controlmonkey/HostTests.java
   "$JAVA" -cp "$out" controlmonkey.HostTests
+  # STP wrapper dry-run mapping regression (no device/JDK dependency beyond bash)
+  "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --steps=12 --seed=7 \
+    --events=default --events-mode=concurrent --scenario-ids=debug_notify \
+    --report-dir="$out/stp_dry_run" > "$out/stp_dryrun.txt"
+  grep -q "STP_DRY_RUN .*steps=12 .*seed=7" "$out/stp_dryrun.txt"
+  grep -q -- "--steps=12" "$out/stp_dryrun.txt"
+  grep -q -- "--mode=concurrent" "$out/stp_dryrun.txt"
+  "$ROOT/stp/aimonkey/run.sh" --dry-run --steps=5 --report-dir="$out/stp_dry_run2" > "$out/stp_dryrun2.txt"
+  grep -q "STP_RESULT .*exit_code=0" "$out/stp_dryrun2.txt"
+  if "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --steps=0 >/dev/null 2>&1; then
+    echo "STP_DRYRUN_INVALID_ARGS_NOT_REJECTED" >&2
+    exit 1
+  fi
+  echo "STP_DRYRUN_OK"
 }
 
 find_serial() {
