@@ -17,6 +17,7 @@ final class IncidentAnalyzer {
         if (in == null) {
             return out;
         }
+        parsePlatformEvents(in, out);
         parseCrashes(in, out);
         parseAnrs(in, out);
         parseNativeTombstones(in, out);
@@ -82,14 +83,18 @@ final class IncidentAnalyzer {
     private static void emitCrash(IncidentInput in, ArrayList<IncidentFinding> out, Crash c) {
         IncidentFinding f = new IncidentFinding();
         f.kind = crashKind(c.process, in);
-        f.confidence = f.kind.equals("other_crash") ? 0.5 : (f.kind.equals("systemui_crash") ? 0.9 : 0.95);
+        boolean pk = platformKnown(in);
+        double baseConf = f.kind.equals("other_crash") ? 0.5 : (f.kind.equals("systemui_crash") ? 0.9 : 0.95);
+        f.confidence = pk ? Math.min(0.55, baseConf) : baseConf * 0.8;
+        f.disposition = "fallback";
         f.process = c.process;
         f.timestamp = c.timestamp;
         String base = c.exceptionClass.length() > 0 ? c.exceptionClass : c.header;
         f.signature = "crash:" + shortHash(base);
         f.evidence.add("raw/logcat_crash.txt");
         f.summary = "FATAL EXCEPTION in " + (c.process.length() > 0 ? c.process : "unknown")
-                + (c.exceptionClass.length() > 0 ? " (" + c.exceptionClass + ")" : "");
+                + (c.exceptionClass.length() > 0 ? " (" + c.exceptionClass + ")" : "")
+                + (pk ? " (logcat fallback; platform source primary)" : "");
         out.add(f);
     }
 
@@ -152,12 +157,14 @@ final class IncidentAnalyzer {
             }
             IncidentFinding f = new IncidentFinding();
             f.kind = "anr";
-            f.confidence = 0.9;
+            boolean pk = platformKnown(in);
+            f.confidence = pk ? 0.55 : 0.7;
+            f.disposition = "fallback";
             f.process = pkg;
             f.timestamp = timestampOf(line);
             f.signature = "anr:" + shortHash(pkg + "|" + reason);
             f.evidence.add(line.contains("am_anr") ? "raw/logcat_events.txt" : "raw/logcat_main.txt");
-            f.summary = "ANR in " + pkg;
+            f.summary = "ANR in " + pkg + (pk ? " (logcat fallback; platform source primary)" : "");
             out.add(f);
         }
     }
@@ -198,7 +205,8 @@ final class IncidentAnalyzer {
             }
             IncidentFinding f = new IncidentFinding();
             f.kind = "native_tombstone";
-            f.confidence = 0.85;
+            f.confidence = platformKnown(in) ? 0.6 : 0.8;
+            f.disposition = "fallback";
             f.process = "";
             f.timestamp = tombstoneTime(line);
             f.signature = "tombstone:" + shortHash(line);
@@ -217,7 +225,8 @@ final class IncidentAnalyzer {
             }
             IncidentFinding f = new IncidentFinding();
             f.kind = "native_tombstone";
-            f.confidence = 0.8;
+            f.confidence = platformKnown(in) ? 0.55 : 0.7;
+            f.disposition = "fallback";
             f.process = "";
             f.timestamp = timestampOf(line);
             f.signature = "fatal_signal:" + shortHash(normalizeSignal(line));
@@ -228,11 +237,14 @@ final class IncidentAnalyzer {
     }
 
     private static void analyzeDisplay(IncidentInput in, ArrayList<IncidentFinding> out) {
+        Map<String, Object> sr = parseObj(in.scenarioReportJson);
+        boolean batteryExpected = scenarioPassed(sr, "battery_low_15");
         String ds = in.displayStateText == null ? "" : in.displayStateText;
         if (ds.contains("state OFF") || ds.contains("mScreenState=OFF")) {
             IncidentFinding f = new IncidentFinding();
             f.kind = "display_off";
             f.confidence = 0.95;
+            f.disposition = "controlmonkey";
             f.process = in.shellPkg;
             f.signature = "display_state=OFF";
             f.evidence.add("raw/display_state.txt");
@@ -255,11 +267,14 @@ final class IncidentAnalyzer {
         if (off > 0) {
             IncidentFinding f = new IncidentFinding();
             f.kind = "display_off";
-            f.confidence = 0.7;
+            f.confidence = batteryExpected ? 0.9 : 0.7;
+            f.disposition = batteryExpected ? "expected" : "controlmonkey";
             f.process = in.shellPkg;
             f.signature = "emptyReasons.off=" + off;
             f.evidence.add("raw/controlmonkey/summary.json");
-            f.summary = "summary records " + off + " display-off empty window(s)";
+            f.summary = batteryExpected
+                    ? "expected display-off soft-off empty window(s) from passing battery_low_15 scenario"
+                    : "summary records " + off + " display-off empty window(s)";
             out.add(f);
         }
     }
@@ -281,13 +296,17 @@ final class IncidentAnalyzer {
                         continue;
                     }
                     String id = Json.str(sc, "id", "unknown");
+                    boolean passed = Json.bool(sc, "ok", false);
                     IncidentFinding f = new IncidentFinding();
                     f.kind = "window_stuck/mode_camera";
                     f.confidence = 0.9;
+                    f.disposition = passed ? "expected" : "controlmonkey";
                     f.process = in.shellPkg;
                     f.signature = "scenario:" + id + ":loading_seen";
                     f.evidence.add("raw/controlmonkey/scenario_report.json");
-                    f.summary = "scenario " + id + " observed mode_camera loading page (nodes=5)";
+                    f.summary = passed
+                            ? "expected mode_camera transition during passing scenario " + id
+                            : "mode_camera loading observed in failing scenario " + id;
                     out.add(f);
                 }
             }
@@ -296,11 +315,12 @@ final class IncidentAnalyzer {
             String page = in.modeCameraPages.get(i);
             IncidentFinding f = new IncidentFinding();
             f.kind = "window_stuck/mode_camera";
-            f.confidence = 0.85;
+            f.confidence = 0.65;
+            f.disposition = "candidate";
             f.process = in.shellPkg;
             f.signature = "page:" + page;
             f.evidence.add("raw/controlmonkey/pages/" + page);
-            f.summary = "page snapshot " + page + " contains mode_camera";
+            f.summary = "page snapshot " + page + " contains mode_camera (context-only)";
             out.add(f);
         }
     }
@@ -328,6 +348,7 @@ final class IncidentAnalyzer {
             IncidentFinding f = new IncidentFinding();
             f.kind = "scenario_failure";
             f.confidence = 0.8;
+            f.disposition = "controlmonkey";
             f.process = in.shellPkg;
             f.signature = "scenario:" + id;
             f.evidence.add("raw/controlmonkey/scenario_report.json");
@@ -347,12 +368,11 @@ final class IncidentAnalyzer {
         if (fail <= 0) {
             return;
         }
-        boolean hasCrash = hasKind(out, "camera_crash") || hasKind(out, "externaldisplay_crash")
-                || hasKind(out, "systemui_crash") || hasKind(out, "other_crash")
-                || hasKind(out, "native_tombstone") || hasKind(out, "anr");
+        boolean hasCrash = hasCrashEvidence(out);
         IncidentFinding f = new IncidentFinding();
         f.kind = "injection_fail_transient";
-        f.confidence = hasCrash ? 0.45 : 0.75;
+        f.disposition = "candidate";
+        f.confidence = hasCrash ? 0.45 : 0.65;
         f.process = "";
         f.signature = "fail=" + fail;
         f.evidence.add("raw/controlmonkey/summary.json");
@@ -413,6 +433,158 @@ final class IncidentAnalyzer {
         });
         out.clear();
         out.addAll(merged);
+    }
+
+    private static void parsePlatformEvents(IncidentInput in, ArrayList<IncidentFinding> out) {
+        for (int i = 0; i < in.platformEvents.size(); i++) {
+            String line = in.platformEvents.get(i).trim();
+            if (line.length() == 0) {
+                continue;
+            }
+            String[] parts = line.split("\\|", 3);
+            if (parts.length < 3) {
+                continue;
+            }
+            long mtime;
+            try {
+                mtime = Long.parseLong(parts[0]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (in.windowStartEpochSec > 0 && mtime < in.windowStartEpochSec) {
+                continue;
+            }
+            String path = parts[2].trim();
+            String kind = platformKind(path);
+            IncidentFinding f = new IncidentFinding();
+            f.kind = kind;
+            f.confidence = kind.equals("platform_event") ? 0.8
+                    : kind.equals("platform_restart") ? 0.9 : 0.95;
+            f.disposition = kind.equals("platform_event") ? "platform_info" : "platform";
+            f.process = "";
+            f.timestamp = String.valueOf((mtime / 60L) * 60L);
+            String dir = platformDir(path);
+            String file = platformFile(path);
+            f.signature = "platform:" + shortHash(dir + "|" + f.timestamp + "|" + kind);
+            f.evidence.add("raw/platform_events.txt");
+            f.summary = "platform event (" + kind + ") " + dir + " file=" + file;
+            out.add(f);
+        }
+    }
+
+    static String verdict(IncidentInput in, List<IncidentFinding> findings) {
+        boolean platformHard = false;
+        boolean fallbackHard = false;
+        boolean cmAnomaly = false;
+        boolean candidate = false;
+        boolean expected = false;
+        for (int i = 0; i < findings.size(); i++) {
+            IncidentFinding f = findings.get(i);
+            if (f.disposition.equals("platform") && isHardKind(f.kind)) {
+                platformHard = true;
+            }
+            if (f.disposition.equals("fallback") && isHardKind(f.kind)) {
+                fallbackHard = true;
+            }
+            if (f.disposition.equals("controlmonkey")) {
+                cmAnomaly = true;
+            }
+            if (f.disposition.equals("candidate") || f.disposition.equals("platform_info")) {
+                candidate = true;
+            }
+            if (f.disposition.equals("expected")) {
+                expected = true;
+            }
+        }
+        if (platformHard) {
+            return "confirmed_platform_defect";
+        }
+        if (fallbackHard && !platformKnown(in)) {
+            return "confirmed_defect";
+        }
+        if (cmAnomaly) {
+            return "controlmonkey_anomaly";
+        }
+        if (candidate || fallbackHard) {
+            return "anomaly_candidate";
+        }
+        if (expected) {
+            return "expected_transition";
+        }
+        return "no_issue";
+    }
+
+    private static boolean isHardKind(String kind) {
+        return kind.equals("camera_crash") || kind.equals("externaldisplay_crash")
+                || kind.equals("systemui_crash") || kind.equals("other_crash")
+                || kind.equals("anr") || kind.equals("native_tombstone")
+                || kind.equals("platform_crash") || kind.equals("platform_anr")
+                || kind.equals("platform_native_tombstone") || kind.equals("platform_restart");
+    }
+
+    private static boolean hasCrashEvidence(List<IncidentFinding> out) {
+        for (int i = 0; i < out.size(); i++) {
+            IncidentFinding f = out.get(i);
+            if (!f.disposition.equals("expected") && isHardKind(f.kind)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean platformKnown(IncidentInput in) {
+        return in.platformName != null && in.platformName.length() > 0
+                && !in.platformName.equals("unknown");
+    }
+
+    private static String platformKind(String path) {
+        String p = path.toLowerCase();
+        if (p.contains("tombstone") || p.contains("/ne.") || p.contains(".ne.")) {
+            return "platform_native_tombstone";
+        }
+        if (p.contains("anr")) {
+            return "platform_anr";
+        }
+        if (p.contains("reboot") || p.contains("restart")) {
+            return "platform_restart";
+        }
+        if (p.contains(".je.") || p.contains("/je.") || p.contains("fatal")
+                || p.contains("crash") || p.contains("exception")) {
+            return "platform_crash";
+        }
+        return "platform_event";
+    }
+
+    private static String platformDir(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash > 0 ? path.substring(0, slash) : path;
+    }
+
+    private static String platformFile(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    private static boolean scenarioPassed(Map<String, Object> sr, String id) {
+        if (sr == null) {
+            return false;
+        }
+        Object so = sr.get("scenarios");
+        if (!(so instanceof List)) {
+            return false;
+        }
+        List<Object> list = Json.arr(so);
+        for (int i = 0; i < list.size(); i++) {
+            Object o = list.get(i);
+            if (!(o instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> sc = Json.obj(o);
+            if (id.equals(Json.str(sc, "id", "")) && Json.bool(sc, "ok", false)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static Map<String, Object> parseObj(String json) {

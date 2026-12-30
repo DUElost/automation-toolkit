@@ -16,7 +16,14 @@ final class IncidentPackager {
 
     static IncidentInput loadRaw(String rawDir, String id, String trigger, String profile,
                                  int displayId, String cameraPkg, String shellPkg) {
+        return loadRaw(rawDir, id, trigger, profile, displayId, cameraPkg, shellPkg, 0L);
+    }
+
+    static IncidentInput loadRaw(String rawDir, String id, String trigger, String profile,
+                                 int displayId, String cameraPkg, String shellPkg,
+                                 long windowStartEpochSec) {
         IncidentInput in = new IncidentInput();
+        in.windowStartEpochSec = windowStartEpochSec;
         in.id = id == null ? "" : id;
         in.trigger = trigger == null || trigger.length() == 0 ? "manual" : trigger;
         in.profileName = profile == null || profile.length() == 0 ? "mly_lx2" : profile;
@@ -39,6 +46,22 @@ final class IncidentPackager {
         in.summaryJson = read(new File(raw, "controlmonkey/summary.json"));
         in.scenarioReportJson = read(new File(raw, "controlmonkey/scenario_report.json"));
         in.stepsLog = read(new File(raw, "recent_steps.log"));
+        String platformText = read(new File(raw, "platform.txt"));
+        String[] platLines = platformText.split("\\n");
+        for (int i = 0; i < platLines.length; i++) {
+            String line = platLines[i].trim();
+            if (line.startsWith("platform=")) {
+                in.platformName = line.substring("platform=".length()).trim();
+            }
+        }
+        String pEvents = read(new File(raw, "platform_events.txt"));
+        String[] evLines = pEvents.split("\\n");
+        for (int i = 0; i < evLines.length; i++) {
+            String line = evLines[i].trim();
+            if (line.length() > 0) {
+                in.platformEvents.add(line);
+            }
+        }
         File pages = new File(raw, "controlmonkey/pages");
         File[] pageFiles = pages.listFiles();
         if (pageFiles != null) {

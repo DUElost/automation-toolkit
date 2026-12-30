@@ -12,6 +12,7 @@ final class IncidentFinding {
     int occurrences = 1;
     ArrayList<String> evidence = new ArrayList<String>();
     String summary = "";
+    String disposition = "candidate";
 
     String dedupeKey() {
         return kind + "|" + process + "|" + timestamp + "|" + signature;

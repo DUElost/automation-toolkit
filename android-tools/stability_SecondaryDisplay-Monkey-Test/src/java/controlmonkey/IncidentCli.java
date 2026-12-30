@@ -16,6 +16,7 @@ public final class IncidentCli {
         int displayId = 2;
         String cameraPkg = "com.myos.camera";
         String shellPkg = "com.android.externaldisplay";
+        long sinceEpoch = 0L;
         for (int i = 0; args != null && i < args.length; i++) {
             String a = args[i];
             if (a.startsWith("--raw=")) {
@@ -39,6 +40,13 @@ public final class IncidentCli {
                 cameraPkg = a.substring(13);
             } else if (a.startsWith("--shell-pkg=")) {
                 shellPkg = a.substring(12);
+            } else if (a.startsWith("--since-epoch=")) {
+                try {
+                    sinceEpoch = Long.parseLong(a.substring(14));
+                } catch (NumberFormatException e) {
+                    usage("invalid --since-epoch");
+                    return;
+                }
             } else if (a.equals("--help") || a.equals("-h")) {
                 usage(null);
                 return;
@@ -52,18 +60,21 @@ public final class IncidentCli {
             return;
         }
         IncidentInput in = IncidentPackager.loadRaw(raw, id, trigger, profile,
-                displayId, cameraPkg, shellPkg);
+                displayId, cameraPkg, shellPkg, sinceEpoch);
         ArrayList<IncidentFinding> findings = IncidentAnalyzer.analyze(in);
         if (!IncidentPackager.writeOutputs(out, in, findings)) {
             System.err.println("INCIDENT_ERROR cannot write outputs: " + out);
             System.exit(1);
             return;
         }
+        String verdict = IncidentAnalyzer.verdict(in, findings);
         System.out.println("INCIDENT_OK id=" + id + " trigger=" + trigger
+                + " platform=" + in.platformName + " verdict=" + verdict
                 + " findings=" + findings.size() + " json=" + out + "/incident.json");
         for (int i = 0; i < findings.size(); i++) {
             IncidentFinding f = findings.get(i);
             System.out.println("[Incident] kind=" + f.kind
+                    + " disposition=" + f.disposition
                     + " confidence=" + f.confidence
                     + " process=" + f.process
                     + " signature=" + f.signature
@@ -77,7 +88,7 @@ public final class IncidentCli {
         }
         System.err.println("Usage: IncidentCli --raw=<dir> --out=<dir> [--id=incident] "
                 + "[--trigger=manual] [--profile=mly_lx2] [--display-id=2] "
-                + "[--camera-pkg=PKG] [--shell-pkg=PKG]");
+                + "[--camera-pkg=PKG] [--shell-pkg=PKG] [--since-epoch=SEC]");
         if (err != null) {
             System.exit(2);
         }

@@ -549,27 +549,43 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ## 异常现场采集与归因（P3-M3a）
 
-`scripts/collect_incident_d2.sh` 在异常/失败阈值/场景失败时采集现场并归因：
+`scripts/collect_incident_d2.sh` **平台优先（Platform-first）**：MTK AEE / SPRD Uniview 负责的 crash/ANR/tombstone 现场只记录引用与窗口内元数据，
+不重复 dump 大体积 logcat/dumpsys；ControlMonkey 侧补充平台日志不覆盖的副屏功能异常与 Monkey 上下文关联。
 
 ```bash
 # 手动采集（默认输出 logs/incidents/<id>/，含 incident.json、report.md 与 raw/）
 ./scripts/collect_incident_d2.sh --trigger=manual
 ./scripts/collect_incident_d2.sh --trigger=scenario_failure --id=inc-001 \
-  --profile=mly_lx2 --display-id=2 --camera-pkg=com.myos.camera --steps-log=logs/run.log
+  --profile=mly_lx2 --display-id=2 --camera-pkg=com.myos.camera \
+  --steps-log=logs/run.log --since-epoch=$(date +%s)
+# 平台未知或需要原始 logcat/dumpsys fallback 时
+./scripts/collect_incident_d2.sh --full-syslogs
 
-# 场景运行器失败时自动调用（run_scenarios_d2.sh rc!=0 时）
+# 场景运行器失败时自动调用（run_scenarios_d2.sh rc!=0 时，自动传 run 开始时间与 steps log）
 ./scripts/run_scenarios_d2.sh --mode=concurrent --steps=85 --scenario-interval-steps=10
 ```
 
-- 打包内容（`raw/`，仅保留在 gitignored `logs/`）：`logcat_crash/events/main.txt`、`dumpsys_activity/display/input.txt`、`ps.txt`、
-  `display_state.txt`、`tombstones.txt`/`tombstones_before.txt`、`controlmonkey/{summary.json,dialogs.json,transitions.txt,scenario_report.json,pages/*.xml}`、
-  `profile.properties`、可选 `recent_steps.log`；`incident.json` 记录 `raw_files` 清单与归因结果，`report.md` 为可读摘要。
-- 归因类型/默认置信度：`camera_crash`/`externaldisplay_crash` 0.95、`systemui_crash` 0.90、`anr` 0.90、`native_tombstone` 0.80–0.85、
-  `display_off` 0.95（实时 OFF）/0.70（summary emptyReasons.off）、`window_stuck/mode_camera` 0.85–0.90（`loading_seen` 或页面快照）、
-  `scenario_failure` 0.80、`injection_fail_transient` 0.75（无 crash 证据）/0.45（伴随 crash 证据）、其他 `other_crash` 0.50。
-- 去重键：`kind|process|timestamp|signature`（重复事件累加 `occurrences` 并合并证据路径）；tombstones 按基线快照增量比对（首次采集建立基线）。
-- `IncidentCli`/`IncidentPackager`/`IncidentAnalyzer`/`IncidentReport` 为纯 Java 逻辑，宿主 `tools/run_tests.sh host` 覆盖构造的 crash/ANR/
-  tombstone/display_off/mode_camera/scenario_failure/injection_fail 与报告生成；真实设备采集链路见 `evidence/p3_m3a_incident_20261230.md`。
+- 平台探测：`/data/ylog/uniview_exception` → `sprd_uniview`；`/data/aee_exp` / `/data/vendor/aee_exp` /
+  `/data/vendor/mtklog/aee_exp` → `mtk_aee`；均不存在为 `unknown`。`raw/platform.txt` 记录 `platform/since_epoch`，
+  `raw/platform_events.txt` 记录窗口内文件元数据行 `mtime|size|path`（不复制平台大文件）。
+- 默认平台已知时只采集：平台事件引用、`ps.txt`、`display_state.txt`、`tombstones.txt`/`tombstones_before.txt`、
+  `controlmonkey/{summary.json,dialogs.json,transitions.txt,scenario_report.json,pages/*.xml}`、`profile.properties`、可选 `recent_steps.log`；
+  仅平台 `unknown` 或指定 `--full-syslogs` 时才额外采集 `logcat_crash/events/main.txt`、`dumpsys_activity/display/input.txt`。
+- 归因结果（`disposition` 区分证据来源）：
+  - `platform`：平台事件 `platform_crash` / `platform_anr` / `platform_native_tombstone` / `platform_restart`（0.90–0.95）
+    与 `platform_info` 通用事件（0.80）；
+  - `fallback`：logcat 原始缓冲区 fallback 规则 `camera_crash` / `externaldisplay_crash` / `systemui_crash` / `other_crash` /
+    `anr` / `native_tombstone`；平台已知时置信度降级至 0.55–0.60，仅作交叉验证；
+  - `controlmonkey`：`display_off`（采集时实时 OFF 0.95 / summary off 0.70）、`scenario_failure`（0.80）、
+    失败场景的 `window_stuck/mode_camera`（0.90）；`candidate`：`injection_fail_transient`（0.65；伴随异常证据 0.45）、
+    页面快照含 mode_camera（0.65）；
+  - `expected`：正常通过的 `camera_preview` loading、通过的 `battery_low_15` 软灭屏空窗，不判为缺陷。
+- `incident.json` 含 `raw_files`/`findings[]`（kind/disposition/confidence/process/timestamp/signature/occurrences/evidence/summary）
+  与 `summary`（含 `platform`、`verdict`：`confirmed_platform_defect` / `confirmed_defect` / `controlmonkey_anomaly` /
+  `anomaly_candidate` / `expected_transition` / `no_issue`）；`report.md` 为表格摘要。
+- `IncidentCli`/`IncidentPackager`/`IncidentAnalyzer`/`IncidentReport` 纯 Java 逻辑由 `tools/run_tests.sh host` 覆盖
+  platform-first、fallback 降级、expected 过场、去重与 verdict；真实设备采集见 `evidence/p3_m3a_incident_20261230.md`。
+- 原始日志/设备 dump 只留 gitignored `logs/incidents/`，仓库仅保留脱敏证据摘要。
 
 ## 实测结果（2026-12-24）
 

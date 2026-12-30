@@ -11,6 +11,9 @@ final class IncidentInput {
     String cameraPkg = "com.myos.camera";
     String shellPkg = "com.android.externaldisplay";
     long collectedAtMs;
+    String platformName = "unknown";
+    long windowStartEpochSec;
+    ArrayList<String> platformEvents = new ArrayList<String>();
 
     String crashLog = "";
     String eventsLog = "";

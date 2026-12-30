@@ -38,6 +38,7 @@ final class IncidentReport {
                     .append(",\"timestamp\":\"").append(Json.esc(f.timestamp)).append('"')
                     .append(",\"signature\":\"").append(Json.esc(f.signature)).append('"')
                     .append(",\"occurrences\":").append(f.occurrences)
+                    .append(",\"disposition\":\"").append(Json.esc(f.disposition)).append('"')
                     .append(",\"evidence\":[");
             for (int e = 0; e < f.evidence.size(); e++) {
                 if (e > 0) {
@@ -72,6 +73,8 @@ final class IncidentReport {
             }
         }
         sb.append(",\"confidence_max\":").append(String.format(Locale.US, "%.2f", maxConf));
+        sb.append(",\"platform\":\"").append(Json.esc(in.platformName)).append('"');
+        sb.append(",\"verdict\":\"").append(Json.esc(IncidentAnalyzer.verdict(in, findings))).append("\"");
         sb.append("}}");
         return sb.toString();
     }
@@ -82,6 +85,8 @@ final class IncidentReport {
         sb.append("- id: `").append(in.id).append("`\n");
         sb.append("- trigger: `").append(in.trigger).append("`\n");
         sb.append("- profile: `").append(in.profileName).append("` (display ").append(in.displayId).append(")\n");
+        sb.append("- platform: `").append(in.platformName).append("` / verdict: `")
+                .append(IncidentAnalyzer.verdict(in, findings)).append("`\n");
         sb.append("- collected_at_ms: ").append(in.collectedAtMs).append("\n");
         sb.append("- raw_files: ").append(in.rawFiles.size()).append(" (see incident.json / raw directory)\n\n");
         sb.append("## Findings (").append(findings.size()).append(")\n\n");
@@ -89,11 +94,12 @@ final class IncidentReport {
             sb.append("No anomaly matched.\n");
             return sb.toString();
         }
-        sb.append("| kind | confidence | process | timestamp | occurrences | summary |\n");
-        sb.append("|---|---:|---|---|---:|---|\n");
+        sb.append("| kind | disposition | confidence | process | timestamp | occurrences | summary |\n");
+        sb.append("|---|---|---:|---|---|---:|---|\n");
         for (int i = 0; i < findings.size(); i++) {
             IncidentFinding f = findings.get(i);
             sb.append("| ").append(cell(f.kind))
+                    .append(" | ").append(cell(f.disposition))
                     .append(" | ").append(String.format(Locale.US, "%.2f", f.confidence))
                     .append(" | ").append(cell(f.process))
                     .append(" | ").append(cell(f.timestamp))

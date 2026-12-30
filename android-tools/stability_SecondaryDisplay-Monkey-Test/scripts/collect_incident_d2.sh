@@ -8,8 +8,10 @@
 #   ./scripts/collect_incident_d2.sh [--trigger=manual] [--id=ID] [--out-dir=HOST_DIR]
 #       [--profile=mly_lx2|FILE] [--display-id=N] [--camera-pkg=PKG]
 #       [--artifact-dir=/data/local/tmp/ControlMonkey] [--steps-log=HOST_LOG]
-#       [--tombstones-before=HOST_FILE]
+#       [--tombstones-before=HOST_FILE] [--since-epoch=SEC] [--full-syslogs]
 # 默认: out-dir=logs/incidents/<id>；id 自动为 incident-<YYYYmmdd-HHMMSS>
+# 平台优先: 检测到 MTK AEE / SPRD Uniview 时只采集窗口内平台事件引用与 ControlMonkey 上下文/状态，
+#           不重复 dump logcat main/events/dumpsys；平台未知或 --full-syslogs 时才采集原始 logcat/dumpsys。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,6 +29,8 @@ DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""
 INCIDENT_ID=""; OUT_DIR=""
 ARTIFACT_DIR=/data/local/tmp/ControlMonkey
 STEPS_LOG=""; TOMB_BEFORE=""
+FULL_SYSLOGS=0
+SINCE_EPOCH=""
 DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""
 
 for a in "$@"; do
@@ -44,6 +48,12 @@ for a in "$@"; do
     --artifact-dir=*) ARTIFACT_DIR="${a#*=}"; [ -n "$ARTIFACT_DIR" ] || { echo "--artifact-dir 不能为空" >&2; exit 2; } ;;
     --steps-log=*) STEPS_LOG="${a#*=}"; [ -f "$STEPS_LOG" ] || { echo "steps-log 文件不存在: $STEPS_LOG" >&2; exit 2; } ;;
     --tombstones-before=*) TOMB_BEFORE="${a#*=}"; [ -f "$TOMB_BEFORE" ] || { echo "tombstones-before 文件不存在: $TOMB_BEFORE" >&2; exit 2; } ;;
+    --since-epoch=*)
+      SINCE_EPOCH="${a#*=}"
+      case "$SINCE_EPOCH" in ''|*[!0-9]*) echo "无效 --since-epoch=$SINCE_EPOCH" >&2; exit 2 ;; esac
+      ;;
+    --full-syslogs) FULL_SYSLOGS=1 ;;
+    --full-syslogs=*) case "${a#*=}" in 1|true|on) FULL_SYSLOGS=1 ;; 0|false|off) FULL_SYSLOGS=0 ;; *) echo "无效 --full-syslogs=${a#*=}" >&2; exit 2 ;; esac ;;
     --help|-h)
       sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0
@@ -111,13 +121,42 @@ fi
 RAW="$OUT_DIR/raw"
 mkdir -p "$RAW/controlmonkey/pages"
 
-# 设备端原始日志 / dumpsys / 状态（全部留在 gitignored logs/，不入库）
-"${ADB[@]}" shell "logcat -d -b crash -v threadtime 2>/dev/null" > "$RAW/logcat_crash.txt" || true
-"${ADB[@]}" shell "logcat -d -b events -v threadtime -t 800 2>/dev/null" > "$RAW/logcat_events.txt" || true
-"${ADB[@]}" shell "logcat -d -b main -v threadtime -t 800 2>/dev/null" > "$RAW/logcat_main.txt" || true
-"${ADB[@]}" shell "dumpsys activity activities 2>/dev/null" > "$RAW/dumpsys_activity.txt" || true
-"${ADB[@]}" shell "dumpsys display 2>/dev/null" > "$RAW/dumpsys_display.txt" || true
-"${ADB[@]}" shell "dumpsys input 2>/dev/null" > "$RAW/dumpsys_input.txt" || true
+# 平台探测 + 测试窗口（用于筛选平台事件与 fallback 日志）
+NOW_DEV=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')
+case "$NOW_DEV" in ''|*[!0-9]*) NOW_DEV=$(date +%s) ;; esac
+if [ -z "$SINCE_EPOCH" ]; then
+  SINCE_EPOCH=$(( NOW_DEV - 3600 ))
+  [ "$SINCE_EPOCH" -ge 0 ] || SINCE_EPOCH=0
+fi
+PLATFORM=unknown
+if "${ADB[@]}" shell "[ -d /data/ylog/uniview_exception ]" >/dev/null 2>&1; then
+  PLATFORM=sprd_uniview
+elif "${ADB[@]}" shell "[ -d /data/aee_exp ] || [ -d /data/vendor/aee_exp ] || [ -d /data/vendor/mtklog/aee_exp ]" >/dev/null 2>&1; then
+  PLATFORM=mtk_aee
+fi
+printf 'platform=%s\nsince_epoch=%s\n' "$PLATFORM" "$SINCE_EPOCH" > "$RAW/platform.txt"
+
+# 平台事件引用（只取窗口内 mtime 的元数据行：mtime|size|path，不复制大文件）
+PLATFORM_PATHS="/data/anr /data/tombstones"
+if [ "$PLATFORM" = "sprd_uniview" ]; then
+  PLATFORM_PATHS="$PLATFORM_PATHS /data/ylog/uniview_exception /data/ylog/uniview_event"
+elif [ "$PLATFORM" = "mtk_aee" ]; then
+  PLATFORM_PATHS="$PLATFORM_PATHS /data/aee_exp /data/vendor/aee_exp /data/vendor/mtklog/aee_exp /data/mtklog/aee_exp"
+fi
+MINS=$(( (NOW_DEV - SINCE_EPOCH) / 60 + 1 ))
+[ "$MINS" -lt 1 ] && MINS=1
+"${ADB[@]}" shell "for d in $PLATFORM_PATHS; do [ -d \"\$d\" ] && find \"\$d\" -maxdepth 2 -type f -mmin -$MINS -exec stat -c '%Y|%s|%n' {} + 2>/dev/null; done | sort -t'|' -k1,1nr | head -100" > "$RAW/platform_events.txt" || true
+
+# 平台优先：平台已知时不重复采集大体积 logcat/dumpsys；平台未知或 --full-syslogs 才采集 fallback
+if [ "$PLATFORM" = "unknown" ] || [ "$FULL_SYSLOGS" = "1" ]; then
+  "${ADB[@]}" shell "logcat -d -b crash -v threadtime 2>/dev/null" > "$RAW/logcat_crash.txt" || true
+  "${ADB[@]}" shell "logcat -d -b events -v threadtime -t 800 2>/dev/null" > "$RAW/logcat_events.txt" || true
+  "${ADB[@]}" shell "logcat -d -b main -v threadtime -t 800 2>/dev/null" > "$RAW/logcat_main.txt" || true
+  "${ADB[@]}" shell "dumpsys activity activities 2>/dev/null" > "$RAW/dumpsys_activity.txt" || true
+  "${ADB[@]}" shell "dumpsys display 2>/dev/null" > "$RAW/dumpsys_display.txt" || true
+  "${ADB[@]}" shell "dumpsys input 2>/dev/null" > "$RAW/dumpsys_input.txt" || true
+fi
+# 轻量状态始终采集（ControlMonkey 功能判定所需）
 "${ADB[@]}" shell "ps -A 2>/dev/null" > "$RAW/ps.txt" || true
 "${ADB[@]}" shell "cmd display get-displays 2>/dev/null" > "$RAW/display_state.txt" || true
 "${ADB[@]}" shell "ls -l /data/tombstones 2>/dev/null" > "$RAW/tombstones.txt" || true
@@ -173,6 +212,6 @@ mkdir -p "$CLASSES"
 "$JAVA" -cp "$CLASSES" controlmonkey.IncidentCli \
   --raw="$RAW" --out="$OUT_DIR" --id="$INCIDENT_ID" --trigger="$TRIGGER" \
   --profile="$PROFILE_NAME" --display-id="$DISPLAY_ID" \
-  --camera-pkg="$CAMERA_PKG" --shell-pkg="$SHELL_PKG"
+  --camera-pkg="$CAMERA_PKG" --shell-pkg="$SHELL_PKG" --since-epoch="$SINCE_EPOCH"
 
 echo "[incident] dir: $OUT_DIR"

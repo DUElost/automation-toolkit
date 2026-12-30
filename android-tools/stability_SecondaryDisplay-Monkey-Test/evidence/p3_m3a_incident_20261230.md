@@ -1,78 +1,89 @@
-# ControlMonkey P3-M3a 验证：异常现场自动归因（2026-12-30）
+# ControlMonkey P3-M3a 验证：异常现场采集与平台优先归因（2026-12-30）
 
-- 设备：`MLY-LX2`（Android 16 / API 36，root），副屏 logical display id = 2（296x240）
-- 分支/基线：`main@3fe723e`（PR #68 合入后）；依据 Issue #65 P3-M3a
-- 引擎/工具：`bin/ControlMonkey.dex` 110,088 B，md5 `9f4baf53896d86a45f40f0ce88171fee`
+- 设备：`MLY-LX2`（Android 16 / API 36，root；`ro.board.platform=ums9230`，SPRD Uniview `/data/ylog/uniview_exception` 存在），
+  副屏 logical display id = 2（296x240）
+- 分支/基线：`main@3fe723e`（PR #68 合入后）；依据 Issue #65 P3-M3a 与评审方向“平台优先 + 聚焦 ControlMonkey 上下文”
+- 引擎/工具：`bin/ControlMonkey.dex` 114,656 B，md5 `3fe539ef395f94a8dcca6647e82cda73`
 - 新增：`scripts/collect_incident_d2.sh`、`src/java/controlmonkey/{IncidentInput,IncidentFinding,IncidentAnalyzer,IncidentPackager,IncidentReport,IncidentCli}.java`
-- 修改：`scripts/run_scenarios_d2.sh`（场景失败 rc!=0 时自动调用采集器并把场景输出保存到 `logs/scenarios_last.log`）；
-  README、`docs/project-guide.md`
+- 修改：`scripts/run_scenarios_d2.sh`（场景失败自动采集并传 `--since-epoch` 与 steps log）、`tools/run_tests.sh`、README、`docs/project-guide.md`
 
-## 实现内容
+## 调整后的定位（平台优先）
 
-### 1. 采集与打包（`scripts/collect_incident_d2.sh`）
+- MTK AEE / SPRD Uniview 已负责的 crash/ANR/tombstone 不重复做原始大日志采集：
+  - 探测：`/data/ylog/uniview_exception` → `sprd_uniview`；`/data/aee_exp`、`/data/vendor/aee_exp`、
+    `/data/vendor/mtklog/aee_exp`、`/data/mtklog/aee_exp` → `mtk_aee`；否则 `unknown`。
+  - `raw/platform.txt` 记录 `platform=<...>`、`since_epoch=<...>`；`raw/platform_events.txt` 只记录窗口内平台事件文件元数据
+    （`mtime|size|path`，来自 `find ... -mmin ... -exec stat`，不复制 tar.gz/日志大文件）。
+  - 平台已知时默认**跳过** `logcat_crash/events/main.txt` 与 `dumpsys_activity/display/input.txt`；只有平台 `unknown`
+    或显式 `--full-syslogs` 才采集这些 fallback 原始日志。
+  - 始终采集轻量状态与 ControlMonkey 上下文：`display_state.txt`、`ps.txt`、`tombstones.txt`/`tombstones_before.txt`、
+    `controlmonkey/{summary.json,dialogs.json,transitions.txt,scenario_report.json,pages/*.xml}`、`profile.properties`、
+    可选 `recent_steps.log`（`--steps-log` 最后 200 行）。
+- 价值收敛到：**平台事件 ↔ ControlMonkey 步骤/场景上下文的关联**，以及平台日志通常不判定的副屏功能异常。
 
-- 选项：`--trigger`、`--id`、`--out-dir`、`--profile`、`--display-id`、`--camera-pkg`、`--artifact-dir`、
-  `--steps-log=<host log>`（取最后 200 行）、`--tombstones-before=<host file>`。
-- 采集到 `logs/incidents/<id>/raw/`（gitignored，不入库）：
-  `logcat_crash.txt`、`logcat_events.txt`、`logcat_main.txt`、`dumpsys_activity.txt`、`dumpsys_display.txt`、`dumpsys_input.txt`、
-  `ps.txt`、`display_state.txt`、`tombstones.txt`、`tombstones_before.txt`、
-  `controlmonkey/{summary.json,dialogs.json,transitions.txt,scenario_report.json,pages/*.xml}`、
-  `profile.properties`、可选 `recent_steps.log`。
-- 产物：`incident.json`（schema 1，含 `raw_files`、`findings[]`、`summary`）与 `report.md`（表格 + evidence 路径）。
-- tombstones 基线：`logs/incidents/.tombstones_baseline.txt`；首次采集建立基线（避免历史 tombstone 误报），后续按 `ls -l` 快照增量比对。
-- 场景失败自动采集：`scripts/run_scenarios_d2.sh` 在 `rc!=0` 时自动调用 `collect_incident_d2.sh --trigger=scenario_failure`
-  并传递 `--steps-log=logs/scenarios_last.log`；采集失败不覆盖原始 rc。
-- 原始日志/堆栈/设备 dump 只留本地 gitignored `logs/incidents/`；仓库证据仅保留脱敏摘要。
+## 归因与判定
 
-### 2. 归因规则与去重（纯 Java，host 单测）
+### disposition / 置信度
 
-| kind | 规则 | 默认置信度 | 证据 |
-|---|---|---:|---|
-| `camera_crash` | FATAL EXCEPTION 进程包含 profile `camera.pkg` | 0.95 | `raw/logcat_crash.txt` |
-| `externaldisplay_crash` | FATAL EXCEPTION 进程包含 profile `shell.pkg` | 0.95 | `raw/logcat_crash.txt` |
-| `systemui_crash` | FATAL EXCEPTION 进程为 `com.android.systemui` | 0.90 | `raw/logcat_crash.txt` |
-| `other_crash` | 其他进程 FATAL EXCEPTION | 0.50 | `raw/logcat_crash.txt` |
-| `anr` | `am_anr`/`ANR in` 事件提取进程（含 `com.myos.camera` 等） | 0.90 | `raw/logcat_events.txt` / `main.txt` |
-| `native_tombstone` | tombstones 增量/ls 快照变化，或 crash 日志 `Fatal signal` | 0.80–0.85 | `raw/tombstones*.txt` / `logcat_crash.txt` |
-| `display_off` | 采集时 DisplayInfo `state OFF`，或 summary `emptyReasons.off>0` | 0.95 / 0.70 | `raw/display_state.txt` / `summary.json` |
-| `window_stuck/mode_camera` | scenario_report `loading_seen=true` 或页面 XML 含 `mode_camera` | 0.90 / 0.85 | `raw/controlmonkey/scenario_report.json` / `pages/*.xml` |
-| `scenario_failure` | scenario_report 中 `ok=false` 的场景 | 0.80 | `raw/controlmonkey/scenario_report.json` |
-| `injection_fail_transient` | summary `fail>0`（无 crash/tombstone/anr 证据 0.75；伴随 0.45） | 0.75 / 0.45 | `raw/controlmonkey/summary.json` |
+| disposition | kind | 判定 | 置信度 |
+|---|---|---|---:|
+| `platform` | `platform_crash` / `platform_anr` / `platform_native_tombstone` / `platform_restart` | Uniview/AEE 窗口内事件（JE/FATAL.JE、NE/tombstone、ANR、Reboot） | 0.90–0.95 |
+| `platform_info` | `platform_event` | 其他平台事件 | 0.80 |
+| `fallback` | `camera_crash` / `externaldisplay_crash` / `systemui_crash` / `other_crash` / `anr` / `native_tombstone` | logcat 缓冲 fallback；平台已知时降级 | 平台已知 0.55–0.60；平台未知 0.70–0.76 |
+| `controlmonkey` | `display_off` | 采集时实时 `state OFF`（0.95）或 summary `emptyReasons.off>0`（0.70） | 0.70–0.95 |
+| `controlmonkey` | `scenario_failure` / 失败场景 `window_stuck/mode_camera` | 场景断言/恢复失败或失败场景 loading 页 | 0.80–0.90 |
+| `candidate` | `injection_fail_transient` / 页面快照 mode_camera | 瞬态注入失败或仅页面快照上下文 | 0.45–0.65 |
+| `expected` | passing `camera_preview` 的 `window_stuck/mode_camera`、passing `battery_low_15` 的 `display_off` | 预期过场/预期软灭屏，不判缺陷 | 0.90 |
 
-- 去重键 `kind|process|timestamp|signature`：相同事件合并 `occurrences`、合并 evidence；按 kind/time/process/signature 排序，输出稳定。
-- `IncidentAnalyzer` 使用 `Json` 解析 summary/scenario_report；`IncidentPackager` 读取 raw 目录并写出 `incident.json`/`report.md`；
-  `IncidentCli` 为宿主入口（仅依赖 `Json + Incident*` 纯类）；`IncidentPackager.read` 采用整文件 UTF-8 解码避免分块截断。
+- 去重键 `kind|process|timestamp|signature`；平台事件按 `父目录 + 分钟桶 + kind` 合并（例如同一 Uniview 事件的 tar.gz 与 unievent_info 合并 occurrences）。
+- `summary.verdict` 优先级：`confirmed_platform_defect`（平台硬事件）→ `confirmed_defect`（无平台时的 logcat fallback 硬事件）→
+  `controlmonkey_anomaly`（ControlMonkey 功能异常）→ `anomaly_candidate`（候选/平台 fallback 平台已知）→ `expected_transition` → `no_issue`。
+- 窗口过滤：平台事件按 `--since-epoch` 过滤；测试窗口默认 `now-3600`，场景自动采集传 run 开始 epoch；平台已知时旧的 Uniview/tombstone 不进入本次 findings。
 
 ## 验证结果
 
-### 自动测试（最终 dex `9f4baf53…`）
+### 自动测试（最终 dex `3fe539ef…`）
 
-- `./tools/run_tests.sh host`：`HOST_TESTS_OK checks=399` 通过（新增构造 raw 目录：3 类 crash、ANR、tombstone 增量、display_off×2、
-  mode_camera×2、scenario_failure、injection_fail_transient；断言去重 occurrences/顺序/置信度/evidence/JSON+Markdown/文件打包/空输入）。
-- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=399`、`DEVICE_TESTS_OK checks=415` 通过（SIZE=296x240）。
+- `./tools/run_tests.sh host`：`HOST_TESTS_OK checks=422` 通过（含 fallback fixture 11 findings、平台优先 fixture、
+  platform 事件合并/窗口过滤、fallback 降级、expected 过场/软灭屏、verdict 优先级与 report JSON/Markdown）。
+- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=422`、`DEVICE_TESTS_OK checks=438` 通过。
 - `./tools/run_tests.sh e2e`：`HARD_RESET_E2E_OK checks=7` 通过。
 
-### 构造案例（host fixture → IncidentCli，包仅留 local logs/）
+### 构造 fixture（host）
 
-- `incidents/inc-fixture-demo`：`INCIDENT_OK findings=11`；分类结果
-  `anr 1 + camera_crash 1 + externaldisplay_crash 1 + systemui_crash 1 + native_tombstone 1 + display_off 2 + window_stuck/mode_camera 2 + scenario_failure 1 + injection_fail_transient 1`；
-  重复 camera crash 合并 `occurrences=2`；`summary.crashes=3`、`confidence_max=0.95`。
+- fallback fixture（平台 unknown，含 camera/externaldisplay/systemui crash、ANR、tombstone 增量、display_off×2、
+  mode_camera×2、scenario_failure、injection_fail_transient）：11 findings；重复 camera crash 合并 `occurrences=2`；
+  verdict `confirmed_defect`。
+- 平台优先 fixture（`sprd_uniview` + 窗口内 JE/NE/ANR 元数据 + logcat camera crash）：`platform_crash`（occurrences=2）、
+  `platform_native_tombstone`、`platform_anr` 为 `platform` disposition/0.95，logcat camera crash 降为 `fallback`/0.55，
+  `mode_camera`/`display_off` 标 `expected`；verdict `confirmed_platform_defect`。
+- 预期过场（passing camera_preview + battery_low_15）：verdict `expected_transition`；失败 camera_preview loading →
+  `controlmonkey_anomaly`。
 
-### 真机采集案例（MLY-LX2）
+### 真机采集案例（MLY-LX2 / `sprd_uniview`）
 
-- `mode_camera` 过场页：清空设备产物后跑 `run_scenarios_d2.sh --scenario-ids=camera_preview`，再采集 `inc-mode-camera-clean`：
-  `findings=1`，`kind=window_stuck/mode_camera`，confidence `0.90`，evidence `raw/controlmonkey/scenario_report.json`（`loading_seen=true`）；
-  `summary.mode_camera=1`，无历史 tombstone 误报。
-- 场景失败自动采集：concurrent 运行构造失败场景 `fail_obs`，运行器 rc=1 并自动生成 `incident-20261230-172041`：
-  `trigger=scenario_failure`，`findings=1` kind `scenario_failure` confidence `0.80`，evidence `raw/controlmonkey/scenario_report.json`，
-  `raw/recent_steps.log` 已含最近 200 行场景输出；原始 rc 仍为 1。
-- `display_off` 真实状态：`adb shell cmd battery set level 15` 后采集 `inc-display-off-demo`：
-  `kind=display_off` confidence `0.95`，evidence `raw/display_state.txt`（`state OFF`）；随后 `cmd battery reset` + wake 恢复 `state ON`/电量 100。
-- 所有真实 raw 目录与 incident.json/report.md 仅留存 gitignored `logs/incidents/`，未提交；无设备序列号/私有通知文本入库。
+1. **正常 camera_preview（平台优先最小包）**
+   - 清空设备产物后跑 `run_scenarios_d2.sh --scenario-ids=camera_preview`，再 `collect_incident_d2.sh --trigger=mode_camera_case`：
+   - `platform=sprd_uniview`、`verdict=expected_transition`、`findings=1`（`window_stuck/mode_camera` disposition=`expected`，confidence 0.90）；
+   - `raw/` 仅 `platform.txt`、`platform_events.txt`、`display_state.txt`、`ps.txt`、`tombstones*.txt`、`profile.properties`、
+     `controlmonkey/scenario_report.json`（**无 logcat/dumpsys，无新/旧平台事件误报**）。
+2. **场景失败自动采集**
+   - concurrent 构造失败场景 `fail_obs`：运行器 rc=1 自动生成 `incident-20261230-182439`；
+   - `platform=sprd_uniview`、`verdict=controlmonkey_anomaly`、finding `scenario_failure` disposition=`controlmonkey` 0.80；
+   - `raw/recent_steps.log` 已保存，`raw/` 无大 logcat/dumpsys（含 `platform_events.txt` 窗口内为空）。
+3. **真实显示 OFF 状态**
+   - `cmd battery set level 15` 后采集：`platform=sprd_uniview`、`verdict=controlmonkey_anomaly`、finding `display_off`
+     disposition=`controlmonkey` 0.95（`raw/display_state.txt` `state OFF`）；随后 `cmd battery reset` + wake 恢复 `state ON`/电量 100。
+4. **真实平台事件引用解析（`--since-epoch=0` 引用演示）**
+   - 设备现有 uniview 事件元数据被解析为 `platform_crash`（JE/FATAL.JE）、`platform_native_tombstone`（NE/tombstone）、
+     `platform_restart`（Reboot）与 `platform_event`，`verdict=confirmed_platform_defect`；
+   - 仅证明真实 SPRD Uniview 目录元数据格式可被读取；默认窗口（run 开始时间）会排除这些历史事件。
+5. **约束检查**：所有 raw 与 incident.json/report.md 仅留 gitignored `logs/incidents/`；未提交设备序列号、私有通知文本、
+   Fastbot 工件或平台 tar 包原件。
 
 ## 边界与后续
 
-- P3-M3a 通过 host 侧 JDK 运行 `IncidentCli` 做归因；`collect_incident_d2.sh` 需主机 JDK（`tools/toolchain.sh` 已发现 `JAVAC/JAVA`）。
-- 真实 crash/ANR 未在本机人为触发（构造 fixture 覆盖规则，真机覆盖 mode_camera/scenario_failure/display_off）；后续 P3-M3b
-  STP/aimonkey 包装运行时可按失败阈值自动调用同一采集脚本并归档到执行机。
-- Fastbot 工件仍仅本地，未入库；无凭据/设备 dump 提交。
+- 平台事件目前仅引用路径/类型/时间，不解析 Uniview `unievent_info` 内容或 AEE 内部堆栈（继续由既有 Log-Scan 工具消费完整问题包）；
+  MTK AEE 路径已实现探测与通用事件元数据，真机验证仅 SPRD 设备。
+- 平台已知时 logcat fallback 默认不采集，仅做交叉验证时使用 `--full-syslogs`；确实需要原始系统 dump 时再打开。
+- P3-M3b STP/aimonkey 包装运行时按阈值调用本采集器并关联平台问题包；P3-M3a 不替代 MTK AEE / SPRD Uniview 长稳日志工具。
