@@ -128,6 +128,8 @@ trap cleanup_safety EXIT
 "${ADB[@]}" get-state >/dev/null
 REPORT_DIR="$(dirname "$REPORT")"
 mkdir -p "$REPORT_DIR"
+RUN_LOG="$ROOT/logs/scenarios_last.log"
+mkdir -p "$ROOT/logs"
 
 _md5_local() {
   if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | awk '{print $1}'
@@ -169,9 +171,11 @@ if [ "$MODE" = "solo" ]; then
     IDS_OPT=" --scenario-ids=$SCENARIO_IDS"
   fi
   echo "---- Scenario mode=A catalog=$(basename "$CATALOG") profile=$PROFILE_ARG display=$DISPLAY_ID ----"
+  _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')
+  case "$_dev_now" in ''|*[!0-9]*) RUN_START_EPOCH=$(date +%s) ;; *) RUN_START_EPOCH="$_dev_now" ;; esac
   set +e
-  "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin controlmonkey.ScenarioDevice --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --scenarios=$CAT_DEV --scenario-report=$REPORT_DEV$IDS_OPT"
-  rc=$?
+  "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin controlmonkey.ScenarioDevice --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --scenarios=$CAT_DEV --scenario-report=$REPORT_DEV$IDS_OPT" 2>&1 | tee "$RUN_LOG"
+  rc=${PIPESTATUS[0]}
   set -e
 else
   RUN_ARGS=("$ROOT/scripts/run_control_d2.sh" "--profile=$PROFILE" "--display-id=$DISPLAY_ID"
@@ -185,9 +189,11 @@ else
   fi
   echo "---- Scenario mode=B catalog=$(basename "$CATALOG") interval=$INTERVAL steps=$STEPS ----"
   rm -f "$REPORT"
+  _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')
+  case "$_dev_now" in ''|*[!0-9]*) RUN_START_EPOCH=$(date +%s) ;; *) RUN_START_EPOCH="$_dev_now" ;; esac
   set +e
-  "${RUN_ARGS[@]}"
-  rc=$?
+  "${RUN_ARGS[@]}" 2>&1 | tee "$RUN_LOG"
+  rc=${PIPESTATUS[0]}
   set -e
 fi
 
@@ -197,5 +203,13 @@ if "${ADB[@]}" shell "[ -f $REPORT_DEV ]" >/dev/null 2>&1; then
 else
   echo "[scenarios] device report not found: $REPORT_DEV" >&2
   if [ "$rc" -eq 0 ]; then rc=1; fi
+fi
+if [ "$rc" -ne 0 ]; then
+  echo "[scenarios] failure detected (rc=$rc); collecting incident..."
+  set +e
+  "$ROOT/scripts/collect_incident_d2.sh" --trigger=scenario_failure \
+    --profile="$PROFILE" --display-id="$DISPLAY_ID" --camera-pkg="$CAMERA_PKG" \
+    --steps-log="$RUN_LOG" --since-epoch="${RUN_START_EPOCH:-0}" || true
+  set -e
 fi
 exit $rc

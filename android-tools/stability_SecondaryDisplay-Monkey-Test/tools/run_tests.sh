@@ -54,6 +54,12 @@ PURE_SOURCES=(
   src/java/controlmonkey/ScenarioJudge.java
   src/java/controlmonkey/ScenarioCatalog.java
   src/java/controlmonkey/ScenarioReport.java
+  src/java/controlmonkey/IncidentInput.java
+  src/java/controlmonkey/IncidentFinding.java
+  src/java/controlmonkey/IncidentAnalyzer.java
+  src/java/controlmonkey/IncidentReport.java
+  src/java/controlmonkey/IncidentPackager.java
+  src/java/controlmonkey/IncidentCli.java
 )
 
 run_host() {

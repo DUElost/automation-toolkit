@@ -37,13 +37,14 @@ stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
 │   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
 │   ├── run_scenarios_d2.sh 外部事件场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
+│   ├── collect_incident_d2.sh 异常现场采集与归因（logcat/dumpsys/tombstones/产物 → incident.json + report.md）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
 ├── bin/
 │   ├── ControlMonkey.dex   控件感知引擎（Java 源码经 javac+d8 构建；默认包 ControlMonkey 入口 + controlmonkey/* 模块）
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
@@ -545,6 +546,46 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   new_pages=8 new_elements=22 loading_seen=1 crashes/tombstones/residual=0 fails_during=3 empties_during=5`
   （引擎 `SUMMARY steps=80 ok=77 fail=3 empty=5 uniqueNodes=11 pages=11`），`[Scenario]` 时间线标记与报告 `events[]` 一致。
   详见 `evidence/p3_m1_scenarios_20261230.md`。
+
+## 异常现场采集与归因（P3-M3a）
+
+`scripts/collect_incident_d2.sh` **平台优先（Platform-first）**：MTK AEE / SPRD Uniview 负责的 crash/ANR/tombstone 现场只记录引用与窗口内元数据，
+不重复 dump 大体积 logcat/dumpsys；ControlMonkey 侧补充平台日志不覆盖的副屏功能异常与 Monkey 上下文关联。
+
+```bash
+# 手动采集（默认输出 logs/incidents/<id>/，含 incident.json、report.md 与 raw/）
+./scripts/collect_incident_d2.sh --trigger=manual
+./scripts/collect_incident_d2.sh --trigger=scenario_failure --id=inc-001 \
+  --profile=mly_lx2 --display-id=2 --camera-pkg=com.myos.camera \
+  --steps-log=logs/run.log --since-epoch=$(date +%s)
+# 平台未知或需要原始 logcat/dumpsys fallback 时
+./scripts/collect_incident_d2.sh --full-syslogs
+
+# 场景运行器失败时自动调用（run_scenarios_d2.sh rc!=0 时，自动传 run 开始时间与 steps log）
+./scripts/run_scenarios_d2.sh --mode=concurrent --steps=85 --scenario-interval-steps=10
+```
+
+- 平台探测：`/data/ylog/uniview_exception` → `sprd_uniview`；`/data/aee_exp` / `/data/vendor/aee_exp` /
+  `/data/vendor/mtklog/aee_exp` → `mtk_aee`；均不存在为 `unknown`。`raw/platform.txt` 记录 `platform/since_epoch`，
+  `raw/platform_events.txt` 记录窗口内文件元数据行 `mtime|size|path`（不复制平台大文件）。
+- 默认平台已知时只采集：平台事件引用、`ps.txt`、`display_state.txt`、`tombstones.txt`/`tombstones_before.txt`、
+  `controlmonkey/{summary.json,dialogs.json,transitions.txt,scenario_report.json,pages/*.xml}`、`profile.properties`、可选 `recent_steps.log`；
+  仅平台 `unknown` 或指定 `--full-syslogs` 时才额外采集 `logcat_crash/events/main.txt`、`dumpsys_activity/display/input.txt`。
+- 归因结果（`disposition` 区分证据来源）：
+  - `platform`：平台事件 `platform_crash` / `platform_anr` / `platform_native_tombstone` / `platform_restart`（0.90–0.95）
+    与 `platform_info` 通用事件（0.80）；
+  - `fallback`：logcat 原始缓冲区 fallback 规则 `camera_crash` / `externaldisplay_crash` / `systemui_crash` / `other_crash` /
+    `anr` / `native_tombstone`；平台已知时置信度降级至 0.55–0.60，仅作交叉验证；
+  - `controlmonkey`：`display_off`（采集时实时 OFF 0.95 / summary off 0.70）、`scenario_failure`（0.80）、
+    失败场景的 `window_stuck/mode_camera`（0.90）；`candidate`：`injection_fail_transient`（0.65；伴随异常证据 0.45）、
+    页面快照含 mode_camera（0.65）；
+  - `expected`：正常通过的 `camera_preview` loading、通过的 `battery_low_15` 软灭屏空窗，不判为缺陷。
+- `incident.json` 含 `raw_files`/`findings[]`（kind/disposition/confidence/process/timestamp/signature/occurrences/evidence/summary）
+  与 `summary`（含 `platform`、`verdict`：`confirmed_platform_defect` / `confirmed_defect` / `controlmonkey_anomaly` /
+  `anomaly_candidate` / `expected_transition` / `no_issue`）；`report.md` 为表格摘要。
+- `IncidentCli`/`IncidentPackager`/`IncidentAnalyzer`/`IncidentReport` 纯 Java 逻辑由 `tools/run_tests.sh host` 覆盖
+  platform-first、fallback 降级、expected 过场、去重与 verdict；真实设备采集见 `evidence/p3_m3a_incident_20261230.md`。
+- 原始日志/设备 dump 只留 gitignored `logs/incidents/`，仓库仅保留脱敏证据摘要。
 
 ## 实测结果（2026-12-24）
 
