@@ -1,0 +1,118 @@
+{
+  "scenarios": [
+    {
+      "id": "debug_notify",
+      "description": "MainActivity debug notification enters NOTIFY mode (synthetic payload)",
+      "inject": [
+        "sh:am start -n com.android.externaldisplay/.MainActivity",
+        "sleep:1500",
+        "click:Simulate notification (debug)",
+        "sleep:800"
+      ],
+      "observe": ["desc=App icon", "text=调试通知"],
+      "cleanup": ["swipeup", "sh:input keyevent KEYCODE_BACK", "wake"],
+      "timeout_ms": 3000,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "debug_sms",
+      "description": "MainActivity debug SMS alert enters SMS mode with placeholder message",
+      "inject": [
+        "sh:am start -n com.android.externaldisplay/.MainActivity",
+        "sleep:1500",
+        "click:Simulate SMS",
+        "sleep:800"
+      ],
+      "observe": ["desc=App icon", "text=Notification title"],
+      "cleanup": ["swipeup", "sh:input keyevent KEYCODE_BACK", "wake"],
+      "timeout_ms": 3000,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "debug_call",
+      "description": "MainActivity debug incoming call enters CALL mode (incoming UI)",
+      "inject": [
+        "sh:am start -n com.android.externaldisplay/.MainActivity",
+        "sleep:1500",
+        "click:Simulate incoming call",
+        "sleep:800"
+      ],
+      "observe": ["text=Incoming call", "desc=Hang up call"],
+      "cleanup": ["click:Hang up", "sleep:300", "swipeup", "sh:input keyevent KEYCODE_BACK", "wake"],
+      "timeout_ms": 3000,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "debug_music",
+      "description": "MainActivity request music mode shows MUSIC page",
+      "inject": [
+        "sh:am start -n com.android.externaldisplay/.MainActivity",
+        "sleep:1500",
+        "click:Music mode",
+        "sleep:800"
+      ],
+      "observe": ["desc=Album artwork", "text=Unknown Track"],
+      "cleanup": ["click:TP touch test", "sleep:300", "click:Exit factory test", "sleep:300", "sh:input keyevent KEYCODE_BACK", "wake"],
+      "timeout_ms": 3000,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "camera_preview",
+      "description": "CAMERA_PREVIEW_OPEN broadcast enters CAMERA mode / mode_camera loading page",
+      "inject": [
+        "sh:am broadcast -a com.android.externaldisplay.action.CAMERA_PREVIEW_OPEN -p com.android.externaldisplay",
+        "sleep:800"
+      ],
+      "observe": ["log=camera preview open", "loading=true"],
+      "cleanup": [
+        "sh:am broadcast -a com.android.externaldisplay.action.CAMERA_PREVIEW_CLOSE -p com.android.externaldisplay",
+        "sleep:2000",
+        "wake"
+      ],
+      "timeout_ms": 2500,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "wallpaper_picker",
+      "description": "WALLPAPER_PICKER_OPEN broadcast hides presentation (zero accessibility nodes)",
+      "inject": [
+        "sh:am broadcast -a com.android.externaldisplay.action.WALLPAPER_PICKER_OPEN -p com.android.externaldisplay",
+        "sleep:800"
+      ],
+      "observe": ["on=true", "nodes=0"],
+      "cleanup": [
+        "sh:am broadcast -a com.android.externaldisplay.action.WALLPAPER_PICKER_CLOSE -p com.android.externaldisplay",
+        "sleep:800",
+        "wake"
+      ],
+      "timeout_ms": 2500,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "battery_level_16",
+      "description": "battery level 16 refreshes the secondary status bar battery label",
+      "inject": ["sh:cmd battery set level 16", "sleep:800"],
+      "observe": ["battery=16"],
+      "cleanup": ["sh:cmd battery reset", "sleep:800", "wake"],
+      "timeout_ms": 2500,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "battery_low_15",
+      "description": "battery level <=15 triggers lowBatterySoftOff and soft-offs display 2",
+      "inject": ["sh:cmd battery set level 15", "sleep:800"],
+      "observe": ["battery=15", "on=false", "wins=0"],
+      "cleanup": ["sh:cmd battery reset", "sleep:1200", "wake"],
+      "timeout_ms": 2500,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    }
+  ]
+}

@@ -11,6 +11,7 @@
 
 | 日期 | 变更内容 |
 |------|----------|
+| 2026-12-30 | stability_SecondaryDisplay-Monkey-Test：P3-M1 外部事件场景注入器（Issue #65）— 新增 `scenarios/mly_lx2.json`（8 场景：debug_notify/sms/call/music、camera_preview、wallpaper_picker、battery_level_16/low_15，字段 id/inject/observe/cleanup/timeout_ms/hold_ms/expect_recovery/modes；命令 DSL sh/click/sleep/wake/swipeup，谓词 on/wins/nodes/battery/pkg/text/desc/rid/page/loading/log）；新增 `scripts/run_scenarios_d2.sh`（模式 A solo reset→inject→observe→cleanup→恢复 + 模式 B concurrent 与 ControlMonkey 步间隔并发，`[Scenario]` 时间线）与 `tools/run_tests.sh scenario`；新增 `Json/ScenarioObservation/ScenarioJudge/ScenarioCatalog/ScenarioReport/ScenarioDevice/ScenarioConductor`，`Config`/`Engine`/`run_control_d2.sh` 接入 `--scenarios/--scenario-ids/--scenario-interval-steps/--scenario-report`；显式识别 `mode_camera`（nodes=5）过场页 `loading_seen`，不隐藏 fails/empties；模式 A 8/8（new_pages 8、new_elements 21、loading_seen 1、crashes/tombstones/residual 0），模式 B 全量 8/8（steps=85, interval=10：observed/recovered 8、new_pages 8、new_elements 22、loading_seen 1、fails_during 3、empties_during 5、crashes/tombstones/residual 0）；host 369 / device 385 checks + e2e 7 checks 通过，dex 90,612 B md5 `c801750f…`，见 `evidence/p3_m1_scenarios_20261230.md` |
 | 2026-12-28 | stability_SecondaryDisplay-Monkey-Test：P3-M2 DeviceProfile + 硬编码收口 + `--wake-only` 淘汰 RearWake（Issue #65）— 新增 `DeviceProfile`（内置 `mly_lx2` + `profiles/mly_lx2.properties`，`--profile=<内置名|文件>`、`--display-id`、`--camera-pkg`）收口 display id/几何/相机与 shell 包名/唤醒 action-component-keycode-flags/睡眠设置/Fastbot 模型与前缀/CANCEL 坐标；`Platform.detectDisplaySize` 经 `Display.getRealMetrics()` 自动探测逻辑尺寸（MLY-LX2 实测 296x240），`Input` 手势/点击/FB 矩形改按 profile 宽高比例且 296x240 下数值范围不变；`--wake-only`（`Looper.prepareMainLooper()`+profile 广播）替代并删除 `RearWake.smali`/`RearWake.dex`，`tools/build_dex.sh` 仅剩 `control|probe|all`；新增 `tools/profile.sh`，`run_control_d2.sh`/`run_monkey_d2.sh`/`tools/run_tests.sh` 全量 profile 化并支持自定义 profile 推送，`toolchain.sh` 增补 `ADB_BIN` 发现；host 308 / device 324 checks + e2e 7 checks 通过，旧/新 dex seed=555 20 步日志 diff=0，dex 57,264 B md5 `9948bfe9…`（含 PR #67 复核修复：run_monkey_d2 md5 重推、空 sleep 保护、DeviceProfile wake.action/cancel 校验、Util.positiveSpan、Display id 数字边界匹配、run_device 透传 display id、拒绝空 CLI 覆盖），见 `evidence/p3_m2_device_profile_20261228.md` |
 | 2026-12-28 | Tinno 新增版本前缀 `MLD-NX3-Tigo`，对应 PAANX 项目；PAANX 的三个 Carrier 前缀互相命中、互相回归 |
 | 2026-12-28 | Tinno 回归：已解决单在修复版本或之后复现时自动追加备注 |
@@ -130,7 +131,7 @@ graph TD
 | [linux-tools/system_Task-Scheduler](../linux-tools/system_Task-Scheduler/) | Bash | systemd 用户定时任务管理器 | 活跃 |
 | [windows-scheduler](../windows-scheduler/) | PowerShell | Windows 任务计划程序定时管理 | 活跃 |
 | [windows-tools/system_mouse_without_borders](../windows-tools/system_mouse_without_borders/) | C# / PowerToys | MWB 定制：单向剪切板修复、传速、1GB 上限 | 活跃 |
-| [android-tools/stability_SecondaryDisplay-Monkey-Test](../android-tools/stability_SecondaryDisplay-Monkey-Test/) | Java / Bash / smali | 副屏（Display 2）专用 Monkey 与控件感知引擎：只投副屏、控件树识别、页面/元素覆盖统计 | 活跃 |
+| [android-tools/stability_SecondaryDisplay-Monkey-Test](../android-tools/stability_SecondaryDisplay-Monkey-Test/) | Java / Bash / smali | 副屏（Display 2）专用 Monkey、控件感知引擎与外部事件场景注入器：只投副屏、控件树识别、页面/元素覆盖统计、场景报告 | 活跃 |
 
 ---
 

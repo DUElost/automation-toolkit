@@ -36,24 +36,26 @@
 stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
 │   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
+│   ├── run_scenarios_d2.sh 外部事件场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
 ├── bin/
 │   ├── ControlMonkey.dex   控件感知引擎（Java 源码经 javac+d8 构建；默认包 ControlMonkey 入口 + controlmonkey/* 模块）
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
+├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
 ├── tests/java/controlmonkey/ 单测（SelfTestCore / HostTests / DeviceSelfTest）
 ├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
 ├── tools/
 │   ├── build_dex.sh        重新组装 dex（ControlMonkey: javac+d8；A11yProbe2: smali）
-│   ├── run_tests.sh        测试入口（host/device/e2e/all）
+│   ├── run_tests.sh        测试入口（host/device/e2e/scenario/all）
 │   ├── profile.sh          宿主机脚本读取 DeviceProfile properties
 │   └── toolchain.sh        发现 JAVAC/JAVA/D8/ANDROID_JAR/ADB_BIN（支持环境变量覆盖）
-├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0/P1/P2 证据）
-└── logs/                   测试运行日志（*.log 已被 .gitignore 忽略）
+├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0/P1/P2/P3 证据）
+├── logs/                   测试运行日志与拉取的 scenario_report.json（已被 .gitignore 忽略）
 ```
 
 前置条件：主机 `adb` 在 PATH、bash；设备 adb shell 为 root（本机为工程机）；多设备时脚本自动选择
@@ -199,7 +201,8 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ```bash
 ./scripts/run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
-  --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG]
+  --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] \
+  [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b --scenario-report=<device path>]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -219,6 +222,8 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # --profile: 内置 mly_lx2 或本地 properties 文件（脚本自动推送；键见 profiles/mly_lx2.properties）
 # --display-id / --camera-pkg: 高频覆盖项（覆盖 profile 值）
 # --wake-only: 仅按 DeviceProfile 发送唤醒广播后退出（脚本内部用于替代 RearWake）
+# --scenarios: 模式 B 并发场景目录（本地 JSON，自动推送）；--scenario-interval-steps 注入间隔步数（默认 20）
+# --scenario-ids: 逗号分隔场景 id 过滤；--scenario-report: 设备端报告路径（默认 <artifact_dir>/scenario_report.json）
 ```
 
 设备端直接运行（等价；位置参数与命名参数均支持）：
@@ -240,6 +245,37 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 运行前清理产物：`replayLoad=0` 时删除整个 `/data/local/tmp/ControlMonkey`；`replayLoad` 非 0 时保留 `transitions.txt`
   仅清理 `pages/`、`summary.json`、`dialogs.json`；运行后设备端留下本轮产物：
   `summary.json`、`dialogs.json`、`pages/page-<id>.xml`（每新页面首次快照）与 `transitions.txt`（稳定页面键转移图 TSV，上限 200 条）。
+
+## 外部事件场景（P3-M1）
+
+`scenarios/*.json` 定义外部事件场景，`scripts/run_scenarios_d2.sh` 提供两种模式（默认模式 A）：
+
+```bash
+# 模式 A（solo，默认）：逐场景 reset -> inject -> observe -> cleanup -> 恢复基线
+./scripts/run_scenarios_d2.sh                                    # 默认 catalog=scenarios/mly_lx2.json，报告拉取到 logs/scenario_report.json
+./scripts/run_scenarios_d2.sh --scenario-ids=debug_notify,battery_level_16
+./scripts/run_scenarios_d2.sh --profile=profiles/mly_lx2.properties --report=logs/report.json
+./tools/run_tests.sh scenario                                    # 等价设备场景回归（报告写入 build/scenario_report.json）
+
+# 模式 B（concurrent）：与 ControlMonkey 并发，在指定步数间隔注入事件并关联引擎日志
+# 默认 steps=85 / scenario-interval-steps=10（覆盖全部 8 场景）；heuristic 默认追加 --replay=off
+./scripts/run_scenarios_d2.sh --mode=concurrent --steps=90 --scenario-interval-steps=10
+```
+
+### 场景配置契约（`scenarios/mly_lx2.json`）
+
+- `id`（必填唯一）、`description`、`inject`（必填，命令或命令数组）、`observe`（必填，谓词或谓词数组）、`cleanup`（命令数组，建议必填）、
+  `timeout_ms`（默认 3000）、`hold_ms`（模式 B 事件保持时间，默认 1500）、`expect_recovery`（默认 true）、`modes`（可选 `["solo"]`/`["concurrent"]`，默认两者）。
+- 命令 DSL：`sh:<shell 命令>`、`click:<按钮文本/desc>`（跨所有 display 找可点击节点并 `ACTION_CLICK`）、`sleep:<ms>`、`wake`（profile 唤醒广播）、
+  `swipeup`（显示窗口内上滑，用于关闭 NOTIFY/SMS 等瞬态提示）。
+- 观测谓词（AND，取值支持 `=`/`>`/`>=`/`<`/`<=`）：`on=true|false`、`wins=0`、`nodes=0`、`nodes>=N`、`pkg=<包名>`、`text=<子串>`、`desc=<子串>`、
+  `rid=<资源 id 子串>`、`page=<稳定页面键>`、`loading=true|false`、`battery=16`、`log=<日志子串>`（相对注入前日志快照的新增匹配）。
+- 报告（设备端默认 `/data/local/tmp/ControlMonkey/scenario_report.json`，脚本拉取到 `logs/` 或 `--report`）：
+  `schema/mode/profile/display_id/width/height/started_at/scenarios[]/summary`；每个场景包含
+  `ok/inject_ok/observed/cleanup_ok/recovered/new_page/new_elements[]/loading_seen/crash_new/tombstone_new/residual_proc/duration_ms/`
+  `baseline/observed_snapshot/after/matched/unmatched`；模式 B 额外包含 `inject_step/cleanup_step/new_pages_during/fails_during/empties_during/events[]`。
+  `loading_seen` 显式识别 `com.android.externaldisplay:id/mode_camera`（nodes=5）过场页，不隐藏 `fails_during` 统计。
+- 安全兜底：脚本退出时额外执行 `cmd battery reset`、触点 `CANCEL`、相机预览/壁纸选择器 `CLOSE` 广播；原始日志与完整报告只写入 gitignored `logs/`。
 
 ## 工作流程（每步）
 
@@ -489,6 +525,26 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - PR #67 复核修复：`run_monkey_d2.sh` 两个 dex 改为 md5 比对重推（实测设备残留旧 dex 时自动更新并运行成功）；空 `sleep.timeout.setting` 跳过设置；
   `DeviceProfile.validate()` 校验 `wake.action` 非空与 `cancel.x/y >= 0`；`Input.globalGesture()` 使用 `Util.positiveSpan()` 防 1px 越界并补 host 单测；
   脚本 display id 匹配改为数字边界正则；`run_device` 透传 display id；`run_control_d2.sh` 拒绝空 `--display-id=`/`--camera-pkg=`。
+
+### P3-M1：外部事件场景注入器（2026-12-30）
+
+- 引擎：`bin/ControlMonkey.dex` 90,612 B，md5 `c801750f09d09a0225dde9d64828fe3e`（含 P3-M1 场景模块）。
+- 新增 `scenarios/mly_lx2.json`（8 场景）与 `scripts/run_scenarios_d2.sh`（模式 A/B）、`tools/run_tests.sh scenario`；
+  纯逻辑模块 `Json/ScenarioObservation/ScenarioJudge/ScenarioCatalog/ScenarioReport`，设备侧 `ScenarioDevice`（模式 A 执行器，
+  无障碍 `ACTION_CLICK` 精确点击 MainActivity 调试按钮）与 `ScenarioConductor`（模式 B 并发注入）。
+- 模式 A（默认 solo）：逐场景 `resetBaseline`（hardReset 关闭相机/清触点 + 返回键退出壁纸轮播 + 校验监听态）→
+  inject → 轮询 observe → cleanup → 等待恢复 → crash/tombstone/residual 检查；报告含每场景注入/观测/清理/恢复结果、
+  `new_page`/`new_elements`/`loading_seen`/`after` 快照；脚本退出兜底 `cmd battery reset`/CANCEL/CLOSE 广播。
+- 模式 B（concurrent）：`run_control_d2.sh --scenarios=<file> --scenario-interval-steps=N` 驱动 `ScenarioConductor`，
+  在步数间隔注入场景并输出 `[Scenario] step=.. id=.. phase=inject|observe|cleanup ok=..`；报告记录 `inject_step/cleanup_step/
+  new_pages_during/new_elements/fails_during/empties_during/events[]`（事件期间引擎 fail/空窗不隐藏）。
+- `mode_camera` 过场页：`ScenarioJudge.isModeCamera` 显式识别 `com.android.externaldisplay:id/mode_camera`（nodes=5）并记录 `loading_seen`。
+- 验证：host `369` checks / device `385` checks / e2e `7` checks 通过；模式 A 全量 8/8 通过
+  （observed 8、recovered 8、new_pages 8、new_elements 21、loading_seen 1、crashes/tombstones/residual 0，
+  camera_preview 命中 `loading=true`）；模式 B 全量 8 场景（steps=85, interval=10）`total=8 ok=8 failed=0 observed=8 recovered=8
+  new_pages=8 new_elements=22 loading_seen=1 crashes/tombstones/residual=0 fails_during=3 empties_during=5`
+  （引擎 `SUMMARY steps=80 ok=77 fail=3 empty=5 uniqueNodes=11 pages=11`），`[Scenario]` 时间线标记与报告 `events[]` 一致。
+  详见 `evidence/p3_m1_scenarios_20261230.md`。
 
 ## 实测结果（2026-12-24）
 

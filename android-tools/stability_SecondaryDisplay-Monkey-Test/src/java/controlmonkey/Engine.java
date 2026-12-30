@@ -37,6 +37,16 @@ public final class Engine {
             System.exit(0);
             return;
         }
+        ScenarioConductor conductor = null;
+        if (cfg.scenarios.length() > 0) {
+            try {
+                conductor = ScenarioConductor.create(cfg);
+            } catch (IllegalArgumentException e) {
+                System.err.println("[ControlMonkey] " + e.getMessage());
+                System.exit(2);
+                return;
+            }
+        }
         cfg.apply();
         int[] size = Platform.detectDisplaySize(sProfile.displayId);
         if (size != null && size[0] > 0 && size[1] > 0) {
@@ -53,12 +63,23 @@ public final class Engine {
             Fastbot.fbInit();
         }
         sStartTime = SystemClock.uptimeMillis();
-        runLoop();
+        if (conductor != null) {
+            conductor.start();
+        }
+        boolean scenarioFailed = false;
+        int finalStep = sCurStep;
+        try {
+            finalStep = runLoop(conductor);
+        } finally {
+            if (conductor != null) {
+                scenarioFailed = conductor.finish(Math.max(finalStep, sCurStep));
+            }
+        }
         printSummary();
         Artifacts.writeSummaryJson();
         Artifacts.writeDialogsJson();
         Artifacts.writeTransitions();
-        System.exit(0);
+        System.exit(scenarioFailed ? 1 : 0);
     }
 
     private static void initState() {
@@ -114,7 +135,7 @@ public final class Engine {
         sReplayCnt = 0;
     }
 
-    private static void runLoop() {
+    private static int runLoop(ScenarioConductor conductor) {
         int step = 0;
         int emptyStreak = 0;
         while (true) {
@@ -124,6 +145,9 @@ public final class Engine {
             sCurStep = step;
             if (sRuntimeMs > 0 && SystemClock.uptimeMillis() - sStartTime >= sRuntimeMs) {
                 break;
+            }
+            if (conductor != null) {
+                conductor.beforeStep(step);
             }
             AccessibilityNodeInfo root = A11yTree.getRoot2();
             if (root == null) {
@@ -232,6 +256,7 @@ public final class Engine {
             }
             SystemClock.sleep(sleep);
         }
+        return step;
     }
 
     private static void printSummary() {
