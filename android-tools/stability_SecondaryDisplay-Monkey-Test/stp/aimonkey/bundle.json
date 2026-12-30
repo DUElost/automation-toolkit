@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "name": "controlmonkey-secondary-stp",
+  "description": "ControlMonkey secondary-display Monkey STP/aimonkey wrapper (platform-first incident + scenarios)",
+  "entry": "stp/aimonkey/run.sh",
+  "host_wrapper": "scripts/monkey_d2_stp.sh",
+  "resources": [
+    "bin/ControlMonkey.dex",
+    "profiles/mly_lx2.properties",
+    "scenarios/mly_lx2.json"
+  ],
+  "device": {
+    "artifact_dir": "/data/local/tmp/ControlMonkey",
+    "dex_remote": "/data/local/tmp/ControlMonkey.dex",
+    "scenarios_remote": "/data/local/tmp/ControlMonkey-scenarios.json",
+    "profile_remote": "/data/local/tmp/ControlMonkey-profile.properties",
+    "launch": "CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonkey"
+  },
+  "parameters": {
+    "steps": "--steps / STP_STEPS",
+    "duration_min": "--duration-min / --runtime-min / STP_DURATION_MIN",
+    "seed": "--seed / STP_SEED",
+    "decider": "--decider / STP_DECIDER (heuristic|fastbot)",
+    "profile": "--profile / STP_PROFILE",
+    "events": "--events=none|default|FILE / STP_EVENTS",
+    "events_mode": "--events-mode=solo|concurrent / STP_EVENTS_MODE",
+    "scenario_ids": "--scenario-ids / STP_SCENARIO_IDS",
+    "scenario_interval_steps": "--scenario-interval-steps / STP_SCENARIO_INTERVAL",
+    "throttle_ms": "--throttle-ms / STP_THROTTLE_MS",
+    "replay": "--replay / STP_REPLAY",
+    "device": "--device / STP_DEVICE / ANDROID_SERIAL"
+  },
+  "outputs": {
+    "result": "result.json",
+    "log": "run.log",
+    "artifacts": "artifacts/",
+    "scenario_report": "scenario_report.json",
+    "incident": "incident/",
+    "incident_report": "incident/report.md"
+  },
+  "exit_codes": {
+    "0": "pass/no_issue/expected_transition",
+    "1": "controlmonkey_anomaly/anomaly_candidate or engine failure",
+    "2": "usage/config error",
+    "3": "device/adb/incident collection environment error",
+    "4": "confirmed_platform_defect/confirmed_defect"
+  },
+  "license_note": "Fastbot artifacts remain local only and are never bundled or committed; no aim.jar/RearWake dependency."
+}

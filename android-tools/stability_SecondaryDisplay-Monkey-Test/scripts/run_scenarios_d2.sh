@@ -8,6 +8,7 @@
 #       [--display-id=N] [--camera-pkg=PKG] [--report=HOST_PATH]
 #       [--mode=solo|concurrent] [--steps=N] [--throttle-ms=MS] [--seed=N]
 #       [--decider=heuristic|fastbot] [--scenario-interval-steps=N]
+#       [--runtime-min=MIN] [--gesture-pct=N] [--depth=N] [--replay=off|legacy|auto] [--empty-retry=N]
 # 默认: catalog=scenarios/mly_lx2.json profile=mly_lx2 mode=solo report=logs/scenario_report.json
 #       concurrent 默认 steps=85 throttle=500 seed=0 decider=heuristic interval=10（覆盖全部 8 场景）
 # 说明:
@@ -37,6 +38,7 @@ SCENARIO_IDS=""
 MODE=solo
 REPORT="$ROOT/logs/scenario_report.json"
 STEPS=85; THROTTLE=500; SEED=0; DECIDER=heuristic; INTERVAL=10
+RUNTIME_MIN=0; GEST=20; DEPTH=12; REPLAY_OPT=""; EMPTY_RETRY=2
 PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCEL_Y=""
 
@@ -62,6 +64,17 @@ for a in "$@"; do
     --seed=*) SEED="${a#*=}" ;;
     --decider=*) DECIDER="${a#*=}" ;;
     --scenario-interval-steps=*) INTERVAL="${a#*=}" ;;
+    --runtime-min=*)
+      RUNTIME_MIN="${a#*=}"
+      case "$RUNTIME_MIN" in ''|*[!0-9]*) echo "无效 --runtime-min=$RUNTIME_MIN" >&2; exit 2 ;; esac
+      ;;
+    --gesture-pct=*) GEST="${a#*=}" ;;
+    --depth=*) DEPTH="${a#*=}" ;;
+    --replay=*)
+      REPLAY_OPT="${a#*=}"
+      case "$REPLAY_OPT" in off|legacy|auto) ;; *) echo "无效 --replay=$REPLAY_OPT（可选 off|legacy|auto）" >&2; exit 2 ;; esac
+      ;;
+    --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
     --help|-h)
       sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0
@@ -162,6 +175,8 @@ if [ "$st" != "state ON" ]; then
   exit 1
 fi
 "${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
+# 预授权副屏相关应用运行权限（与 run_control_d2.sh 一致）
+"${ADB[@]}" shell "for pkg in $CAMERA_PKG $SHELL_PKG; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant \$pkg \$perm 2>/dev/null; done; done; true" >/dev/null 2>&1 || true
 
 if [ "$MODE" = "solo" ]; then
   rm -f "$REPORT"
@@ -179,12 +194,16 @@ if [ "$MODE" = "solo" ]; then
   set -e
 else
   RUN_ARGS=("$ROOT/scripts/run_control_d2.sh" "--profile=$PROFILE" "--display-id=$DISPLAY_ID"
-    "--camera-pkg=$CAMERA_PKG" "--steps=$STEPS" "--throttle-ms=$THROTTLE" "--seed=$SEED"
-    "--decider=$DECIDER" "--scenarios=$CATALOG" "--scenario-interval-steps=$INTERVAL")
+    "--camera-pkg=$CAMERA_PKG" "--steps=$STEPS" "--runtime-min=$RUNTIME_MIN"
+    "--throttle-ms=$THROTTLE" "--gesture-pct=$GEST" "--depth=$DEPTH" "--seed=$SEED"
+    "--decider=$DECIDER" "--empty-retry=$EMPTY_RETRY"
+    "--scenarios=$CATALOG" "--scenario-interval-steps=$INTERVAL")
   if [ -n "$SCENARIO_IDS" ]; then
     RUN_ARGS+=("--scenario-ids=$SCENARIO_IDS")
   fi
-  if [ "$DECIDER" = "heuristic" ]; then
+  if [ -n "$REPLAY_OPT" ]; then
+    RUN_ARGS+=("--replay=$REPLAY_OPT")
+  elif [ "$DECIDER" = "heuristic" ]; then
     RUN_ARGS+=("--replay=off")
   fi
   echo "---- Scenario mode=B catalog=$(basename "$CATALOG") interval=$INTERVAL steps=$STEPS ----"
@@ -204,7 +223,7 @@ else
   echo "[scenarios] device report not found: $REPORT_DEV" >&2
   if [ "$rc" -eq 0 ]; then rc=1; fi
 fi
-if [ "$rc" -ne 0 ]; then
+if [ "$rc" -ne 0 ] && [ "${CM_AUTO_INCIDENT:-1}" != "0" ]; then
   echo "[scenarios] failure detected (rc=$rc); collecting incident..."
   set +e
   "$ROOT/scripts/collect_incident_d2.sh" --trigger=scenario_failure \

@@ -37,7 +37,8 @@ stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
 │   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
 │   ├── run_scenarios_d2.sh 外部事件场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
-│   ├── collect_incident_d2.sh 异常现场采集与归因（logcat/dumpsys/tombstones/产物 → incident.json + report.md）
+│   ├── collect_incident_d2.sh 异常现场采集与归因（平台优先 + ControlMonkey 上下文 → incident.json + report.md）
+│   ├── monkey_d2_stp.sh    STP/AIMonkey 统一包装（参数映射/预授权/运行/产物/incident/result.json/退出码）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
 ├── bin/
 │   ├── ControlMonkey.dex   控件感知引擎（Java 源码经 javac+d8 构建；默认包 ControlMonkey 入口 + controlmonkey/* 模块）
@@ -48,6 +49,7 @@ stability_SecondaryDisplay-Monkey-Test/
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
+├── stp/aimonkey/           STP/aimonkey 自定义 bundle（bundle.json/run.sh/README.md；不依赖 aim.jar/RearWake）
 ├── tests/java/controlmonkey/ 单测（SelfTestCore / HostTests / DeviceSelfTest）
 ├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
 ├── tools/
@@ -586,6 +588,39 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - `IncidentCli`/`IncidentPackager`/`IncidentAnalyzer`/`IncidentReport` 纯 Java 逻辑由 `tools/run_tests.sh host` 覆盖
   platform-first、fallback 降级、expected 过场、去重与 verdict；真实设备采集见 `evidence/p3_m3a_incident_20261230.md`。
 - 原始日志/设备 dump 只留 gitignored `logs/incidents/`，仓库仅保留脱敏证据摘要。
+
+## STP / AIMonkey 包装（P3-M3b）
+
+统一入口：`scripts/monkey_d2_stp.sh`（`stp/aimonkey/run.sh` 等价转发，`stp/aimonkey/bundle.json` 为 STP bundle 元数据）。
+
+```bash
+# 本地/CI dry-run（不访问设备，验证 STP 参数 -> ControlMonkey 命名参数映射）
+./stp/aimonkey/run.sh --dry-run --steps=12 --seed=7 --events=default \
+  --events-mode=concurrent --scenario-ids=debug_notify --report-dir=/tmp/stp-dry-run
+
+# 真机：事件并发模式（run_scenarios + ControlMonkey）
+./scripts/monkey_d2_stp.sh --run-id=stp-001 --out-dir=logs/stp/stp-001 \
+  --steps=200 --seed=7 --decider=heuristic --events=default --events-mode=concurrent --scenario-ids=debug_notify
+
+# 真机：纯引擎（run_control）
+./scripts/monkey_d2_stp.sh --run-id=stp-002 --steps=0 --duration-min=10 --profile=mly_lx2 --events=none
+```
+
+- STP 参数映射（CLI 与 `STP_*` 环境变量）：`--steps/STP_STEPS`、`--duration-min/--runtime-min/STP_DURATION_MIN`
+  （显式时长且未给 steps 时 steps=0 按时间跑）、`--seed/STP_SEED`、`--decider/STP_DECIDER`、`--profile/STP_PROFILE`、
+  `--events=none|default|FILE/STP_EVENTS`（启用事件时默认 `events-mode=concurrent`，可显式 solo）、`--events-mode/STP_EVENTS_MODE`、
+  `--scenario-ids/STP_SCENARIO_IDS`、`--scenario-interval-steps/STP_SCENARIO_INTERVAL`、`--throttle-ms/STP_THROTTLE_MS`、`--gesture-pct`、`--depth`、`--replay`、`--empty-retry`、
+  `--device/STP_DEVICE/ANDROID_SERIAL`、`--out-dir/STP_REPORT_DIR`；`--full-syslogs`/`--no-incident` 控制采集。
+- 行为：自动选择设备（多设备按 profile display id 匹配）→ 子脚本自动推送 `ControlMonkey.dex`/`profile`/`scenarios`（md5 校验）、
+  预授权副屏应用权限、设置不休眠、`--wake-only` 唤醒 → 运行 → 拉取 `artifacts/`（summary/dialogs/transitions/scenario_report/pages）
+  → 调用 `collect_incident_d2.sh` 生成平台优先 `incident/`（incident.json/report.md/raw；子运行器自动采集在包装内关闭以避免重复）。
+- 输出目录：`result.json`、`run.log`、`artifacts/`、`scenario_report.json`（events 模式）、`incident/`；同一 `run.log` 含
+  `[StpWrapper] ...` 与 `STP_RESULT run_id=... status=... verdict=... exit_code=...`。
+- 统一退出码：`0` pass/no_issue/expected_transition；`1` controlmonkey_anomaly/anomaly_candidate 或引擎失败；`2` 参数/配置错误；
+  `3` 设备/adb/incident 采集环境错误；`4` confirmed_platform_defect/confirmed_defect。
+- 参数映射/输出契约与平台接入说明见 `stp/aimonkey/README.md` 与 `stp/aimonkey/bundle.json`；本仓库不含 STP 服务端，
+  dry-run 以 `monkey_d2_stp.sh --dry-run`（及 `tools/run_tests.sh host` 的 `STP_DRYRUN_OK`）为准。
+- Fastbot 工件仍仅本地，不随 bundle/仓库分发；无 `aim.jar`、`RearWake` 依赖；raw/incident 仅留 gitignored `logs/` 或 STP 指定输出目录。
 
 ## 实测结果（2026-12-24）
 
