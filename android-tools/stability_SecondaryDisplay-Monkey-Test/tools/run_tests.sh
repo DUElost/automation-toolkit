@@ -81,8 +81,28 @@ run_host() {
   grep -q -- "--mode=concurrent" "$out/stp_dryrun.txt"
   "$ROOT/stp/aimonkey/run.sh" --dry-run --steps=5 --report-dir="$out/stp_dry_run2" > "$out/stp_dryrun2.txt"
   grep -q "STP_RESULT .*exit_code=0" "$out/stp_dryrun2.txt"
+  STP_SCENARIO_IDS=debug_notify STP_SCENARIO_INTERVAL=7 "$ROOT/scripts/monkey_d2_stp.sh" \
+    --dry-run --events=default --report-dir="$out/stp_dry_run3" > "$out/stp_dryrun3.txt"
+  grep -q "scenario_ids=debug_notify" "$out/stp_dryrun3.txt"
+  grep -q -- "--scenario-ids=debug_notify --replay" "$out/stp_dryrun3.txt" || grep -q -- "--scenario-ids=debug_notify" "$out/stp_dryrun3.txt"
+  grep -q -- "--scenario-interval-steps=7" "$out/stp_dryrun3.txt"
+  STP_DURATION_MIN=0 "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --report-dir="$out/stp_dry_run4" > "$out/stp_dryrun4.txt"
+  grep -q "steps=200 runtime_min=0" "$out/stp_dryrun4.txt"
+  "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --duration-min=5 --report-dir="$out/stp_dry_run5" > "$out/stp_dryrun5.txt"
+  grep -q "steps=0 runtime_min=5" "$out/stp_dryrun5.txt"
+  "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --events=default --events-mode=solo --steps=0 \
+    --report-dir="$out/stp_dry_run6" > "$out/stp_dryrun6.txt"
+  grep -q "events_mode=solo steps=0" "$out/stp_dryrun6.txt"
   if "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --steps=0 >/dev/null 2>&1; then
     echo "STP_DRYRUN_INVALID_ARGS_NOT_REJECTED" >&2
+    exit 1
+  fi
+  if "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --display-id=abc >/dev/null 2>&1; then
+    echo "STP_DRYRUN_INVALID_DISPLAY_NOT_REJECTED" >&2
+    exit 1
+  fi
+  if "$ROOT/scripts/monkey_d2_stp.sh" --dry-run --seed=- >/dev/null 2>&1; then
+    echo "STP_DRYRUN_INVALID_SEED_NOT_REJECTED" >&2
     exit 1
   fi
   echo "STP_DRYRUN_OK"

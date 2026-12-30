@@ -25,6 +25,7 @@
     "events": "--events=none|default|FILE / STP_EVENTS",
     "events_mode": "--events-mode=solo|concurrent / STP_EVENTS_MODE",
     "scenario_ids": "--scenario-ids / STP_SCENARIO_IDS",
+    "scenario_interval_steps": "--scenario-interval-steps / STP_SCENARIO_INTERVAL",
     "throttle_ms": "--throttle-ms / STP_THROTTLE_MS",
     "replay": "--replay / STP_REPLAY",
     "device": "--device / STP_DEVICE / ANDROID_SERIAL"

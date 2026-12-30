@@ -15,6 +15,7 @@
 | `--events=none\|default\|FILE` | `STP_EVENTS` | `none` 走 `run_control_d2.sh`；否则走 `run_scenarios_d2.sh --catalog=...` |
 | `--events-mode=solo\|concurrent` | `STP_EVENTS_MODE` | events 启用时默认 `concurrent`（solo 为固定场景集，忽略步数/时长） |
 | `--scenario-ids=a,b` | `STP_SCENARIO_IDS` | `--scenario-ids=a,b` |
+| `--scenario-interval-steps=N` | `STP_SCENARIO_INTERVAL` | `--scenario-interval-steps=N`（默认 10） |
 | `--throttle-ms=N` | `STP_THROTTLE_MS` | `--throttle-ms=N` |
 | `--gesture-pct=N` / `--depth=N` / `--replay=...` / `--empty-retry=N` | 同名 `STP_*` | 透传对应 ControlMonkey 命名参数 |
 | `--device=SERIAL` | `STP_DEVICE` / `ANDROID_SERIAL` | 设备选择（多设备时默认按 profile display id 匹配） |

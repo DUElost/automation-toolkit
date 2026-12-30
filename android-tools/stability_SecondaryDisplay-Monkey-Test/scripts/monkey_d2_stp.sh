@@ -11,7 +11,7 @@
 #       [--device=SERIAL] [--full-syslogs] [--no-incident]
 # 环境变量默认: STP_STEPS STP_DURATION_MIN STP_SEED STP_DECIDER STP_PROFILE STP_EVENTS
 #              STP_EVENTS_MODE STP_THROTTLE_MS STP_GESTURE_PCT STP_DEPTH STP_REPLAY
-#              STP_EMPTY_RETRY STP_REPORT_DIR STP_DEVICE
+#              STP_EMPTY_RETRY STP_SCENARIO_IDS STP_SCENARIO_INTERVAL STP_REPORT_DIR STP_DEVICE
 # 默认: steps=200; 显式 --duration-min=N 且未指定 steps 时 steps=0（按时间跑）；
 #       events=none；events 启用时 events-mode 默认 concurrent（可显式 solo 固定场景集）
 # 退出码: 0=pass/no_issue/expected_transition; 1=controlmonkey_anomaly/candidate 或引擎失败；
@@ -45,8 +45,8 @@ REPLAY_OPT="${STP_REPLAY:-}"
 EMPTY_RETRY="${STP_EMPTY_RETRY:-2}"
 EVENTS_IN="${STP_EVENTS:-none}"
 EVENTS_MODE_IN="${STP_EVENTS_MODE:-}"
-SCENARIO_IDS=""
-SCENARIO_INTERVAL=10
+SCENARIO_IDS="${STP_SCENARIO_IDS:-}"
+SCENARIO_INTERVAL="${STP_SCENARIO_INTERVAL:-10}"
 DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""
 
 usage() {
@@ -68,7 +68,7 @@ while [ $# -gt 0 ]; do
     --run-id) [ $# -ge 2 ] || die "--run-id 缺少值"; RUN_ID="$2"; shift ;;
     --out-dir=*|--report-dir=*) OUT_DIR="${a#*=}" ;;
     --out-dir|--report-dir) [ $# -ge 2 ] || die "$a 缺少值"; OUT_DIR="$2"; shift ;;
-    --steps=*) STEPS="${a#*=}"; STEPS_SET=1 ;;
+    --steps=*|--monkey-steps=*|--total-steps=*) STEPS="${a#*=}"; STEPS_SET=1 ;;
     --steps|-s|--monkey-steps|--total-steps) [ $# -ge 2 ] || die "$a 缺少值"; STEPS="$2"; STEPS_SET=1; shift ;;
     --duration-min=*|--runtime-min=*|--minutes=*|--monkey-duration=*) RUNTIME_MIN="${a#*=}"; RUNTIME_SET=1 ;;
     --duration-min|--runtime-min|--minutes|--monkey-duration) [ $# -ge 2 ] || die "$a 缺少值"; RUNTIME_MIN="$2"; RUNTIME_SET=1; shift ;;
@@ -76,8 +76,8 @@ while [ $# -gt 0 ]; do
     --seed) [ $# -ge 2 ] || die "--seed 缺少值"; SEED="$2"; shift ;;
     --decider=*|--ai=*) DECIDER="${a#*=}" ;;
     --decider|--ai) [ $# -ge 2 ] || die "$a 缺少值"; DECIDER="$2"; shift ;;
-    --profile=*) PROFILE="${a#*=}" ;;
-    --profile) [ $# -ge 2 ] || die "--profile 缺少值"; PROFILE="$2"; shift ;;
+    --profile=*) PROFILE="${a#*=}"; [ -n "$PROFILE" ] || die "--profile 不能为空" ;;
+    --profile) [ $# -ge 2 ] || die "--profile 缺少值"; PROFILE="$2"; [ -n "$PROFILE" ] || die "--profile 不能为空"; shift ;;
     --events=*|--scenarios=*) EVENTS_IN="${a#*=}" ;;
     --events|--scenarios) [ $# -ge 2 ] || die "$a 缺少值"; EVENTS_IN="$2"; shift ;;
     --events-mode=*) EVENTS_MODE_IN="${a#*=}" ;;
@@ -98,10 +98,10 @@ while [ $# -gt 0 ]; do
     --empty-retry) [ $# -ge 2 ] || die "--empty-retry 缺少值"; EMPTY_RETRY="$2"; shift ;;
     --device=*|--serial=*) DEVICE="${a#*=}" ;;
     --device|--serial|-d) [ $# -ge 2 ] || die "$a 缺少值"; DEVICE="$2"; shift ;;
-    --display-id=*) DISPLAY_ID_CLI="${a#*=}" ;;
-    --display-id) [ $# -ge 2 ] || die "--display-id 缺少值"; DISPLAY_ID_CLI="$2"; shift ;;
-    --camera-pkg=*) CAMERA_PKG_CLI="${a#*=}" ;;
-    --camera-pkg) [ $# -ge 2 ] || die "--camera-pkg 缺少值"; CAMERA_PKG_CLI="$2"; shift ;;
+    --display-id=*) DISPLAY_ID_CLI="${a#*=}"; [ -n "$DISPLAY_ID_CLI" ] || die "--display-id 不能为空" ;;
+    --display-id) [ $# -ge 2 ] || die "--display-id 缺少值"; DISPLAY_ID_CLI="$2"; [ -n "$DISPLAY_ID_CLI" ] || die "--display-id 不能为空"; shift ;;
+    --camera-pkg=*) CAMERA_PKG_CLI="${a#*=}"; [ -n "$CAMERA_PKG_CLI" ] || die "--camera-pkg 不能为空" ;;
+    --camera-pkg) [ $# -ge 2 ] || die "--camera-pkg 缺少值"; CAMERA_PKG_CLI="$2"; [ -n "$CAMERA_PKG_CLI" ] || die "--camera-pkg 不能为空"; shift ;;
     --help|-h) usage; exit 0 ;;
     --*) die "未知参数: $a" ;;
     *) die "不支持位置参数: $a（请使用 --key=value 或 STP_* 环境变量）" ;;
@@ -116,7 +116,15 @@ case "$RUNTIME_MIN" in ''|*[!0-9]*) die "无效 --duration-min=$RUNTIME_MIN" ;; 
 case "$THROTTLE" in ''|*[!0-9]*) die "无效 --throttle-ms=$THROTTLE" ;; esac
 case "$GEST" in ''|*[!0-9]*) die "无效 --gesture-pct=$GEST" ;; esac
 case "$DEPTH" in ''|*[!0-9]*) die "无效 --depth=$DEPTH" ;; esac
-case "$SEED" in ''|*[!0-9-]*) die "无效 --seed=$SEED" ;; esac
+case "$SEED" in
+  ''|-) die "无效 --seed=$SEED" ;;
+  -*) _seed_num="${SEED#-}" ;;
+  *) _seed_num="$SEED" ;;
+esac
+case "$_seed_num" in ''|*[!0-9]*) die "无效 --seed=$SEED" ;; esac
+if [ -n "$DISPLAY_ID_CLI" ]; then
+  case "$DISPLAY_ID_CLI" in *[!0-9]*) die "无效 --display-id=$DISPLAY_ID_CLI（需非负整数）" ;; esac
+fi
 case "$EMPTY_RETRY" in ''|*[!0-9]*) die "无效 --empty-retry=$EMPTY_RETRY" ;; esac
 case "$SCENARIO_INTERVAL" in ''|*[!0-9]*) die "无效 --scenario-interval-steps=$SCENARIO_INTERVAL" ;; esac
 [ "$SCENARIO_INTERVAL" -gt 0 ] || die "--scenario-interval-steps 需 > 0"
@@ -127,11 +135,8 @@ fi
 if [ -n "$SCENARIO_IDS" ]; then
   case "$SCENARIO_IDS" in *[!A-Za-z0-9_,.-]*|*..*) die "无效 --scenario-ids=$SCENARIO_IDS" ;; esac
 fi
-if [ "$RUNTIME_SET" = "1" ] && [ "$STEPS_SET" = "0" ]; then
+if [ "$RUNTIME_SET" = "1" ] && [ "$RUNTIME_MIN" -gt 0 ] && [ "$STEPS_SET" = "0" ]; then
   STEPS=0
-fi
-if [ "$STEPS" -le 0 ] && [ "$RUNTIME_MIN" -le 0 ]; then
-  die "steps<=0 时必须提供 --duration-min>0"
 fi
 EVENTS=none
 EVENTS_REPORT=none
@@ -152,6 +157,11 @@ if [ "$EVENTS" != "none" ]; then
 else
   EVENTS_MODE="none"
   EVENTS_KIND="engine"
+fi
+if [ "$EVENTS" = "none" ] || [ "$EVENTS_MODE" != "solo" ]; then
+  if [ "$STEPS" -le 0 ] && [ "$RUNTIME_MIN" -le 0 ]; then
+    die "steps<=0 时必须提供 --duration-min>0"
+  fi
 fi
 
 # profile 解析（与 run_control/run_scenarios 一致）
@@ -175,6 +185,7 @@ fi
 if [ -z "$OUT_DIR" ]; then
   OUT_DIR="$ROOT/logs/stp/$RUN_ID"
 fi
+case "$OUT_DIR" in "/"|"") die "无效 out-dir: $OUT_DIR" ;; esac
 RUN_LOG="$OUT_DIR/run.log"
 
 # 构造子脚本命令（dry-run 与实跑共用）
@@ -242,6 +253,7 @@ if ! "${ADB[@]}" get-state >/dev/null 2>&1; then
   exit 3
 fi
 mkdir -p "$OUT_DIR" "$ROOT/logs"
+rm -rf "$OUT_DIR/incident" "$OUT_DIR/artifacts" "$OUT_DIR/scenario_report.json" "$OUT_DIR/result.json"
 : > "$RUN_LOG"
 log() { printf '[StpWrapper] %s\n' "$*" | tee -a "$RUN_LOG"; }
 
@@ -292,14 +304,14 @@ if [ "$INCIDENT_ENABLED" = "1" ]; then
 fi
 
 VERDICT="none"
-if [ -f "$OUT_DIR/incident/incident.json" ]; then
+if [ "$INCIDENT_ENABLED" = "1" ] && [ "$INCIDENT_RC" -eq 0 ] && [ -f "$OUT_DIR/incident/incident.json" ]; then
   VERDICT=$(sed -n 's/.*"verdict":"\([^"]*\)".*/\1/p' "$OUT_DIR/incident/incident.json" | head -1)
   [ -n "$VERDICT" ] || VERDICT="none"
 fi
 
 if [ "$RUN_RC" -eq 2 ]; then
   EXIT_CODE=2; STATUS=config_error
-elif [ "$INCIDENT_ENABLED" = "1" ] && [ ! -f "$OUT_DIR/incident/incident.json" ]; then
+elif [ "$INCIDENT_ENABLED" = "1" ] && { [ "$INCIDENT_RC" -ne 0 ] || [ ! -f "$OUT_DIR/incident/incident.json" ]; }; then
   EXIT_CODE=3; STATUS=incident_error
 elif [ "$VERDICT" = "confirmed_platform_defect" ] || [ "$VERDICT" = "confirmed_defect" ]; then
   EXIT_CODE=4; STATUS=defect
@@ -335,8 +347,8 @@ cat > "$OUT_DIR/result.json" <<JSON
   "verdict": "$(jesc "$VERDICT")",
   "run_log": "run.log",
   "artifacts_dir": "artifacts",
-  "incident_dir": "incident",
-  "incident_report": "incident/report.md",
+  "incident_dir": "$( [ "$INCIDENT_ENABLED" = "1" ] && printf 'incident' || printf '' )",
+  "incident_report": "$( [ "$INCIDENT_ENABLED" = "1" ] && printf 'incident/report.md' || printf '' )",
   "out_dir": "$(jesc "$OUT_DIR")"
 }
 JSON

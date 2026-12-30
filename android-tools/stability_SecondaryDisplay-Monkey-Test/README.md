@@ -609,7 +609,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - STP 参数映射（CLI 与 `STP_*` 环境变量）：`--steps/STP_STEPS`、`--duration-min/--runtime-min/STP_DURATION_MIN`
   （显式时长且未给 steps 时 steps=0 按时间跑）、`--seed/STP_SEED`、`--decider/STP_DECIDER`、`--profile/STP_PROFILE`、
   `--events=none|default|FILE/STP_EVENTS`（启用事件时默认 `events-mode=concurrent`，可显式 solo）、`--events-mode/STP_EVENTS_MODE`、
-  `--scenario-ids/STP_SCENARIO_IDS`、`--throttle-ms/STP_THROTTLE_MS`、`--gesture-pct`、`--depth`、`--replay`、`--empty-retry`、
+  `--scenario-ids/STP_SCENARIO_IDS`、`--scenario-interval-steps/STP_SCENARIO_INTERVAL`、`--throttle-ms/STP_THROTTLE_MS`、`--gesture-pct`、`--depth`、`--replay`、`--empty-retry`、
   `--device/STP_DEVICE/ANDROID_SERIAL`、`--out-dir/STP_REPORT_DIR`；`--full-syslogs`/`--no-incident` 控制采集。
 - 行为：自动选择设备（多设备按 profile display id 匹配）→ 子脚本自动推送 `ControlMonkey.dex`/`profile`/`scenarios`（md5 校验）、
   预授权副屏应用权限、设置不休眠、`--wake-only` 唤醒 → 运行 → 拉取 `artifacts/`（summary/dialogs/transitions/scenario_report/pages）

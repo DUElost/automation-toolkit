@@ -83,6 +83,24 @@
 - 本仓库/模块无 STP 服务端 dry-run 入口，未调用外部 STP 服务；以 `monkey_d2_stp.sh --dry-run` 与 `stp/aimonkey/run.sh` 本地验证并记录
   接入限制（STP 平台侧可直接调用 `stp/aimonkey/run.sh` 并读取 `result.json`/`incident/incident.json`）。
 
+## PR #70 第 1 轮复核修复
+
+- **P1-1 环境变量读取**：`SCENARIO_IDS="${STP_SCENARIO_IDS:-}"`、`SCENARIO_INTERVAL="${STP_SCENARIO_INTERVAL:-10}"`；help/README/bundle/证据同步补齐；
+  host dry-run 断言 `STP_SCENARIO_IDS=debug_notify` 透传 `--scenario-ids=debug_notify` 与 `--scenario-interval-steps=7`。
+- **P1-2 时长 0 与 solo 校验**：仅在 `RUNTIME_SET=1 && RUNTIME_MIN>0 && STEPS_SET=0` 时置 `steps=0`，`STP_DURATION_MIN=0` 保留默认
+  `steps=200`；`events-mode=solo` 跳过 `steps<=0 && runtime_min<=0` 拦截；host 断言 `STP_DURATION_MIN=0`→`steps=200 runtime_min=0`、
+  `--duration-min=5`→`steps=0 runtime_min=5`、solo+`--steps=0` 正常 dry-run。
+- **P1-3 out-dir 复用与陈旧 verdict**：非 dry-run 启动前清理 `out/incident`、`out/artifacts`、`out/scenario_report.json`、`out/result.json`；
+  校验 `OUT_DIR` 非空/非 `/`；`VERDICT` 仅在 `INCIDENT_RC=0` 且新 `incident.json` 存在时读取，`INCIDENT_RC!=0` 或无报告直接
+  `exit_code=3/status=incident_error`。真机复用 `logs/stp/stp-smoke-scenario` 目录复测：旧产物清理、新 `run_id=stp-reuse-test`、
+  `status=pass exit_code=0 verdict=no_issue`。
+- **P2**：
+  - `--display-id` 非空且非负整数校验、`--camera-pkg`/`--profile` 空值拒绝、`--seed` 严格整数校验（拒绝 `-`/`1-2`）；
+  - 支持 `--monkey-steps=N`/`--total-steps=N`；
+  - `--no-incident` 时 `result.json` 的 `incident_dir`/`incident_report` 置空；
+  - `run_scenarios_d2.sh` 注释 `--runtime-min=MIN` 修正；
+  - `tools/run_tests.sh host` 增加上述 dry-run 断言（`STP_DRYRUN_OK`）。
+
 ## 边界与后续
 
 - STP 实际服务端参数命名/上传协议以 `stp/aimonkey/bundle.json` 和 `stp/aimonkey/README.md` 约定为参数/环境变量入口；若平台已有固定字段，

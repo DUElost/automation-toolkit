@@ -8,7 +8,7 @@
 #       [--display-id=N] [--camera-pkg=PKG] [--report=HOST_PATH]
 #       [--mode=solo|concurrent] [--steps=N] [--throttle-ms=MS] [--seed=N]
 #       [--decider=heuristic|fastbot] [--scenario-interval-steps=N]
-#       [--runtime-min=SEC] [--gesture-pct=N] [--depth=N] [--replay=off|legacy|auto] [--empty-retry=N]
+#       [--runtime-min=MIN] [--gesture-pct=N] [--depth=N] [--replay=off|legacy|auto] [--empty-retry=N]
 # 默认: catalog=scenarios/mly_lx2.json profile=mly_lx2 mode=solo report=logs/scenario_report.json
 #       concurrent 默认 steps=85 throttle=500 seed=0 decider=heuristic interval=10（覆盖全部 8 场景）
 # 说明:
