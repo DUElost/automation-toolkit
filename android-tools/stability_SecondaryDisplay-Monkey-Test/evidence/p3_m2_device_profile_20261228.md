@@ -89,6 +89,9 @@
   改用该函数（host 单测覆盖相等/反向/正常区间）；所有 `Display id` grep 改为数字边界正则 `Display id N([^0-9]|$)`；`run_tests.sh run_device` 透传
   `PROFILE_DISPLAY_ID` 给 `DeviceSelfTest`；`run_control_d2.sh` 拒绝空 `--display-id=`/`--camera-pkg=` 与非数字 display id（实测 rc=2）；
   文档修正绝对路径、README `%%` 笔误、profile 键数（15）与手势范围（y 50..199 / x 50..244），项目索引语言列更新为 `Java / Bash / smali`。
+- **第 2 轮 P2（仅测试代码）**：`DeviceSelfTest` 用局部 `targetDisplayId` 保存透传 display id，并在最后一次 `SelfTestCore.reset()` 之后恢复，
+  避免 reset 将其重置为默认 2；`PROFILE_DISPLAY_ID=0 ./tools/run_tests.sh device` 实测 `SIZE=720x1600` 且 324 checks 通过，证明透传生效；
+  `ControlMonkey.dex` 无需重编（仍为 `57,264 B` / `9948bfe9…`）。
 
 ## 边界与后续
 

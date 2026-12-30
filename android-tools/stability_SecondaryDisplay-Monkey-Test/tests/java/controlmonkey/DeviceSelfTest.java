@@ -43,9 +43,15 @@ public final class DeviceSelfTest {
             runHardResetE2E();
             return;
         }
+        int targetDisplayId = sProfile.displayId;
         if (args != null && args.length > 0) {
             try {
-                sProfile.displayId = Integer.parseInt(args[0]);
+                int parsed = Integer.parseInt(args[0]);
+                if (parsed < 0) {
+                    SelfTestCore.check(false, "invalid display id: " + args[0]);
+                } else {
+                    targetDisplayId = parsed;
+                }
             } catch (NumberFormatException e) {
                 SelfTestCore.check(false, "invalid display id: " + args[0]);
             }
@@ -120,6 +126,7 @@ public final class DeviceSelfTest {
             SelfTestCore.check(!Replay.tryReplay(new ArrayList<NodeInfo>()), "replay per-page limit");
         }
 
+        sProfile.displayId = targetDisplayId;
         boolean displayOn = Platform.isDisplayOn(sProfile.displayId);
         int[] size = Platform.detectDisplaySize(sProfile.displayId);
         System.out.println("DEVICE_DISPLAY_ON=" + displayOn + " SIZE=" + (size == null ? "null" : (size[0] + "x" + size[1])));
