@@ -34,6 +34,12 @@ final class Util {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
+    /** Positive span for Random.nextInt; guards tiny/equal bounds (e.g. 1px display). */
+    static int positiveSpan(int lo, int hi) {
+        int span = hi - lo;
+        return span > 0 ? span : 1;
+    }
+
     static int clampInt(int v, int lo, int hi) {
         if (v < lo) {
             return lo;

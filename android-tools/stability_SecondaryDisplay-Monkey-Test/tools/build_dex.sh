@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 重新组装设备端 dex（ControlMonkey 由 Java 源码经 javac + d8 构建；RearWake / A11yProbe2 仍用 smali）
-# 用法: tools/build_dex.sh [all|control|wake|probe]
+# 重新组装设备端 dex（ControlMonkey 由 Java 源码经 javac + d8 构建；A11yProbe2 探针仍用 smali）
+# 用法: tools/build_dex.sh [all|control|probe]
 #
 # 环境变量可覆盖工具路径: JAVAC / D8 / ANDROID_JAR / ANDROID_HOME
 # 说明: bin/monkey_d2.dex 是对设备 /system/framework/monkey.jar 的补丁产物，
@@ -33,10 +33,6 @@ build_control() {
 
 if [ "$what" = "all" ] || [ "$what" = "control" ]; then
   build_control
-fi
-if [ "$what" = "all" ] || [ "$what" = "wake" ]; then
-  smali a -o bin/RearWake.dex src/RearWake.smali
-  echo "built bin/RearWake.dex"
 fi
 if [ "$what" = "all" ] || [ "$what" = "probe" ]; then
   smali a -o bin/A11yProbe2.dex src/A11yProbe2.smali

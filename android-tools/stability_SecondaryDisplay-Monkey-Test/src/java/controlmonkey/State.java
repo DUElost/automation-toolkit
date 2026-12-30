@@ -11,6 +11,7 @@ import java.util.Random;
  */
 final class State {
     static UiAutomationHandle sUi = null;
+    static DeviceProfile sProfile = new DeviceProfile();
 
     static long sThrottleMs;
     static long sRuntimeMs;

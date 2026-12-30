@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.util.SparseArray;
 import android.view.Display;
 import android.view.InputEvent;
@@ -75,17 +76,39 @@ final class Platform {
         }
     }
 
-    static boolean isDisplay2On() {
+    static boolean isDisplayOn(int displayId) {
         try {
             ensureDisplayManager();
             Display display;
             synchronized (sLock) {
-                display = (Display) sGetRealDisplay.invoke(sDisplayManager, Integer.valueOf(2));
+                display = (Display) sGetRealDisplay.invoke(sDisplayManager, Integer.valueOf(displayId));
             }
             return display != null && display.getState() == 2;
         } catch (Exception e) {
             throw asRuntime(e);
         }
+    }
+
+    /** Returns logical real display size (rotation applied), or null if unavailable. */
+    static int[] detectDisplaySize(int displayId) {
+        try {
+            ensureDisplayManager();
+            Display display;
+            synchronized (sLock) {
+                display = (Display) sGetRealDisplay.invoke(sDisplayManager, Integer.valueOf(displayId));
+            }
+            if (display == null) {
+                return null;
+            }
+            DisplayMetrics dm = new DisplayMetrics();
+            display.getRealMetrics(dm);
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                return new int[]{dm.widthPixels, dm.heightPixels};
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        return null;
     }
 
     private static void ensureDisplayManager() throws Exception {
@@ -151,7 +174,8 @@ final class Platform {
                         Integer.valueOf(0), Integer.valueOf(0),
                         Float.valueOf(1.0f), Float.valueOf(1.0f),
                         Integer.valueOf(0), Integer.valueOf(0),
-                        Integer.valueOf(0x1002), Integer.valueOf(2), Integer.valueOf(0));
+                        Integer.valueOf(0x1002), Integer.valueOf(State.sProfile.displayId),
+                        Integer.valueOf(0));
             }
             return (MotionEvent) ev;
         } catch (Exception e) {

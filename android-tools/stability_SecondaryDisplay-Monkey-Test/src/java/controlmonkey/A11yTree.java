@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Rect;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.SparseArray;
 import android.view.KeyEvent;
@@ -27,7 +28,7 @@ final class A11yTree {
 
     static AccessibilityNodeInfo getRoot2() {
         SparseArray<?> all = Platform.getWindowsOnAllDisplays();
-        List<?> windows = all == null ? null : (List<?>) all.get(2);
+        List<?> windows = all == null ? null : (List<?>) all.get(sProfile.displayId);
         int winCount = 0;
         AccessibilityNodeInfo firstRoot = null;
         boolean firstFocused = false;
@@ -185,8 +186,8 @@ final class A11yTree {
         return false;
     }
 
-    static boolean isDisplay2On() {
-        return Platform.isDisplay2On();
+    static boolean isDisplayOn() {
+        return Platform.isDisplayOn(sProfile.displayId);
     }
 
     static AccessibilityNodeInfo waitRoot2() {
@@ -203,26 +204,30 @@ final class A11yTree {
 
     static void tryWake() {
         Context ctx = Platform.getSystemContext();
-        KeyEvent keyEvent = new KeyEvent(0, 49);
-        Intent intent = new Intent("com.android.externaldisplay.action.REAR_GESTURE_KEY");
+        KeyEvent keyEvent = new KeyEvent(0, sProfile.wakeKeyCode);
+        Intent intent = new Intent(sProfile.wakeAction);
         intent.putExtra("android.intent.extra.KEY_EVENT", keyEvent);
-        intent.addFlags(0x11000000);
-        intent.setComponent(new ComponentName("com.android.externaldisplay",
-                "com.android.externaldisplay.secondary.RearGestureKeyReceiver"));
+        intent.addFlags(sProfile.wakeFlags);
+        intent.setComponent(new ComponentName(sProfile.wakeComponentPkg, sProfile.wakeComponentClass));
         ctx.sendBroadcast(intent);
         NodeOps.clearPending();
     }
 
+    static void wakeOnly() {
+        Looper.prepareMainLooper();
+        tryWake();
+    }
+
     static void hardReset() {
         try {
-            Runtime.getRuntime().exec(new String[]{
-                    "sh", "-c",
-                    "(am force-stop com.myos.camera; input -d 2 motionevent CANCEL 150 120) >/dev/null 2>&1"
-            }).waitFor();
+            String cmd = "(am force-stop " + sProfile.cameraPkg
+                    + "; input -d " + sProfile.displayId + " motionevent CANCEL "
+                    + sProfile.cancelX + " " + sProfile.cancelY + ") >/dev/null 2>&1";
+            Runtime.getRuntime().exec(new String[]{"sh", "-c", cmd}).waitFor();
         } catch (Exception e) {
             p("[ControlMonkey] hardReset failed: " + e);
         }
-        if (!isDisplay2On()) {
+        if (!isDisplayOn()) {
             tryWake();
         }
         SystemClock.sleep(800L);

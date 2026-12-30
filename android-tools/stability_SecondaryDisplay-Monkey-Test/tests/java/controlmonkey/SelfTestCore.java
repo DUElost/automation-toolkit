@@ -130,6 +130,7 @@ final class SelfTestCore {
         sReplayMode = 1;
         sEmptyRetryLimit = 0;
         sRandom = new Random(12345L);
+        sProfile = new DeviceProfile();
     }
 
     static void run() {
@@ -143,6 +144,7 @@ final class SelfTestCore {
         testArtifacts();
         testEmptyAndReplayPolicy();
         testSwipe();
+        testDeviceProfile();
     }
 
     private static void testUtil() {
@@ -600,6 +602,10 @@ final class SelfTestCore {
         eqi(1, c.replayMode, "default replay legacy");
         check(!c.replayLoad, "default replayLoad");
         eqi(2, c.emptyRetry, "default emptyRetry");
+        eq(DeviceProfile.DEFAULT_PROFILE, c.profile, "default profile");
+        eqi(-1, c.displayId, "default displayId override");
+        check(c.cameraPkg == null, "default cameraPkg override");
+        check(!c.wakeOnly, "default wakeOnly");
 
         String[] pos = {"60", "300", "15", "20261228", "2", "8", "fastbot", "3", "1", "50", "10", "20", "0", "1"};
         Config p = Config.parse(pos);
@@ -648,6 +654,15 @@ final class SelfTestCore {
         Config mix = Config.parse(new String[]{"10", "--steps=20", "--depth", "7"});
         eqi(20, mix.steps, "named overrides positional");
         eqi(7, mix.depth, "named space value");
+
+        Config dp = Config.parse(new String[]{"--profile=profiles/custom.properties",
+                "--display-id=7", "--camera-pkg=com.example.cam", "--wake-only"});
+        eq("profiles/custom.properties", dp.profile, "named profile");
+        eqi(7, dp.displayId, "named display id");
+        eq("com.example.cam", dp.cameraPkg, "named camera pkg");
+        check(dp.wakeOnly, "named wake-only");
+        check(Config.parse(new String[]{"--wake-only"}).wakeOnly, "bare wake-only flag");
+        check(!Config.parse(new String[]{"--wake-only=0"}).wakeOnly, "wake-only false");
         try {
             Config.parse(new String[]{"--nope=1"});
             check(false, "unknown named option must fail");
@@ -681,6 +696,12 @@ final class SelfTestCore {
         try {
             Config.parse(new String[]{"--steps", "--depth=7"});
             check(false, "space-separated value starting with -- must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            Config.parse(new String[]{"--display-id=-1"});
+            check(false, "negative display-id must fail");
         } catch (IllegalArgumentException ok) {
             passed++;
         }
@@ -849,5 +870,92 @@ final class SelfTestCore {
         sink.failAction = Swipe.ACTION_UP;
         check(!Swipe.run(sink, 10, 20, 20, 20, 1, 100), "swipe up failure");
         eq("0@10,20;1@20,20;3@20,20;", sink.log.toString(), "swipe up failure cancel");
+    }
+
+    private static void testDeviceProfile() {
+        reset();
+        eqi(1, positiveSpan(10, 10), "positiveSpan equal");
+        eqi(1, positiveSpan(20, 10), "positiveSpan reversed");
+        eqi(150, positiveSpan(50, 200), "positiveSpan normal");
+        DeviceProfile p = DeviceProfile.load(null);
+        eq(DeviceProfile.DEFAULT_PROFILE, p.profileName, "profile default name");
+        eqi(2, p.displayId, "profile default display id");
+        eqi(296, p.width, "profile default width");
+        eqi(240, p.height, "profile default height");
+        eq("com.myos.camera", p.cameraPkg, "profile camera pkg");
+        eq("com.android.externaldisplay", p.shellPkg, "profile shell pkg");
+        eq("com.android.externaldisplay.action.REAR_GESTURE_KEY", p.wakeAction, "profile wake action");
+        eq("com.android.externaldisplay", p.wakeComponentPkg, "profile wake pkg");
+        eq("com.android.externaldisplay.secondary.RearGestureKeyReceiver", p.wakeComponentClass, "profile wake class");
+        eqi(49, p.wakeKeyCode, "profile wake key");
+        eqi(0x11000000, p.wakeFlags, "profile wake flags");
+        eq("rear_display_sleep_timeout_sec", p.sleepTimeoutSetting, "profile sleep setting");
+        eq("externaldisplay_d2", p.fastbotModel, "profile fastbot model");
+        eq("d2_", p.fastbotPagePrefix, "profile fastbot prefix");
+        eqi(150, p.cancelX, "profile cancel x");
+        eqi(120, p.cancelY, "profile cancel y");
+        DeviceProfile same = DeviceProfile.load("mly_lx2");
+        eqi(2, same.displayId, "builtin profile load");
+
+        String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
+        File f = new File(tmpDir, "controlmonkey_profile_selftest.properties");
+        try {
+            Artifacts.writeText(f.getAbsolutePath(),
+                    "display.id=3\ndisplay.width=320\ndisplay.height=200\n"
+                    + "camera.pkg=com.test.cam\nshell.pkg=com.test.shell\n"
+                    + "wake.action=com.test.WAKE\nwake.component.pkg=com.test\n"
+                    + "wake.component.class=com.test.Recv\nwake.keycode=50\n"
+                    + "wake.flags=0x11000001\nsleep.timeout.setting=test_timeout\n"
+                    + "fastbot.model=test_model\nfastbot.page.prefix=t_\n"
+                    + "cancel.x=10\ncancel.y=20\n");
+            DeviceProfile custom = DeviceProfile.load(f.getAbsolutePath());
+            eqi(3, custom.displayId, "custom display id");
+            eqi(320, custom.width, "custom width");
+            eqi(200, custom.height, "custom height");
+            eq("com.test.cam", custom.cameraPkg, "custom camera pkg");
+            eq("com.test.shell", custom.shellPkg, "custom shell pkg");
+            eq("com.test.WAKE", custom.wakeAction, "custom wake action");
+            eq("com.test", custom.wakeComponentPkg, "custom wake pkg");
+            eq("com.test.Recv", custom.wakeComponentClass, "custom wake class");
+            eqi(50, custom.wakeKeyCode, "custom wake key");
+            eqi(0x11000001, custom.wakeFlags, "custom wake flags");
+            eq("test_timeout", custom.sleepTimeoutSetting, "custom sleep setting");
+            eq("test_model", custom.fastbotModel, "custom fastbot model");
+            eq("t_", custom.fastbotPagePrefix, "custom fastbot prefix");
+            eqi(10, custom.cancelX, "custom cancel x");
+            eqi(20, custom.cancelY, "custom cancel y");
+            custom.applyOverrides(5, "com.override.cam");
+            eqi(5, custom.displayId, "override display id");
+            eq("com.override.cam", custom.cameraPkg, "override camera pkg");
+            Artifacts.writeText(f.getAbsolutePath(), "wake.action=\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "empty wake.action must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
+            Artifacts.writeText(f.getAbsolutePath(), "cancel.x=-1\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "negative cancel.x must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
+            Artifacts.writeText(f.getAbsolutePath(), "cancel.y=-5\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "negative cancel.y must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
+        } finally {
+            f.delete();
+        }
+        try {
+            DeviceProfile.load(f.getAbsolutePath());
+            check(false, "missing profile must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
     }
 }

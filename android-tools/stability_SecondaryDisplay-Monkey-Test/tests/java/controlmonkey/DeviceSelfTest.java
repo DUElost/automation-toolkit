@@ -30,8 +30,31 @@ public final class DeviceSelfTest {
 
     public static void main(String[] args) {
         if (args != null && args.length > 0 && "hardreset".equals(args[0])) {
+            if (args.length > 1) {
+                try {
+                    sProfile.displayId = Integer.parseInt(args[1]);
+                } catch (NumberFormatException e) {
+                    SelfTestCore.check(false, "invalid hardreset display id: " + args[1]);
+                }
+            }
+            if (args.length > 2 && args[2].length() > 0) {
+                sProfile.cameraPkg = args[2];
+            }
             runHardResetE2E();
             return;
+        }
+        int targetDisplayId = sProfile.displayId;
+        if (args != null && args.length > 0) {
+            try {
+                int parsed = Integer.parseInt(args[0]);
+                if (parsed < 0) {
+                    SelfTestCore.check(false, "invalid display id: " + args[0]);
+                } else {
+                    targetDisplayId = parsed;
+                }
+            } catch (NumberFormatException e) {
+                SelfTestCore.check(false, "invalid display id: " + args[0]);
+            }
         }
         SelfTestCore.run();
         System.out.println("SELF_TEST_CORE_OK checks=" + SelfTestCore.passed);
@@ -103,8 +126,10 @@ public final class DeviceSelfTest {
             SelfTestCore.check(!Replay.tryReplay(new ArrayList<NodeInfo>()), "replay per-page limit");
         }
 
-        boolean displayOn = Platform.isDisplay2On();
-        System.out.println("DEVICE_DISPLAY2_ON=" + displayOn);
+        sProfile.displayId = targetDisplayId;
+        boolean displayOn = Platform.isDisplayOn(sProfile.displayId);
+        int[] size = Platform.detectDisplaySize(sProfile.displayId);
+        System.out.println("DEVICE_DISPLAY_ON=" + displayOn + " SIZE=" + (size == null ? "null" : (size[0] + "x" + size[1])));
 
         A11yTree.connect();
         AccessibilityNodeInfo root = A11yTree.getRoot2();
@@ -122,7 +147,7 @@ public final class DeviceSelfTest {
 
     private static String pidOfCamera() {
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", "pidof com.myos.camera"});
+            Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", "pidof " + sProfile.cameraPkg});
             BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line = reader.readLine();
             reader.close();
@@ -148,7 +173,7 @@ public final class DeviceSelfTest {
                     "hardReset clears pending");
             String cameraAfter = pidOfCamera();
             SelfTestCore.check(cameraAfter.length() == 0, "hardReset stops camera process");
-            SelfTestCore.check(Platform.isDisplay2On(), "display2 on after hardReset");
+            SelfTestCore.check(Platform.isDisplayOn(sProfile.displayId), "display on after hardReset");
             AccessibilityNodeInfo afterRoot = null;
             for (int i = 0; i < 10 && afterRoot == null; i++) {
                 SystemClock.sleep(200L);
@@ -156,7 +181,7 @@ public final class DeviceSelfTest {
             }
             SelfTestCore.check(afterRoot != null, "display2 root restored after hardReset");
             String pkgAfter = afterRoot == null ? "" : Util.cs(afterRoot.getPackageName());
-            SelfTestCore.check(!pkgAfter.contains("com.myos.camera"), "hardReset leaves camera UI");
+            SelfTestCore.check(!pkgAfter.contains(sProfile.cameraPkg), "hardReset leaves camera UI");
             sPendingSrc = "sentinel2";
             sPendingKind = "TAP";
             sPendingTarget = "sentinel2";
@@ -165,7 +190,7 @@ public final class DeviceSelfTest {
                     "tryWake clears pending");
             System.out.println("HARD_RESET_E2E camera_before=" + cameraBefore + " camera_after=" + cameraAfter
                     + " pkg_before=" + pkgBefore + " pkg_after=" + pkgAfter
-                    + " display2_on=" + Platform.isDisplay2On());
+                    + " display_on=" + Platform.isDisplayOn(sProfile.displayId));
             System.out.println("HARD_RESET_E2E_OK checks=" + SelfTestCore.passed);
         } catch (Throwable t) {
             System.out.println("HARD_RESET_E2E_FAIL " + t);

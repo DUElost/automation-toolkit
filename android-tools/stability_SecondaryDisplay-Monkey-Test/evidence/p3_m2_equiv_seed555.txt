@@ -1,0 +1,45 @@
+[ControlMonkey] start: args=[steps throttleMs gesturePct seed runtimeMin depth decider clickVisit clickTried scrollGatePct satSteps pageBudget replay replayLoad]
+[ControlMonkey] PAGE page=1 mode=0 steps=1 untried=2 stale=0
+step=0 action=TAP_NODE ok=1 nodes=9 unique=1 target=android.view.View||Battery 100 percent|Rect(228, 12 - 256, 28) mode=0
+step=1 action=TAP_NODE ok=1 nodes=9 unique=1 target=android.view.View||Battery 100 percent|Rect(228, 12 - 256, 28) mode=0
+step=2 action=TAP_NODE ok=1 nodes=9 unique=2 target=android.widget.ImageView||Corgi pet live wallpaper|Rect(0, 0 - 296, 240) mode=0
+step=3 action=GESTURE ok=1 nodes=9 unique=2 target=- mode=0
+[ControlMonkey] PAGE page=2 mode=0 steps=1 untried=4 stale=0
+step=4 action=GESTURE ok=1 nodes=12 unique=2 target=- mode=0
+step=5 action=LONG_NODE ok=1 nodes=12 unique=3 target=android.widget.ImageButton||Take photo|Rect(236, 160 - 280, 204) mode=0
+step=6 action=TAP_NODE ok=1 nodes=12 unique=4 target=android.widget.ImageButton||Beauty mode|Rect(236, 96 - 280, 140) mode=0
+step=7 action=TAP_NODE ok=1 nodes=12 unique=4 target=android.widget.ImageButton||Take photo|Rect(236, 160 - 280, 204) mode=0
+step=8 action=TAP_NODE ok=1 nodes=12 unique=4 target=android.widget.ImageButton||Beauty mode|Rect(236, 96 - 280, 140) mode=0
+step=9 action=TAP_NODE ok=1 nodes=12 unique=4 target=android.widget.ImageButton||Take photo|Rect(236, 160 - 280, 204) mode=0
+step=10 action=GESTURE ok=1 nodes=12 unique=4 target=- mode=0
+step=11 action=ESCAPE_LONG ok=1 nodes=12 unique=5 target=android.widget.ImageButton||Session photos|Rect(238, 36 - 278, 76) mode=0
+step=12 action=ESCAPE_LONG ok=1 nodes=12 unique=6 target=android.widget.ImageView||Flash is on|Rect(20, 20 - 73, 73) mode=0
+[ControlMonkey] PAGE page=3 mode=0 steps=1 untried=3 stale=0
+step=13 action=TAP_NODE ok=1 nodes=7 unique=7 target=android.widget.FrameLayout|||Rect(0, 0 - 296, 240) mode=0
+[ControlMonkey] PAGE page=4 mode=0 steps=1 untried=7 stale=0
+step=14 action=LONG_NODE ok=1 nodes=12 unique=8 target=android.widget.TextView|Cancel||Rect(64, 143 - 232, 183) mode=0
+[ControlMonkey] PAGE page=3 mode=0 steps=1 untried=2 stale=0
+step=15 action=TAP_NODE ok=1 nodes=7 unique=9 target=android.widget.ImageButton||Delete photo|Rect(244, 188 - 280, 224) mode=0
+[ControlMonkey] PAGE page=4 mode=0 steps=1 untried=6 stale=0
+step=16 action=TAP_NODE ok=1 nodes=12 unique=9 target=android.widget.ImageButton||Delete photo|Rect(244, 188 - 280, 224) mode=0
+step=17 action=GESTURE ok=1 nodes=12 unique=9 target=- mode=0
+step=18 action=DLG_FORCE_DISMISS ok=1 nodes=12 unique=9 target=android.widget.TextView|Cancel||Rect(64, 143 - 232, 183) mode=0
+[ControlMonkey] PAGE page=3 mode=0 steps=1 untried=1 stale=0
+step=19 action=TAP_NODE ok=1 nodes=7 unique=10 target=android.widget.ImageView||Session photo preview|Rect(0, 0 - 296, 240) mode=0
+[ControlMonkey] EMPTY_STATS off=0 noWin=0 noRoot=0 retries=0 recovered=0 rawEmpty=0 finalEmpty=0 total=20 rawPct=0.00 finalPct=0.00
+SUMMARY steps=20 ok=20 fail=0 empty=0 uniqueNodes=10 pages=4 rewakes=0 hardResets=0
+PAGES n=4
+  page#1: android.widget.ImageView||Corgi pet live wallpaper|nodes=9
+  page#2: android.widget.ImageView||Flash is on|nodes=12
+  page#3: android.widget.FrameLayout|||nodes=7
+  page#4: android.widget.FrameLayout|||nodes=12
+  elem: android.widget.ImageButton##Beauty mode#com.myos.camera:id/sub_screen_beauty_frosted x2
+  elem: android.widget.ImageView##Corgi pet live wallpaper#com.android.externaldisplay:id/pet_wallpaper x1
+  elem: android.widget.TextView#Cancel##com.myos.camera:id/sub_screen_delete_cancel x2
+  elem: android.widget.ImageView##Session photo preview#com.myos.camera:id/sub_screen_review_image x1
+  elem: android.widget.ImageView##Flash is on#com.myos.camera:id/sub_screen_flash_tip x1
+  elem: android.widget.ImageButton##Take photo#com.myos.camera:id/sub_screen_shutter x3
+  elem: android.widget.ImageButton##Delete photo#com.myos.camera:id/sub_screen_delete x2
+  elem: android.widget.ImageButton##Session photos#com.myos.camera:id/sub_screen_thumbnail x1
+  elem: android.view.View##Battery 100 percent# x2
+  elem: android.widget.FrameLayout###com.myos.camera:id/sub_screen_review_layer x1
