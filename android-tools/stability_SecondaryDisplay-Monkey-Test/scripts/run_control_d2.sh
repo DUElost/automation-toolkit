@@ -14,6 +14,7 @@
 #   --replay: off|legacy|auto（默认 legacy；auto: heuristic 保留现触发 + 动态 10% 比例预算，
 #             fastbot 仅 mode==2 触发 + 5% 预算；兼容位置参数 0/1/非 0）
 #   --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；>0 启用 waitRoot2 并同时汇报 raw/final 空窗口率）
+#   --scenarios / --scenario-ids / --scenario-interval-steps: 模式 B 并发场景注入（本地 JSON 自动推送设备端）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -47,6 +48,7 @@ DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCE
 DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""; PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
 REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
+SCENARIOS_LOCAL_SRC=""; SCENARIOS_ARG=""; SCENARIO_IDS=""; SCENARIO_INTERVAL=20
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
 _pos=0
 for a in "$@"; do
@@ -93,6 +95,21 @@ for a in "$@"; do
       esac
       ;;
     --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
+    --scenarios=*)
+      SCENARIOS_LOCAL_SRC="${a#*=}"
+      [ -n "$SCENARIOS_LOCAL_SRC" ] || { echo "--scenarios 不能为空" >&2; exit 2; }
+      [ -f "$SCENARIOS_LOCAL_SRC" ] || { echo "scenarios 文件不存在: $SCENARIOS_LOCAL_SRC" >&2; exit 2; }
+      SCENARIOS_ARG="/data/local/tmp/ControlMonkey-scenarios.json"
+      ;;
+    --scenario-ids=*)
+      SCENARIO_IDS="${a#*=}"
+      [ -n "$SCENARIO_IDS" ] || { echo "--scenario-ids 不能为空" >&2; exit 2; }
+      ;;
+    --scenario-interval-steps=*)
+      SCENARIO_INTERVAL="${a#*=}"
+      case "$SCENARIO_INTERVAL" in ''|*[!0-9]*) echo "无效 --scenario-interval-steps=$SCENARIO_INTERVAL" >&2; exit 2 ;; esac
+      [ "$SCENARIO_INTERVAL" -gt 0 ] || { echo "--scenario-interval-steps 需 > 0" >&2; exit 2; }
+      ;;
     --profile=*) PROFILE="${a#*=}" ;;
     --display-id=*)
       DISPLAY_ID_CLI="${a#*=}"
@@ -188,6 +205,16 @@ done
 if [ -n "$PROFILE_LOCAL_SRC" ]; then
   "${ADB[@]}" push "$PROFILE_LOCAL_SRC" "$PROFILE_ARG" >/dev/null
 fi
+if [ -n "$SCENARIOS_LOCAL_SRC" ]; then
+  "${ADB[@]}" push "$SCENARIOS_LOCAL_SRC" "$SCENARIOS_ARG" >/dev/null
+fi
+SCENARIO_OPTS=""
+if [ -n "$SCENARIOS_LOCAL_SRC" ]; then
+  SCENARIO_OPTS=" --scenarios=$SCENARIOS_ARG --scenario-interval-steps=$SCENARIO_INTERVAL"
+  if [ -n "$SCENARIO_IDS" ]; then
+    SCENARIO_OPTS="$SCENARIO_OPTS --scenario-ids=$SCENARIO_IDS"
+  fi
+fi
 
 # 预授权副屏相关应用的可运行时权限（避免权限弹窗阻塞遍历；不支持/已固定权限的项忽略）
 "${ADB[@]}" shell "for pkg in $CAMERA_PKG $SHELL_PKG; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant \$pkg \$perm 2>/dev/null; done; done; true" >/dev/null 2>&1 || true
@@ -247,9 +274,9 @@ else
   "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 fi
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY$SCENARIO_OPTS ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY$SCENARIO_OPTS"
 rc=$?
 set -e
 

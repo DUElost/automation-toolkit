@@ -30,6 +30,10 @@ final class Config {
     int displayId = -1;
     String cameraPkg = null;
     boolean wakeOnly = false;
+    String scenarios = "";
+    String scenarioIds = "";
+    int scenarioIntervalSteps = 20;
+    String scenarioReport = "";
 
     static Config parse(String[] args) {
         Config cfg = new Config();
@@ -210,6 +214,30 @@ final class Config {
             } else {
                 throw new IllegalArgumentException("invalid --wake-only value: " + value);
             }
+        } else if (key.equals("scenarios")) {
+            String v = value.trim();
+            if (v.length() == 0) {
+                throw new IllegalArgumentException("--scenarios must not be empty");
+            }
+            scenarios = v;
+        } else if (key.equals("scenario-ids")) {
+            String v = value.trim();
+            if (v.length() == 0) {
+                throw new IllegalArgumentException("--scenario-ids must not be empty");
+            }
+            scenarioIds = v;
+        } else if (key.equals("scenario-interval-steps")) {
+            int n = Integer.parseInt(value);
+            if (n <= 0) {
+                throw new IllegalArgumentException("invalid --scenario-interval-steps: " + value);
+            }
+            scenarioIntervalSteps = n;
+        } else if (key.equals("scenario-report")) {
+            String v = value.trim();
+            if (v.length() == 0) {
+                throw new IllegalArgumentException("--scenario-report must not be empty");
+            }
+            scenarioReport = v;
         } else {
             throw new IllegalArgumentException("unknown option: --" + key);
         }
@@ -240,6 +268,7 @@ final class Config {
                 + "  or: ControlMonkey --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 "
                 + "--runtime-min=0 --depth=12 --decider=heuristic --click-visit=4 --click-tried=2 "
                 + "--scroll-gate-pct=40 --sat-steps=20 --page-budget=40 --replay=legacy --replay-load=0 "
-                + "[--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] [--wake-only]";
+                + "[--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] [--wake-only]\n"
+                + "  scenario: [--scenarios=<file>] [--scenario-ids=a,b] [--scenario-interval-steps=20] [--scenario-report=<path>]";
     }
 }

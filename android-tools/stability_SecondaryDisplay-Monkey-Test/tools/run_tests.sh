@@ -3,6 +3,7 @@
 #   tools/run_tests.sh host   —— 宿主 JVM 纯逻辑测试（无需 Android SDK，CI 可跑）
 #   tools/run_tests.sh device —— 构建 dex 并在已连接设备上运行 DeviceSelfTest（需 adb + 副屏设备）
 #   tools/run_tests.sh e2e    —— 拉起副屏相机后运行 hardReset 真机 E2E（需 adb + 副屏设备）
+#   tools/run_tests.sh scenario —— 运行模式 A 设备场景回归（scripts/run_scenarios_d2.sh，需 adb + 副屏设备）
 #   tools/run_tests.sh all    —— host + device
 # 环境变量: JAVAC / JAVA / D8 / ANDROID_JAR / ANDROID_HOME / ANDROID_SERIAL
 set -euo pipefail
@@ -48,6 +49,11 @@ PURE_SOURCES=(
   src/java/controlmonkey/Artifacts.java
   src/java/controlmonkey/DeviceProfile.java
   src/java/controlmonkey/Config.java
+  src/java/controlmonkey/Json.java
+  src/java/controlmonkey/ScenarioObservation.java
+  src/java/controlmonkey/ScenarioJudge.java
+  src/java/controlmonkey/ScenarioCatalog.java
+  src/java/controlmonkey/ScenarioReport.java
 )
 
 run_host() {
@@ -155,6 +161,7 @@ case "$mode" in
   host) run_host ;;
   device) run_device ;;
   e2e) run_e2e ;;
+  scenario) "$ROOT/scripts/run_scenarios_d2.sh" --report="${SCENARIO_REPORT:-$ROOT/build/scenario_report.json}" ;;
   all) run_host; run_device ;;
-  *) echo "用法: tools/run_tests.sh [host|device|e2e|all]" >&2; exit 2 ;;
+  *) echo "用法: tools/run_tests.sh [host|device|e2e|scenario|all]" >&2; exit 2 ;;
 esac

@@ -145,6 +145,7 @@ final class SelfTestCore {
         testEmptyAndReplayPolicy();
         testSwipe();
         testDeviceProfile();
+        testScenarioConfigJudgeReport();
     }
 
     private static void testUtil() {
@@ -606,6 +607,10 @@ final class SelfTestCore {
         eqi(-1, c.displayId, "default displayId override");
         check(c.cameraPkg == null, "default cameraPkg override");
         check(!c.wakeOnly, "default wakeOnly");
+        eq("", c.scenarios, "default scenarios");
+        eq("", c.scenarioIds, "default scenarioIds");
+        eqi(20, c.scenarioIntervalSteps, "default scenarioIntervalSteps");
+        eq("", c.scenarioReport, "default scenarioReport");
 
         String[] pos = {"60", "300", "15", "20261228", "2", "8", "fastbot", "3", "1", "50", "10", "20", "0", "1"};
         Config p = Config.parse(pos);
@@ -702,6 +707,25 @@ final class SelfTestCore {
         try {
             Config.parse(new String[]{"--display-id=-1"});
             check(false, "negative display-id must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+
+        Config sc = Config.parse(new String[]{"--scenarios=/tmp/sc.json", "--scenario-ids=s1,s2",
+                "--scenario-interval-steps=15", "--scenario-report=/tmp/rep.json"});
+        eq("/tmp/sc.json", sc.scenarios, "named scenarios");
+        eq("s1,s2", sc.scenarioIds, "named scenario ids");
+        eqi(15, sc.scenarioIntervalSteps, "named scenario interval");
+        eq("/tmp/rep.json", sc.scenarioReport, "named scenario report");
+        try {
+            Config.parse(new String[]{"--scenarios="});
+            check(false, "empty scenarios must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            Config.parse(new String[]{"--scenario-interval-steps=0"});
+            check(false, "zero scenario interval must fail");
         } catch (IllegalArgumentException ok) {
             passed++;
         }
@@ -956,6 +980,195 @@ final class SelfTestCore {
             check(false, "missing profile must fail");
         } catch (IllegalArgumentException ok) {
             passed++;
+        }
+    }
+
+    private static void testScenarioConfigJudgeReport() {
+        reset();
+        Object parsed = Json.parse("{\"a\":1,\"b\":[true,null,\"x\\n\"]}");
+        HashMap<?, ?> m = (HashMap<?, ?>) parsed;
+        eqi(1, ((Number) m.get("a")).intValue(), "json number");
+        eq("x\n", ((java.util.List<?>) m.get("b")).get(2), "json string escape");
+        eq("q\\\"\\\\", Json.esc("q\"\\"), "json esc");
+
+        String catalog = "{\"scenarios\":["
+                + "{\"id\":\"debug_notify\",\"description\":\"notify\","
+                + "\"inject\":[\"sh:am start -n a/.B\",\"sleep:100\",\"click:Simulate\"],"
+                + "\"observe\":[\"text=Debug\",\"nodes>=5\"],"
+                + "\"cleanup\":[\"sh:input keyevent 4\",\"wake\"],"
+                + "\"timeout_ms\":1200,\"hold_ms\":600,\"expect_recovery\":false},"
+                + "{\"id\":\"cam\",\"inject\":\"sh:true\",\"observe\":\"pkg=com.android.externaldisplay\"}"
+                + "]}";
+        ArrayList<ScenarioCatalog.Scenario> list = ScenarioCatalog.parse(catalog);
+        eqi(2, list.size(), "catalog size");
+        eq("debug_notify", list.get(0).id, "catalog id");
+        eqi(3, list.get(0).inject.size(), "catalog inject list");
+        eqi(2, list.get(0).cleanup.size(), "catalog cleanup list");
+        eqi(1200, list.get(0).timeoutMs, "catalog timeout");
+        eqi(600, list.get(0).holdMs, "catalog hold");
+        check(!list.get(0).expectRecovery, "catalog expect recovery");
+        eqi(1, list.get(1).inject.size(), "catalog string inject");
+        eqi(ScenarioCatalog.DEFAULT_TIMEOUT_MS, list.get(1).timeoutMs, "catalog default timeout");
+        check(list.get(1).expectRecovery, "catalog default recovery");
+        check(list.get(0).supportsMode("solo") && list.get(0).supportsMode("concurrent"),
+                "catalog default modes");
+        eqi(1, ScenarioCatalog.filter(list, "cam").size(), "catalog filter");
+        ArrayList<ScenarioCatalog.Scenario> soloOnly = ScenarioCatalog.parse(
+                "{\"scenarios\":[{\"id\":\"s\",\"inject\":\"sh:true\",\"observe\":\"text=a\",\"modes\":[\"solo\"]}]}");
+        check(soloOnly.get(0).supportsMode("solo") && !soloOnly.get(0).supportsMode("concurrent"),
+                "catalog solo-only mode");
+        eqi(0, ScenarioCatalog.filterMode(soloOnly, "concurrent").size(), "catalog mode filter");
+        try {
+            ScenarioCatalog.parse("{\"scenarios\":[{\"id\":\"s\",\"inject\":\"sh:true\",\"observe\":\"text=a\",\"modes\":[\"bad\"]}]}");
+            check(false, "invalid scenario mode must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            ScenarioCatalog.parse("{\"scenarios\":[{\"id\":\"x\",\"inject\":\"sh:true\",\"observe\":\"text=a\"},{\"id\":\"x\",\"inject\":\"sh:true\",\"observe\":\"text=b\"}]}");
+            check(false, "duplicate scenario id must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            ScenarioCatalog.parse("{\"scenarios\":[{\"id\":\"x\",\"inject\":\"bogus\",\"observe\":\"text=a\"}]}");
+            check(false, "invalid scenario command must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            ScenarioCatalog.parse("{\"scenarios\":[{\"id\":\"x\",\"inject\":\"sh:true\",\"observe\":\"badpred\"}]}");
+            check(false, "invalid scenario predicate must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+        try {
+            ScenarioCatalog.filter(list, "nope");
+            check(false, "unknown scenario filter must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
+
+        ScenarioObservation base = new ScenarioObservation();
+        base.displayOn = true;
+        base.wins = 1;
+        base.pkg = "com.android.externaldisplay";
+        base.nodes = 9;
+        base.pageKey = "basekey";
+        base.elements.add("baseElem");
+        base.texts.add("Battery 100 percent");
+        base.descs.add("Corgi pet live wallpaper");
+
+        ScenarioObservation cur = new ScenarioObservation();
+        cur.displayOn = true;
+        cur.wins = 1;
+        cur.pkg = "com.android.externaldisplay";
+        cur.nodes = 12;
+        cur.pageKey = "newkey";
+        cur.elements.add("baseElem");
+        cur.elements.add("newElem");
+        cur.texts.add("Debug notify");
+        cur.descs.add("App icon");
+        cur.rids.add("com.android.externaldisplay:id/notify_title");
+        cur.logText = "CameraPreviewReceiver: camera preview open\nGestureRouter mode=CAMERA\n";
+        cur.batteryLevel = 16;
+        ArrayList<String> preds = new ArrayList<String>();
+        preds.add("on=true");
+        preds.add("wins>=1");
+        preds.add("nodes>10");
+        preds.add("pkg=com.android.externaldisplay");
+        preds.add("text=Debug");
+        preds.add("desc=App icon");
+        preds.add("rid=notify_title");
+        preds.add("page=newkey");
+        preds.add("loading=false");
+        preds.add("log=camera preview open");
+        preds.add("battery=16");
+        check(ScenarioJudge.allMatch(cur, preds, ""), "scenario predicates match");
+        check(!ScenarioJudge.matches(cur, "log=camera preview open", cur.logText), "scenario log baseline delta");
+        check(!ScenarioJudge.matches(cur, "text=missing", ""), "scenario predicate mismatch");
+        ArrayList<String> logUnmatched = ScenarioJudge.unmatched(cur, preds, cur.logText);
+        eqi(1, logUnmatched.size(), "baseline log unmatched count");
+        eq("log=camera preview open", logUnmatched.get(0), "baseline log unmatched value");
+
+        ArrayList<String> rids = new ArrayList<String>();
+        rids.add("com.android.externaldisplay:id/mode_camera");
+        check(ScenarioJudge.isModeCamera("com.android.externaldisplay", 5, rids), "mode camera loading");
+        check(!ScenarioJudge.isModeCamera("com.android.externaldisplay", 6, rids), "mode camera node count");
+        check(!ScenarioJudge.isModeCamera("com.other", 5, rids), "mode camera pkg");
+
+        ArrayList<String> newEls = ScenarioJudge.newElements(base.elements, cur.elements);
+        eqi(1, newEls.size(), "scenario new elements");
+        eq("newElem", newEls.get(0), "scenario new element value");
+        check(ScenarioJudge.isNewPage(base, cur), "scenario new page");
+        check(ScenarioJudge.isRecovered(base, base, true), "scenario recovered strict");
+        ScenarioObservation off = new ScenarioObservation();
+        off.displayOn = false;
+        off.wins = 1;
+        off.pageKey = "basekey";
+        check(!ScenarioJudge.isRecovered(base, off, true), "scenario recovered display off");
+        ScenarioObservation other = new ScenarioObservation();
+        other.displayOn = true;
+        other.wins = 1;
+        other.pageKey = "other";
+        check(!ScenarioJudge.isRecovered(base, other, true), "scenario recovered strict page");
+        check(ScenarioJudge.isRecovered(base, other, false), "scenario recovered relaxed page");
+
+        ScenarioReport.Entry e = new ScenarioReport.Entry();
+        e.id = "debug_notify";
+        e.description = "desc \"quoted\"\nline";
+        e.ok = true;
+        e.injectOk = true;
+        e.observed = true;
+        e.cleanupOk = true;
+        e.recovered = true;
+        e.newPage = true;
+        e.newElementCount = 2;
+        e.newElements.add("newA");
+        e.baselinePkg = base.pkg;
+        e.baselineNodes = base.nodes;
+        e.baselinePageKey = base.pageKey;
+        e.observedPkg = cur.pkg;
+        e.observedNodes = cur.nodes;
+        e.observedWins = cur.wins;
+        e.observedPageKey = cur.pageKey;
+        e.matched.add("text=Debug");
+        e.unmatched.add("desc=missing");
+        e.injectStep = 10;
+        e.cleanupStep = 13;
+        e.newPagesDuring = 1;
+        e.failsDuring = 0;
+        e.emptiesDuring = 0;
+        e.events.add("inject@step=10:ok=1");
+        ArrayList<ScenarioReport.Entry> entries = new ArrayList<ScenarioReport.Entry>();
+        entries.add(e);
+        String report = ScenarioReport.buildJson("B", entries, new DeviceProfile(), 123L);
+        Object rvo = Json.parse(report);
+        HashMap<?, ?> rv = (HashMap<?, ?>) rvo;
+        eqi(1, ((Number) rv.get("schema")).intValue(), "report schema");
+        eq("B", rv.get("mode"), "report mode");
+        eqi(2, ((Number) rv.get("display_id")).intValue(), "report display id");
+        HashMap<?, ?> rsum = (HashMap<?, ?>) rv.get("summary");
+        eqi(1, ((Number) rsum.get("total")).intValue(), "report summary total");
+        eqi(1, ((Number) rsum.get("ok")).intValue(), "report summary ok");
+        eqi(0, ((Number) rsum.get("failed")).intValue(), "report summary failed");
+        eqi(2, ((Number) rsum.get("new_elements")).intValue(), "report summary new elements");
+        java.util.List<?> rlist = (java.util.List<?>) rv.get("scenarios");
+        HashMap<?, ?> r0 = (HashMap<?, ?>) rlist.get(0);
+        eq("debug_notify", r0.get("id"), "report entry id");
+        eq("desc \"quoted\"\nline", r0.get("description"), "report escaping");
+        eqi(10, ((Number) r0.get("inject_step")).intValue(), "report inject step");
+        eqi(1, ((java.util.List<?>) r0.get("events")).size(), "report events");
+        eq("newA", ((java.util.List<?>) r0.get("new_elements")).get(0), "report new element");
+
+        String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
+        File f = new File(tmpDir, "controlmonkey_scenario_selftest.json");
+        try {
+            Artifacts.writeText(f.getAbsolutePath(), catalog);
+            ArrayList<ScenarioCatalog.Scenario> loaded = ScenarioCatalog.load(f.getAbsolutePath());
+            eqi(2, loaded.size(), "catalog file load");
+        } finally {
+            f.delete();
         }
     }
 }

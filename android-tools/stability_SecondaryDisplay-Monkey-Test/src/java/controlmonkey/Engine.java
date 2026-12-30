@@ -37,6 +37,16 @@ public final class Engine {
             System.exit(0);
             return;
         }
+        ScenarioConductor conductor = null;
+        if (cfg.scenarios.length() > 0) {
+            try {
+                conductor = ScenarioConductor.create(cfg);
+            } catch (IllegalArgumentException e) {
+                System.err.println("[ControlMonkey] " + e.getMessage());
+                System.exit(2);
+                return;
+            }
+        }
         cfg.apply();
         int[] size = Platform.detectDisplaySize(sProfile.displayId);
         if (size != null && size[0] > 0 && size[1] > 0) {
@@ -53,7 +63,13 @@ public final class Engine {
             Fastbot.fbInit();
         }
         sStartTime = SystemClock.uptimeMillis();
-        runLoop();
+        if (conductor != null) {
+            conductor.start();
+        }
+        runLoop(conductor);
+        if (conductor != null) {
+            conductor.finish(sStepsDone);
+        }
         printSummary();
         Artifacts.writeSummaryJson();
         Artifacts.writeDialogsJson();
@@ -114,14 +130,18 @@ public final class Engine {
         sReplayCnt = 0;
     }
 
-    private static void runLoop() {
+    private static void runLoop(ScenarioConductor conductor) {
         int step = 0;
         int emptyStreak = 0;
+        ScenarioObservation lastObs = null;
         while (true) {
             if (sMaxSteps > 0 && step >= sMaxSteps) {
                 break;
             }
             sCurStep = step;
+            if (conductor != null) {
+                conductor.beforeStep(step);
+            }
             if (sRuntimeMs > 0 && SystemClock.uptimeMillis() - sStartTime >= sRuntimeMs) {
                 break;
             }
