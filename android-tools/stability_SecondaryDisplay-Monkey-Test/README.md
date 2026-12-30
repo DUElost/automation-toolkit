@@ -37,13 +37,14 @@ stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
 │   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
 │   ├── run_scenarios_d2.sh 外部事件场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
+│   ├── collect_incident_d2.sh 异常现场采集与归因（logcat/dumpsys/tombstones/产物 → incident.json + report.md）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
 ├── bin/
 │   ├── ControlMonkey.dex   控件感知引擎（Java 源码经 javac+d8 构建；默认包 ControlMonkey 入口 + controlmonkey/* 模块）
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
@@ -545,6 +546,30 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   new_pages=8 new_elements=22 loading_seen=1 crashes/tombstones/residual=0 fails_during=3 empties_during=5`
   （引擎 `SUMMARY steps=80 ok=77 fail=3 empty=5 uniqueNodes=11 pages=11`），`[Scenario]` 时间线标记与报告 `events[]` 一致。
   详见 `evidence/p3_m1_scenarios_20261230.md`。
+
+## 异常现场采集与归因（P3-M3a）
+
+`scripts/collect_incident_d2.sh` 在异常/失败阈值/场景失败时采集现场并归因：
+
+```bash
+# 手动采集（默认输出 logs/incidents/<id>/，含 incident.json、report.md 与 raw/）
+./scripts/collect_incident_d2.sh --trigger=manual
+./scripts/collect_incident_d2.sh --trigger=scenario_failure --id=inc-001 \
+  --profile=mly_lx2 --display-id=2 --camera-pkg=com.myos.camera --steps-log=logs/run.log
+
+# 场景运行器失败时自动调用（run_scenarios_d2.sh rc!=0 时）
+./scripts/run_scenarios_d2.sh --mode=concurrent --steps=85 --scenario-interval-steps=10
+```
+
+- 打包内容（`raw/`，仅保留在 gitignored `logs/`）：`logcat_crash/events/main.txt`、`dumpsys_activity/display/input.txt`、`ps.txt`、
+  `display_state.txt`、`tombstones.txt`/`tombstones_before.txt`、`controlmonkey/{summary.json,dialogs.json,transitions.txt,scenario_report.json,pages/*.xml}`、
+  `profile.properties`、可选 `recent_steps.log`；`incident.json` 记录 `raw_files` 清单与归因结果，`report.md` 为可读摘要。
+- 归因类型/默认置信度：`camera_crash`/`externaldisplay_crash` 0.95、`systemui_crash` 0.90、`anr` 0.90、`native_tombstone` 0.80–0.85、
+  `display_off` 0.95（实时 OFF）/0.70（summary emptyReasons.off）、`window_stuck/mode_camera` 0.85–0.90（`loading_seen` 或页面快照）、
+  `scenario_failure` 0.80、`injection_fail_transient` 0.75（无 crash 证据）/0.45（伴随 crash 证据）、其他 `other_crash` 0.50。
+- 去重键：`kind|process|timestamp|signature`（重复事件累加 `occurrences` 并合并证据路径）；tombstones 按基线快照增量比对（首次采集建立基线）。
+- `IncidentCli`/`IncidentPackager`/`IncidentAnalyzer`/`IncidentReport` 为纯 Java 逻辑，宿主 `tools/run_tests.sh host` 覆盖构造的 crash/ANR/
+  tombstone/display_off/mode_camera/scenario_failure/injection_fail 与报告生成；真实设备采集链路见 `evidence/p3_m3a_incident_20261230.md`。
 
 ## 实测结果（2026-12-24）
 

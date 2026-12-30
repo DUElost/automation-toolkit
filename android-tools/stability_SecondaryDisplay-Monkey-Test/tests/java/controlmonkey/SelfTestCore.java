@@ -146,6 +146,7 @@ final class SelfTestCore {
         testSwipe();
         testDeviceProfile();
         testScenarioConfigJudgeReport();
+        testIncidentRulesReport();
     }
 
     private static void testUtil() {
@@ -1175,5 +1176,134 @@ final class SelfTestCore {
         } finally {
             f.delete();
         }
+    }
+
+    private static void testIncidentRulesReport() {
+        reset();
+        String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
+        File raw = new File(tmpDir, "controlmonkey_incident_selftest_raw");
+        File out = new File(tmpDir, "controlmonkey_incident_selftest_out");
+        File pages = new File(raw, "controlmonkey/pages");
+        deleteTree(raw);
+        deleteTree(out);
+        Artifacts.writeText(raw.getAbsolutePath() + "/logcat_crash.txt",
+                "12-30 10:00:01.000 100 100 E AndroidRuntime: FATAL EXCEPTION: main\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: Process: com.myos.camera, PID: 100\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: java.lang.RuntimeException: camera boom\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: \tat com.myos.camera.Foo.bar(Foo.java:1)\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: FATAL EXCEPTION: main\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: Process: com.myos.camera, PID: 100\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: java.lang.RuntimeException: camera boom\n"
+                + "12-30 10:00:02.000 101 101 E AndroidRuntime: FATAL EXCEPTION: main\n"
+                + "12-30 10:00:02.000 101 101 E AndroidRuntime: Process: com.android.externaldisplay, PID: 101\n"
+                + "12-30 10:00:02.000 101 101 E AndroidRuntime: java.lang.IllegalStateException: display boom\n"
+                + "12-30 10:00:03.000 102 102 E AndroidRuntime: FATAL EXCEPTION: main\n"
+                + "12-30 10:00:03.000 102 102 E AndroidRuntime: Process: com.android.systemui, PID: 102\n"
+                + "12-30 10:00:03.000 102 102 E AndroidRuntime: java.lang.NullPointerException: ui boom\n");
+        Artifacts.writeText(raw.getAbsolutePath() + "/logcat_events.txt",
+                "12-30 10:00:04.000 200 200 I am_anr  : [0,200,com.myos.camera,0,Input dispatching timed out]\n");
+        Artifacts.writeText(raw.getAbsolutePath() + "/logcat_main.txt", "");
+        Artifacts.writeText(raw.getAbsolutePath() + "/display_state.txt",
+                "Display id 2: DisplayInfo{...} state OFF, committedState OFF\n");
+        Artifacts.writeText(raw.getAbsolutePath() + "/tombstones_before.txt",
+                "-rw-rw-r-- 1 tombstoned system 100 2026-12-17 22:23 tombstone_00\n");
+        Artifacts.writeText(raw.getAbsolutePath() + "/tombstones.txt",
+                "-rw-rw-r-- 1 tombstoned system 100 2026-12-17 22:23 tombstone_00\n"
+                + "-rw-rw-r-- 1 tombstoned system 200 2026-12-30 10:00:05 tombstone_01\n");
+        Artifacts.writeText(raw.getAbsolutePath() + "/controlmonkey/summary.json",
+                "{\"steps\":10,\"ok\":8,\"fail\":2,\"empty\":3,"
+                + "\"emptyReasons\":{\"off\":1,\"noWin\":0,\"noRoot\":2}}");
+        Artifacts.writeText(raw.getAbsolutePath() + "/controlmonkey/scenario_report.json",
+                "{\"schema\":1,\"mode\":\"A\",\"scenarios\":["
+                + "{\"id\":\"camera_preview\",\"ok\":true,\"loading_seen\":true,"
+                + "\"observed\":true,\"cleanup_ok\":true,\"recovered\":true},"
+                + "{\"id\":\"bad_scenario\",\"ok\":false,\"loading_seen\":false,"
+                + "\"observed\":false,\"cleanup_ok\":true,\"recovered\":true}]}");
+        Artifacts.writeText(pages.getAbsolutePath() + "/page-1.xml",
+                "<node resource-id=\"com.android.externaldisplay:id/mode_camera\"/>");
+        Artifacts.writeText(raw.getAbsolutePath() + "/recent_steps.log", "step=0\nstep=1\n");
+
+        IncidentInput in = IncidentPackager.loadRaw(raw.getAbsolutePath(), "inc-selftest",
+                "unit_test", "mly_lx2", 2, "com.myos.camera", "com.android.externaldisplay");
+        ArrayList<IncidentFinding> findings = IncidentAnalyzer.analyze(in);
+        eqi(11, findings.size(), "incident finding count");
+        eqi(1, countIncidentKind(findings, "camera_crash"), "incident camera crash");
+        eqi(1, countIncidentKind(findings, "externaldisplay_crash"), "incident ext crash");
+        eqi(1, countIncidentKind(findings, "systemui_crash"), "incident sysui crash");
+        eqi(1, countIncidentKind(findings, "anr"), "incident anr");
+        eqi(1, countIncidentKind(findings, "native_tombstone"), "incident tombstone");
+        eqi(2, countIncidentKind(findings, "display_off"), "incident display off");
+        eqi(2, countIncidentKind(findings, "window_stuck/mode_camera"), "incident mode camera");
+        eqi(1, countIncidentKind(findings, "scenario_failure"), "incident scenario failure");
+        eqi(1, countIncidentKind(findings, "injection_fail_transient"), "incident injection fail");
+        IncidentFinding cam = findIncidentKind(findings, "camera_crash");
+        eqi(2, cam.occurrences, "incident crash dedupe occurrences");
+        check(cam.confidence >= 0.95, "incident camera confidence");
+        check(cam.evidence.contains("raw/logcat_crash.txt"), "incident crash evidence");
+        IncidentFinding inj = findIncidentKind(findings, "injection_fail_transient");
+        check(inj.confidence <= 0.5, "incident injection fail lower confidence with crash");
+        eq("com.myos.camera", findIncidentKind(findings, "anr").process, "incident anr process");
+        check(in.rawFiles.contains("logcat_crash.txt"), "incident raw files list");
+        check(in.rawFiles.contains("controlmonkey/pages/page-1.xml"), "incident pages list");
+        eqi(1, in.modeCameraPages.size(), "incident mode camera page list");
+
+        String json = IncidentReport.buildJson(in, findings);
+        Object rv = Json.parse(json);
+        check(rv instanceof java.util.Map, "incident json object");
+        HashMap<?, ?> rmap = (HashMap<?, ?>) rv;
+        eqi(1, ((Number) rmap.get("schema")).intValue(), "incident json schema");
+        eq("inc-selftest", rmap.get("id"), "incident json id");
+        eq("unit_test", rmap.get("trigger"), "incident json trigger");
+        HashMap<?, ?> rsum = (HashMap<?, ?>) rmap.get("summary");
+        eqi(11, ((Number) rsum.get("findings")).intValue(), "incident summary findings");
+        eqi(3, ((Number) rsum.get("crashes")).intValue(), "incident summary crashes");
+        eqi(2, ((Number) rsum.get("display_off")).intValue(), "incident summary display off");
+        eqi(2, ((Number) rsum.get("mode_camera")).intValue(), "incident summary mode camera");
+        String md = IncidentReport.buildMarkdown(in, findings);
+        check(md.contains("camera_crash") && md.contains("window_stuck/mode_camera")
+                && md.contains("raw/controlmonkey/summary.json"), "incident markdown content");
+        check(IncidentPackager.writeOutputs(out.getAbsolutePath(), in, findings),
+                "incident write outputs");
+        check(new File(out, "incident.json").isFile() && new File(out, "report.md").isFile(),
+                "incident output files");
+        try {
+            ArrayList<IncidentFinding> none = IncidentAnalyzer.analyze(new IncidentInput());
+            eqi(0, none.size(), "incident empty input no findings");
+        } finally {
+            deleteTree(raw);
+            deleteTree(out);
+        }
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null) {
+            return;
+        }
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (int i = 0; i < children.length; i++) {
+                deleteTree(children[i]);
+            }
+        }
+        f.delete();
+    }
+
+    private static int countIncidentKind(ArrayList<IncidentFinding> list, String kind) {
+        int n = 0;
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).kind.equals(kind)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static IncidentFinding findIncidentKind(ArrayList<IncidentFinding> list, String kind) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).kind.equals(kind)) {
+                return list.get(i);
+            }
+        }
+        throw new AssertionError("missing incident kind: " + kind);
     }
 }
