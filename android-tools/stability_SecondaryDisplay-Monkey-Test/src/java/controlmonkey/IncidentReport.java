@@ -73,6 +73,13 @@ final class IncidentReport {
             }
         }
         sb.append(",\"confidence_max\":").append(String.format(Locale.US, "%.2f", maxConf));
+        sb.append(",\"platform_crashes\":").append(countKind(findings, "platform_crash")
+                + countKind(findings, "platform_kernel_exception"));
+        sb.append(",\"platform_anrs\":").append(countKind(findings, "platform_anr"));
+        sb.append(",\"platform_tombstones\":").append(countKind(findings, "platform_native_tombstone"));
+        sb.append(",\"platform_restarts\":").append(countKind(findings, "platform_restart"));
+        sb.append(",\"platform_watchdogs\":").append(countKind(findings, "platform_watchdog"));
+        sb.append(",\"platform_events\":").append(countKind(findings, "platform_event"));
         sb.append(",\"platform\":\"").append(Json.esc(in.platformName)).append('"');
         sb.append(",\"verdict\":\"").append(Json.esc(IncidentAnalyzer.verdict(in, findings))).append("\"");
         sb.append("}}");

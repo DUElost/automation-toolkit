@@ -39,10 +39,16 @@ final class IncidentAnalyzer {
     }
 
     private static void parseCrashes(IncidentInput in, ArrayList<IncidentFinding> out) {
-        ArrayList<String> lines = new ArrayList<String>();
-        addLines(lines, in.crashLog);
-        addLines(lines, in.mainLog);
+        parseCrashBuffer(in.crashLog, "raw/logcat_crash.txt", in, out);
+        parseCrashBuffer(in.mainLog, "raw/logcat_main.txt", in, out);
+    }
+
+    private static void parseCrashBuffer(String text, String source, IncidentInput in,
+                                         ArrayList<IncidentFinding> out) {
         Crash cur = null;
+        ArrayList<String> lines = new ArrayList<String>();
+        addLines(lines, text);
+        int distance = 0;
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
             if (line.contains("FATAL EXCEPTION")) {
@@ -52,10 +58,17 @@ final class IncidentAnalyzer {
                 cur = new Crash();
                 cur.timestamp = timestampOf(line);
                 cur.header = line.trim();
-                cur.source = lineSource(in, line);
+                cur.source = source;
+                distance = 0;
                 continue;
             }
             if (cur == null) {
+                continue;
+            }
+            distance++;
+            if (distance > 40) {
+                emitCrash(in, out, cur);
+                cur = null;
                 continue;
             }
             if (line.contains("Process:")) {
@@ -65,11 +78,12 @@ final class IncidentAnalyzer {
                 if (comma >= 0) {
                     rest = rest.substring(0, comma).trim();
                 }
-                if (rest.length() > 0) {
+                if (rest.length() > 0 && cur.process.length() == 0) {
                     cur.process = rest;
                 }
             }
             if (cur.exceptionClass.length() == 0 && cur.process.length() > 0
+                    && distance <= 25
                     && (line.contains("Exception") || line.contains("Error"))) {
                 cur.exceptionClass = exceptionClassOf(line);
                 cur.sample = line;
@@ -91,7 +105,7 @@ final class IncidentAnalyzer {
         f.timestamp = c.timestamp;
         String base = c.exceptionClass.length() > 0 ? c.exceptionClass : c.header;
         f.signature = "crash:" + shortHash(base);
-        f.evidence.add("raw/logcat_crash.txt");
+        f.evidence.add(c.source.length() > 0 ? c.source : "raw/logcat_crash.txt");
         f.summary = "FATAL EXCEPTION in " + (c.process.length() > 0 ? c.process : "unknown")
                 + (c.exceptionClass.length() > 0 ? " (" + c.exceptionClass + ")" : "")
                 + (pk ? " (logcat fallback; platform source primary)" : "");
@@ -171,14 +185,12 @@ final class IncidentAnalyzer {
 
     private static void parseNativeTombstones(IncidentInput in, ArrayList<IncidentFinding> out) {
         HashSet<String> before = new HashSet<String>();
-        HashSet<String> namesBefore = new HashSet<String>();
         if (in.tombstonesBeforeListing != null) {
             String[] bl = in.tombstonesBeforeListing.split("\\n");
             for (int i = 0; i < bl.length; i++) {
                 String line = bl[i].trim();
                 if (line.length() > 0) {
                     before.add(line);
-                    namesBefore.add(tombstoneName(line));
                 }
             }
         }
@@ -193,8 +205,7 @@ final class IncidentAnalyzer {
             if (name.length() == 0) {
                 continue;
             }
-            if (in.tombstonesBeforeListing != null
-                    && (before.contains(line) || (namesBefore.contains(name) && before.contains(line)))) {
+            if (in.tombstonesBeforeListing != null && before.contains(line)) {
                 continue;
             }
             if (in.tombstonesBeforeListing == null) {
@@ -217,22 +228,26 @@ final class IncidentAnalyzer {
             f.summary = "new tombstone entry: " + name;
             out.add(f);
         }
-        String[] cl = (in.crashLog + "\n" + in.mainLog).split("\\n");
-        for (int i = 0; i < cl.length; i++) {
-            String line = cl[i];
-            if (!line.contains("Fatal signal")) {
-                continue;
+        String[] sources = {"raw/logcat_crash.txt", "raw/logcat_main.txt"};
+        String[] texts = {in.crashLog, in.mainLog};
+        for (int b = 0; b < sources.length; b++) {
+            String[] cl = texts[b] == null ? new String[0] : texts[b].split("\n");
+            for (int i = 0; i < cl.length; i++) {
+                String line = cl[i];
+                if (!line.contains("Fatal signal")) {
+                    continue;
+                }
+                IncidentFinding f = new IncidentFinding();
+                f.kind = "native_tombstone";
+                f.confidence = platformKnown(in) ? 0.55 : 0.7;
+                f.disposition = "fallback";
+                f.process = "";
+                f.timestamp = timestampOf(line);
+                f.signature = "fatal_signal:" + shortHash(normalizeSignal(line));
+                f.evidence.add(sources[b]);
+                f.summary = "fatal signal reported in crash buffer";
+                out.add(f);
             }
-            IncidentFinding f = new IncidentFinding();
-            f.kind = "native_tombstone";
-            f.confidence = platformKnown(in) ? 0.55 : 0.7;
-            f.disposition = "fallback";
-            f.process = "";
-            f.timestamp = timestampOf(line);
-            f.signature = "fatal_signal:" + shortHash(normalizeSignal(line));
-            f.evidence.add("raw/logcat_crash.txt");
-            f.summary = "fatal signal reported in crash buffer";
-            out.add(f);
         }
     }
 
@@ -240,7 +255,19 @@ final class IncidentAnalyzer {
         Map<String, Object> sr = parseObj(in.scenarioReportJson);
         boolean batteryExpected = scenarioPassed(sr, "battery_low_15");
         String ds = in.displayStateText == null ? "" : in.displayStateText;
-        if (ds.contains("state OFF") || ds.contains("mScreenState=OFF")) {
+        boolean targetOff = false;
+        String[] dlines = ds.split("\n");
+        for (int i = 0; i < dlines.length; i++) {
+            String line = dlines[i];
+            if (!lineMatchesDisplayId(line, in.displayId)) {
+                continue;
+            }
+            if (line.contains("state OFF") || line.contains("mScreenState=OFF")) {
+                targetOff = true;
+                break;
+            }
+        }
+        if (targetOff) {
             IncidentFinding f = new IncidentFinding();
             f.kind = "display_off";
             f.confidence = 0.95;
@@ -381,13 +408,31 @@ final class IncidentAnalyzer {
         out.add(f);
     }
 
-    private static boolean hasKind(List<IncidentFinding> out, String kind) {
-        for (int i = 0; i < out.size(); i++) {
-            if (out.get(i).kind.equals(kind)) {
-                return true;
+    private static boolean lineMatchesDisplayId(String line, int displayId) {
+        String needle = "Display id ";
+        int idx = line.indexOf(needle);
+        if (idx < 0) {
+            return false;
+        }
+        int p = idx + needle.length();
+        int end = p;
+        while (end < line.length() && line.charAt(end) >= '0' && line.charAt(end) <= '9') {
+            end++;
+        }
+        if (end == p) {
+            return false;
+        }
+        if (end < line.length()) {
+            char c = line.charAt(end);
+            if (c >= '0' && c <= '9') {
+                return false;
             }
         }
-        return false;
+        try {
+            return Integer.parseInt(line.substring(p, end)) == displayId;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private static void dedupeAndSort(ArrayList<IncidentFinding> out) {
@@ -519,7 +564,8 @@ final class IncidentAnalyzer {
                 || kind.equals("systemui_crash") || kind.equals("other_crash")
                 || kind.equals("anr") || kind.equals("native_tombstone")
                 || kind.equals("platform_crash") || kind.equals("platform_anr")
-                || kind.equals("platform_native_tombstone") || kind.equals("platform_restart");
+                || kind.equals("platform_native_tombstone") || kind.equals("platform_restart")
+                || kind.equals("platform_kernel_exception") || kind.equals("platform_watchdog");
     }
 
     private static boolean hasCrashEvidence(List<IncidentFinding> out) {
@@ -538,21 +584,87 @@ final class IncidentAnalyzer {
     }
 
     private static String platformKind(String path) {
-        String p = path.toLowerCase();
-        if (p.contains("tombstone") || p.contains("/ne.") || p.contains(".ne.")) {
+        String p = stripPlatformRoots(path == null ? "" : path.toLowerCase());
+        String[] segs = p.split("/");
+        boolean ne = false;
+        boolean anr = false;
+        boolean restart = false;
+        boolean je = false;
+        boolean ke = false;
+        boolean watchdog = false;
+        boolean tombstone = false;
+        for (int i = 0; i < segs.length; i++) {
+            String seg = segs[i];
+            if (seg.length() == 0) {
+                continue;
+            }
+            if (seg.contains("tombstone")) {
+                tombstone = true;
+            }
+            if (seg.contains("anr")) {
+                anr = true;
+            }
+            if (seg.contains("reboot") || seg.contains("restart")) {
+                restart = true;
+            }
+            if (segHasToken(seg, "ne")) {
+                ne = true;
+            }
+            if (segHasToken(seg, "je") || segHasToken(seg, "fatal")) {
+                je = true;
+            }
+            if (segHasToken(seg, "ke")) {
+                ke = true;
+            }
+            if (segHasToken(seg, "swt") || segHasToken(seg, "hwt")) {
+                watchdog = true;
+            }
+        }
+        if (tombstone || ne) {
             return "platform_native_tombstone";
         }
-        if (p.contains("anr")) {
+        if (anr) {
             return "platform_anr";
         }
-        if (p.contains("reboot") || p.contains("restart")) {
+        if (restart) {
             return "platform_restart";
         }
-        if (p.contains(".je.") || p.contains("/je.") || p.contains("fatal")
-                || p.contains("crash") || p.contains("exception")) {
+        if (ke) {
+            return "platform_kernel_exception";
+        }
+        if (watchdog) {
+            return "platform_watchdog";
+        }
+        if (je) {
             return "platform_crash";
         }
         return "platform_event";
+    }
+
+    private static String stripPlatformRoots(String p) {
+        String[] roots = {
+                "/data/ylog/uniview_exception/", "/data/ylog/uniview_event/",
+                "/data/ylog/", "/data/aee_exp/", "/data/vendor/aee_exp/",
+                "/data/vendor/mtklog/aee_exp/", "/data/mtklog/aee_exp/",
+                "/data/anr/", "/data/tombstones/"
+        };
+        for (int i = 0; i < roots.length; i++) {
+            if (p.startsWith(roots[i])) {
+                p = p.substring(roots[i].length());
+                break;
+            }
+        }
+        return p;
+    }
+
+    private static boolean segHasToken(String seg, String token) {
+        String[] parts = seg.split("[^a-z0-9]+");
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].equals(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String platformDir(String path) {
@@ -610,13 +722,6 @@ final class IncidentAnalyzer {
         for (int i = 0; i < lines.length; i++) {
             out.add(lines[i]);
         }
-    }
-
-    private static String lineSource(IncidentInput in, String line) {
-        if (in.crashLog != null && in.crashLog.contains(line)) {
-            return "raw/logcat_crash.txt";
-        }
-        return "raw/logcat_main.txt";
     }
 
     private static String timestampOf(String line) {

@@ -7,7 +7,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 
 /** Raw-directory reader and incident bundle writer (host-testable packager). */
 final class IncidentPackager {
@@ -47,12 +46,22 @@ final class IncidentPackager {
         in.scenarioReportJson = read(new File(raw, "controlmonkey/scenario_report.json"));
         in.stepsLog = read(new File(raw, "recent_steps.log"));
         String platformText = read(new File(raw, "platform.txt"));
+        long platformSince = 0L;
         String[] platLines = platformText.split("\\n");
         for (int i = 0; i < platLines.length; i++) {
             String line = platLines[i].trim();
             if (line.startsWith("platform=")) {
                 in.platformName = line.substring("platform=".length()).trim();
+            } else if (line.startsWith("since_epoch=")) {
+                try {
+                    platformSince = Long.parseLong(line.substring("since_epoch=".length()).trim());
+                } catch (NumberFormatException e) {
+                    platformSince = 0L;
+                }
             }
+        }
+        if (in.windowStartEpochSec <= 0 && platformSince > 0) {
+            in.windowStartEpochSec = platformSince;
         }
         String pEvents = read(new File(raw, "platform_events.txt"));
         String[] evLines = pEvents.split("\\n");

@@ -3,7 +3,7 @@
 - 设备：`MLY-LX2`（Android 16 / API 36，root；`ro.board.platform=ums9230`，SPRD Uniview `/data/ylog/uniview_exception` 存在），
   副屏 logical display id = 2（296x240）
 - 分支/基线：`main@3fe723e`（PR #68 合入后）；依据 Issue #65 P3-M3a 与评审方向“平台优先 + 聚焦 ControlMonkey 上下文”
-- 引擎/工具：`bin/ControlMonkey.dex` 114,656 B，md5 `3fe539ef395f94a8dcca6647e82cda73`
+- 引擎/工具：`bin/ControlMonkey.dex` 116,188 B，md5 `094fd297d3cd3184f2715450344617d7`
 - 新增：`scripts/collect_incident_d2.sh`、`src/java/controlmonkey/{IncidentInput,IncidentFinding,IncidentAnalyzer,IncidentPackager,IncidentReport,IncidentCli}.java`
 - 修改：`scripts/run_scenarios_d2.sh`（场景失败自动采集并传 `--since-epoch` 与 steps log）、`tools/run_tests.sh`、README、`docs/project-guide.md`
 
@@ -42,11 +42,11 @@
 
 ## 验证结果
 
-### 自动测试（最终 dex `3fe539ef…`）
+### 自动测试（最终 dex `094fd297…`）
 
-- `./tools/run_tests.sh host`：`HOST_TESTS_OK checks=422` 通过（含 fallback fixture 11 findings、平台优先 fixture、
+- `./tools/run_tests.sh host`：`HOST_TESTS_OK checks=439` 通过（含 fallback fixture 11 findings、平台优先 fixture、
   platform 事件合并/窗口过滤、fallback 降级、expected 过场/软灭屏、verdict 优先级与 report JSON/Markdown）。
-- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=422`、`DEVICE_TESTS_OK checks=438` 通过。
+- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=439`、`DEVICE_TESTS_OK checks=455` 通过。
 - `./tools/run_tests.sh e2e`：`HARD_RESET_E2E_OK checks=7` 通过。
 
 ### 构造 fixture（host）
@@ -80,6 +80,25 @@
    - 仅证明真实 SPRD Uniview 目录元数据格式可被读取；默认窗口（run 开始时间）会排除这些历史事件。
 5. **约束检查**：所有 raw 与 incident.json/report.md 仅留 gitignored `logs/incidents/`；未提交设备序列号、私有通知文本、
    Fastbot 工件或平台 tar 包原件。
+
+## PR #69 第 1 轮复核修复
+
+- **P1-1 display_off 多屏误判**：`analyzeDisplay()` 按 `Display id <displayId>`（数字边界解析）逐行匹配目标屏后才判断 `state OFF`；
+  host 单测覆盖 `Display id 0 OFF + Display id 2 ON`（不报 display_off）与 `Display id 2 OFF`（报 0.95）。
+- **P1-2 platformKind 双向误判**：先剥离平台根路径（`/data/ylog/uniview_exception/`、`/data/aee_exp/` 等）再按路径段 token 匹配
+  `JE/FATAL`→`platform_crash`、`NE`/tombstone→`platform_native_tombstone`、`KE`→`platform_kernel_exception`、`SWT/HWT`→`platform_watchdog`、
+  `ANR`→`platform_anr`、`reboot/restart`→`platform_restart`；`MODEM.001/modem_info.txt` 不再被根目录 `exception` 劫持；
+  host 单测覆盖上述全部路径并验证 MTK AEE `db.XX.JE/NE/KE` 与 SWT/HWT/ANR。
+- **P1-3 时钟域**：`run_scenarios_d2.sh` 改为通过设备端 `date +%s` 获取 `RUN_START_EPOCH`（非数字才回退宿主），与 `stat -c '%Y'` 同域。
+- **P1-4 crash 缓冲隔离**：`parseCrashes()` 分别扫描 `crashLog`（证据 `raw/logcat_crash.txt`）与 `mainLog`（`raw/logcat_main.txt`），
+  每个缓冲独立建块、异常类扫描限 25 行/块距离上限 40 行；`Fatal signal` 证据按来源记录；host 单测验证双缓冲来源不串。
+- **P2**：
+  - `incident.json summary` 增加 `platform_crashes/platform_anrs/platform_tombstones/platform_restarts/platform_watchdogs/platform_events`；
+  - 采集脚本平台探测补齐 `/data/mtklog/aee_exp`；tombstones 基线按 `serial+profile` 隔离；IncidentCli 编译目录改用 `mktemp -d` + `trap` 清理；
+    `--id` 限制 `[A-Za-z0-9_.-]` 且禁止 `..`；
+  - `IncidentPackager` 在 `--since-epoch<=0` 时回读 `raw/platform.txt` 的 `since_epoch`；
+  - 移除 `namesBefore`/`hasKind`/未使用 `HashSet` 导入；`IncidentCli` 输出 disposition/verdict。
+- 复核后重跑：host 439 / device 455 checks + e2e 7 checks 通过；采集脚本 smoke（per-device baseline 生成、mktemp 清理）通过。
 
 ## 边界与后续
 

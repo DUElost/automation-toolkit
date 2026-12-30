@@ -1329,6 +1329,58 @@ final class SelfTestCore {
         HashMap<?, ?> psum = (HashMap<?, ?>) pmap.get("summary");
         eq("sprd_uniview", psum.get("platform"), "incident report platform");
         eq("confirmed_platform_defect", psum.get("verdict"), "incident report verdict");
+        eqi(1, ((Number) psum.get("platform_crashes")).intValue(), "incident platform crashes");
+        eqi(1, ((Number) psum.get("platform_anrs")).intValue(), "incident platform anrs");
+        eqi(1, ((Number) psum.get("platform_tombstones")).intValue(), "incident platform tombstones");
+        eqi(0, ((Number) psum.get("platform_restarts")).intValue(), "incident platform restarts");
+        eqi(0, ((Number) psum.get("platform_events")).intValue(), "incident platform events");
+        IncidentInput pin2 = IncidentPackager.loadRaw(raw2.getAbsolutePath(), "inc-platform2",
+                "platform_test", "mly_lx2", 2, "com.myos.camera", "com.android.externaldisplay");
+        eq(1798617000L, pin2.windowStartEpochSec, "incident platform since readback");
+
+        IncidentInput pt = new IncidentInput();
+        pt.platformName = "sprd_uniview";
+        pt.platformEvents.add("1798618000|10|/data/ylog/uniview_exception/MODEM.001/modem_info.txt");
+        pt.platformEvents.add("1798618000|10|/data/aee_exp/db.00.JE/SYS_ANDROID_LOG");
+        pt.platformEvents.add("1798618000|10|/data/aee_exp/db.01.NE/SYS_MINI_RDUMP");
+        pt.platformEvents.add("1798618000|10|/data/aee_exp/db.02.KE/SYS_KERNEL");
+        pt.platformEvents.add("1798618000|10|/data/aee_exp/db.03.SWT/stack");
+        pt.platformEvents.add("1798618000|10|/data/aee_exp/db.04.HWT/stack");
+        pt.platformEvents.add("1798618000|10|/data/aee_exp/db.05.ANR/trace");
+        pt.platformEvents.add("1798618000|10|/data/ylog/uniview_exception/Reboot.103000002/unievent_info");
+        ArrayList<IncidentFinding> ptf = IncidentAnalyzer.analyze(pt);
+        eqi(1, countIncidentKind(ptf, "platform_event"), "incident platform modem event");
+        eqi(1, countIncidentKind(ptf, "platform_crash"), "incident platform aee JE");
+        eqi(1, countIncidentKind(ptf, "platform_native_tombstone"), "incident platform aee NE");
+        eqi(1, countIncidentKind(ptf, "platform_kernel_exception"), "incident platform aee KE");
+        eqi(2, countIncidentKind(ptf, "platform_watchdog"), "incident platform SWT/HWT");
+        eqi(1, countIncidentKind(ptf, "platform_anr"), "incident platform aee ANR");
+        eqi(1, countIncidentKind(ptf, "platform_restart"), "incident platform reboot");
+
+        IncidentInput mdsp = new IncidentInput();
+        mdsp.displayId = 2;
+        mdsp.platformName = "sprd_uniview";
+        mdsp.displayStateText = "Display id 0: DisplayInfo{...} state OFF\n"
+                + "Display id 2: DisplayInfo{...} state ON, committedState ON\n";
+        ArrayList<IncidentFinding> mf = IncidentAnalyzer.analyze(mdsp);
+        eqi(0, mf.size(), "incident main display off ignored");
+        mdsp.displayStateText = "Display id 0: DisplayInfo{...} state ON\n"
+                + "Display id 2: DisplayInfo{...} state OFF, committedState OFF\n";
+        mf = IncidentAnalyzer.analyze(mdsp);
+        eqi(1, countIncidentKind(mf, "display_off"), "incident target display off");
+
+        IncidentInput cb = new IncidentInput();
+        cb.crashLog = "12-30 10:00:01.000 100 100 E AndroidRuntime: FATAL EXCEPTION: main\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: Process: com.myos.camera, PID: 100\n"
+                + "12-30 10:00:01.000 100 100 E AndroidRuntime: java.lang.RuntimeException: cam\n";
+        cb.mainLog = "12-30 10:00:02.000 101 101 E AndroidRuntime: FATAL EXCEPTION: main\n"
+                + "12-30 10:00:02.000 101 101 E AndroidRuntime: Process: com.android.systemui, PID: 101\n"
+                + "12-30 10:00:02.000 101 101 E AndroidRuntime: java.lang.NullPointerException: ui\n";
+        ArrayList<IncidentFinding> cbf = IncidentAnalyzer.analyze(cb);
+        IncidentFinding cbc = findIncidentKind(cbf, "camera_crash");
+        IncidentFinding cbs = findIncidentKind(cbf, "systemui_crash");
+        check(cbc.evidence.contains("raw/logcat_crash.txt"), "incident crash buffer source");
+        check(cbs.evidence.contains("raw/logcat_main.txt"), "incident main buffer source");
 
         IncidentInput ex = new IncidentInput();
         ex.platformName = "sprd_uniview";

@@ -36,7 +36,11 @@ DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""
 for a in "$@"; do
   case "$a" in
     --trigger=*) TRIGGER="${a#*=}"; [ -n "$TRIGGER" ] || { echo "--trigger 不能为空" >&2; exit 2; }; case "$TRIGGER" in *[!A-Za-z0-9_.-]*) echo "无效 --trigger=$TRIGGER" >&2; exit 2 ;; esac ;;
-    --id=*) INCIDENT_ID="${a#*=}"; [ -n "$INCIDENT_ID" ] || { echo "--id 不能为空" >&2; exit 2; } ;;
+    --id=*)
+      INCIDENT_ID="${a#*=}"
+      [ -n "$INCIDENT_ID" ] || { echo "--id 不能为空" >&2; exit 2; }
+      case "$INCIDENT_ID" in *[!A-Za-z0-9_.-]*|*..*) echo "无效 --id=$INCIDENT_ID" >&2; exit 2 ;; esac
+      ;;
     --out-dir=*) OUT_DIR="${a#*=}"; [ -n "$OUT_DIR" ] || { echo "--out-dir 不能为空" >&2; exit 2; } ;;
     --profile=*) PROFILE="${a#*=}"; [ -n "$PROFILE" ] || { echo "--profile 不能为空" >&2; exit 2; } ;;
     --display-id=*)
@@ -131,7 +135,7 @@ fi
 PLATFORM=unknown
 if "${ADB[@]}" shell "[ -d /data/ylog/uniview_exception ]" >/dev/null 2>&1; then
   PLATFORM=sprd_uniview
-elif "${ADB[@]}" shell "[ -d /data/aee_exp ] || [ -d /data/vendor/aee_exp ] || [ -d /data/vendor/mtklog/aee_exp ]" >/dev/null 2>&1; then
+elif "${ADB[@]}" shell "[ -d /data/aee_exp ] || [ -d /data/vendor/aee_exp ] || [ -d /data/vendor/mtklog/aee_exp ] || [ -d /data/mtklog/aee_exp ]" >/dev/null 2>&1; then
   PLATFORM=mtk_aee
 fi
 printf 'platform=%s\nsince_epoch=%s\n' "$PLATFORM" "$SINCE_EPOCH" > "$RAW/platform.txt"
@@ -178,8 +182,9 @@ if [ -n "$STEPS_LOG" ]; then
   tail -n 200 "$STEPS_LOG" > "$RAW/recent_steps.log" || true
 fi
 
-# tombstones 基线：首次采集建立基线不误报旧文件；后续或显式 --tombstones-before 做增量比对
-BASELINE="$ROOT/logs/incidents/.tombstones_baseline.txt"
+# tombstones 基线：按设备+profile 隔离；首次采集建立基线不误报旧文件，后续或 --tombstones-before 做增量比对
+SAFE_KEY=$(printf '%s_%s' "$ANDROID_SERIAL" "$PROFILE_NAME" | tr -cd 'A-Za-z0-9_.-')
+BASELINE="$ROOT/logs/incidents/.tombstones_baseline_${SAFE_KEY}.txt"
 mkdir -p "$ROOT/logs/incidents"
 if [ -n "$TOMB_BEFORE" ]; then
   cp "$TOMB_BEFORE" "$RAW/tombstones_before.txt"
@@ -197,9 +202,11 @@ if [ -z "${JAVAC:-}" ] || [ -z "${JAVA:-}" ]; then
   echo "缺少 JDK（JAVAC/JAVA），无法运行归因分析" >&2
   exit 1
 fi
-CLASSES="$ROOT/build/incident_tool"
-rm -rf "$CLASSES"
-mkdir -p "$CLASSES"
+CLASSES="$(mktemp -d "${TMPDIR:-/tmp}/controlmonkey_incident.XXXXXX")"
+cleanup_classes() {
+  rm -rf "$CLASSES"
+}
+trap cleanup_classes EXIT
 "$JAVAC" -d "$CLASSES" \
   "$ROOT/src/java/controlmonkey/Json.java" \
   "$ROOT/src/java/controlmonkey/IncidentInput.java" \

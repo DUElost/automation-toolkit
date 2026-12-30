@@ -171,7 +171,8 @@ if [ "$MODE" = "solo" ]; then
     IDS_OPT=" --scenario-ids=$SCENARIO_IDS"
   fi
   echo "---- Scenario mode=A catalog=$(basename "$CATALOG") profile=$PROFILE_ARG display=$DISPLAY_ID ----"
-  RUN_START_EPOCH=$(date +%s)
+  _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')
+  case "$_dev_now" in ''|*[!0-9]*) RUN_START_EPOCH=$(date +%s) ;; *) RUN_START_EPOCH="$_dev_now" ;; esac
   set +e
   "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin controlmonkey.ScenarioDevice --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --scenarios=$CAT_DEV --scenario-report=$REPORT_DEV$IDS_OPT" 2>&1 | tee "$RUN_LOG"
   rc=${PIPESTATUS[0]}
@@ -188,7 +189,8 @@ else
   fi
   echo "---- Scenario mode=B catalog=$(basename "$CATALOG") interval=$INTERVAL steps=$STEPS ----"
   rm -f "$REPORT"
-  RUN_START_EPOCH=$(date +%s)
+  _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')
+  case "$_dev_now" in ''|*[!0-9]*) RUN_START_EPOCH=$(date +%s) ;; *) RUN_START_EPOCH="$_dev_now" ;; esac
   set +e
   "${RUN_ARGS[@]}" 2>&1 | tee "$RUN_LOG"
   rc=${PIPESTATUS[0]}
