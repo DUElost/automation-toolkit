@@ -36,9 +36,8 @@ final class ScenarioConductor {
     private long activeAt;
     private int baseFail;
     private int baseEmpty;
-    private int crashBefore;
-    private int tombBefore;
-    private String cameraBefore = "";
+    private double crashSince;
+    private String tombBefore = "";
     private HashSet<String> baseVisited = new HashSet<String>();
     private HashSet<String> basePages = new HashSet<String>();
 
@@ -85,7 +84,8 @@ final class ScenarioConductor {
         }
     }
 
-    void finish(int lastStep) {
+    /** Finalizes active scenario, writes report; returns true if any scenario failed. */
+    boolean finish(int lastStep) {
         if (active) {
             finishActive(lastStep);
         }
@@ -96,8 +96,10 @@ final class ScenarioConductor {
                 ok++;
             }
         }
+        int failed = entries.size() - ok;
         p("[Scenario] SUMMARY mode=B total=" + entries.size() + " ok=" + ok
-                + " failed=" + (entries.size() - ok) + " remaining=" + (scenarios.size() - nextIndex));
+                + " failed=" + failed + " remaining=" + (scenarios.size() - nextIndex));
+        return failed > 0;
     }
 
     private void startScenario(int step) {
@@ -115,9 +117,8 @@ final class ScenarioConductor {
         basePages = new HashSet<String>(sPages.keySet());
         baseFail = sInjectedFail;
         baseEmpty = sEmptyTree;
-        crashBefore = ScenarioDevice.crashCount();
-        tombBefore = ScenarioDevice.tombstoneCount();
-        cameraBefore = ScenarioDevice.cameraPid();
+        crashSince = System.currentTimeMillis() / 1000.0;
+        tombBefore = ScenarioDevice.tombstoneSnapshot();
         injectAt = SystemClock.uptimeMillis();
         active = true;
         observed = false;
@@ -136,7 +137,6 @@ final class ScenarioConductor {
         if (!active || activeDef == null) {
             return;
         }
-        boolean changed = false;
         ScenarioObservation obs = ScenarioDevice.observe(needLog, needBattery);
         lastObs = obs;
         lastMatched = ScenarioJudge.matched(obs, activeDef.observe, baselineLog);
@@ -147,7 +147,6 @@ final class ScenarioConductor {
         if (!observed && lastUnmatched.isEmpty()) {
             observed = true;
             observedObs = obs;
-            changed = true;
             events.add("observe@step=" + step + ":ok=1");
             if (log) {
                 p("[Scenario] step=" + step + " id=" + activeDef.id
@@ -160,23 +159,22 @@ final class ScenarioConductor {
             p("[Scenario] step=" + step + " id=" + activeDef.id
                     + " phase=observe ok=0 matched=" + lastMatched.size()
                     + "/" + activeDef.observe.size() + " nodes=" + obs.nodes);
-        } else if (changed && log) {
-            p("[Scenario] step=" + step + " id=" + activeDef.id + " phase=observe ok=1");
         }
     }
 
     private void finishActive(int step) {
+        if (!observed) {
+            tryObserve(step, false);
+        }
         p("[Scenario] step=" + step + " id=" + activeDef.id + " phase=cleanup");
         boolean cleanupOk = ScenarioDevice.execCommands(activeDef.cleanup);
         events.add("cleanup@step=" + step + ":ok=" + (cleanupOk ? 1 : 0));
         p("[Scenario] step=" + step + " id=" + activeDef.id + " phase=cleanup ok="
                 + (cleanupOk ? 1 : 0));
-        ScenarioObservation after = ScenarioDevice.waitRecovery(baseline, needLog);
+        ScenarioObservation after = ScenarioDevice.waitRecovery(baseline);
         boolean recovered = ScenarioJudge.isRecovered(baseline, after, false);
-        int crashAfter = ScenarioDevice.crashCount();
-        int tombAfter = ScenarioDevice.tombstoneCount();
-        boolean crashNew = crashAfter > crashBefore;
-        boolean tombNew = tombAfter > tombBefore;
+        boolean crashNew = ScenarioDevice.crashCountSince(crashSince) > 0;
+        boolean tombNew = !ScenarioDevice.tombstoneSnapshot().equals(tombBefore);
         // Mode B runs concurrently with engine actions; engine may legitimately launch camera.
         // Only treat a leftover debug MainActivity as a scenario residual.
         boolean residual = ScenarioDevice.mainActivityResidual();

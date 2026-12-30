@@ -14,7 +14,7 @@
 #   --replay: off|legacy|auto（默认 legacy；auto: heuristic 保留现触发 + 动态 10% 比例预算，
 #             fastbot 仅 mode==2 触发 + 5% 预算；兼容位置参数 0/1/非 0）
 #   --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；>0 启用 waitRoot2 并同时汇报 raw/final 空窗口率）
-#   --scenarios / --scenario-ids / --scenario-interval-steps: 模式 B 并发场景注入（本地 JSON 自动推送设备端）
+#   --scenarios / --scenario-ids / --scenario-interval-steps / --scenario-report: 模式 B 并发场景注入（本地 JSON 自动推送设备端）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -48,7 +48,7 @@ DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCE
 DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""; PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
 REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
-SCENARIOS_LOCAL_SRC=""; SCENARIOS_ARG=""; SCENARIO_IDS=""; SCENARIO_INTERVAL=20
+SCENARIOS_LOCAL_SRC=""; SCENARIOS_ARG=""; SCENARIO_IDS=""; SCENARIO_INTERVAL=20; SCENARIO_REPORT_DEV=""
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
 _pos=0
 for a in "$@"; do
@@ -104,6 +104,12 @@ for a in "$@"; do
     --scenario-ids=*)
       SCENARIO_IDS="${a#*=}"
       [ -n "$SCENARIO_IDS" ] || { echo "--scenario-ids 不能为空" >&2; exit 2; }
+      case "$SCENARIO_IDS" in *[!A-Za-z0-9_,.-]*) echo "无效 --scenario-ids=$SCENARIO_IDS" >&2; exit 2 ;; esac
+      ;;
+    --scenario-report=*)
+      SCENARIO_REPORT_DEV="${a#*=}"
+      [ -n "$SCENARIO_REPORT_DEV" ] || { echo "--scenario-report 不能为空" >&2; exit 2; }
+      case "$SCENARIO_REPORT_DEV" in *[!A-Za-z0-9_./-]*) echo "无效 --scenario-report=$SCENARIO_REPORT_DEV（仅允许字母数字 _ . / -）" >&2; exit 2 ;; esac
       ;;
     --scenario-interval-steps=*)
       SCENARIO_INTERVAL="${a#*=}"
@@ -213,6 +219,9 @@ if [ -n "$SCENARIOS_LOCAL_SRC" ]; then
   SCENARIO_OPTS=" --scenarios=$SCENARIOS_ARG --scenario-interval-steps=$SCENARIO_INTERVAL"
   if [ -n "$SCENARIO_IDS" ]; then
     SCENARIO_OPTS="$SCENARIO_OPTS --scenario-ids=$SCENARIO_IDS"
+  fi
+  if [ -n "$SCENARIO_REPORT_DEV" ]; then
+    SCENARIO_OPTS="$SCENARIO_OPTS --scenario-report=$SCENARIO_REPORT_DEV"
   fi
 fi
 

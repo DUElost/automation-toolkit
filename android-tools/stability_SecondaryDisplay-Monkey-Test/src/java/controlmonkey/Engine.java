@@ -66,15 +66,20 @@ public final class Engine {
         if (conductor != null) {
             conductor.start();
         }
-        runLoop(conductor);
-        if (conductor != null) {
-            conductor.finish(sStepsDone);
+        boolean scenarioFailed = false;
+        int finalStep = sCurStep;
+        try {
+            finalStep = runLoop(conductor);
+        } finally {
+            if (conductor != null) {
+                scenarioFailed = conductor.finish(Math.max(finalStep, sCurStep));
+            }
         }
         printSummary();
         Artifacts.writeSummaryJson();
         Artifacts.writeDialogsJson();
         Artifacts.writeTransitions();
-        System.exit(0);
+        System.exit(scenarioFailed ? 1 : 0);
     }
 
     private static void initState() {
@@ -130,20 +135,19 @@ public final class Engine {
         sReplayCnt = 0;
     }
 
-    private static void runLoop(ScenarioConductor conductor) {
+    private static int runLoop(ScenarioConductor conductor) {
         int step = 0;
         int emptyStreak = 0;
-        ScenarioObservation lastObs = null;
         while (true) {
             if (sMaxSteps > 0 && step >= sMaxSteps) {
                 break;
             }
             sCurStep = step;
-            if (conductor != null) {
-                conductor.beforeStep(step);
-            }
             if (sRuntimeMs > 0 && SystemClock.uptimeMillis() - sStartTime >= sRuntimeMs) {
                 break;
+            }
+            if (conductor != null) {
+                conductor.beforeStep(step);
             }
             AccessibilityNodeInfo root = A11yTree.getRoot2();
             if (root == null) {
@@ -252,6 +256,7 @@ public final class Engine {
             }
             SystemClock.sleep(sleep);
         }
+        return step;
     }
 
     private static void printSummary() {

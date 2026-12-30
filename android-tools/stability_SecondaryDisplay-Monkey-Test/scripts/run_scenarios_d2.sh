@@ -9,10 +9,11 @@
 #       [--mode=solo|concurrent] [--steps=N] [--throttle-ms=MS] [--seed=N]
 #       [--decider=heuristic|fastbot] [--scenario-interval-steps=N]
 # 默认: catalog=scenarios/mly_lx2.json profile=mly_lx2 mode=solo report=logs/scenario_report.json
-#       concurrent 默认 steps=60 throttle=500 seed=0 decider=heuristic interval=20
+#       concurrent 默认 steps=85 throttle=500 seed=0 decider=heuristic interval=10（覆盖全部 8 场景）
 # 说明:
 #  - 引擎/dex 与 catalog 自动推送设备端；scenario_report.json 拉取到 --report（logs/ 已 gitignore）
 #  - 场景 cleanup 必须包含恢复操作；脚本退出时额外执行电池 reset / 触点 CANCEL / 预览与壁纸选择器 close 兜底
+#  - concurrent + heuristic 默认向 run_control_d2.sh 追加 --replay=off（如需回放请直接调 run_control_d2.sh）
 #  - 原始日志与报告不入库，仓库仅保存脱敏证据摘要
 set -euo pipefail
 
@@ -35,7 +36,7 @@ DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""
 SCENARIO_IDS=""
 MODE=solo
 REPORT="$ROOT/logs/scenario_report.json"
-STEPS=60; THROTTLE=500; SEED=0; DECIDER=heuristic; INTERVAL=20
+STEPS=85; THROTTLE=500; SEED=0; DECIDER=heuristic; INTERVAL=10
 PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCEL_Y=""
 
@@ -62,7 +63,7 @@ for a in "$@"; do
     --decider=*) DECIDER="${a#*=}" ;;
     --scenario-interval-steps=*) INTERVAL="${a#*=}" ;;
     --help|-h)
-      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     --*) echo "未知参数: $a" >&2; exit 2 ;;
@@ -116,6 +117,7 @@ if [ -z "${ANDROID_SERIAL:-}" ]; then
     fi
   fi
 fi
+export ANDROID_SERIAL
 ADB=("$ADB_BIN" -s "$ANDROID_SERIAL")
 
 cleanup_safety() {

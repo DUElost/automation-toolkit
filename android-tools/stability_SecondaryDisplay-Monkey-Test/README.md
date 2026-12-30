@@ -202,7 +202,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ./scripts/run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
   --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] \
-  [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b]
+  [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b --scenario-report=<device path>]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -258,6 +258,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 ./tools/run_tests.sh scenario                                    # 等价设备场景回归（报告写入 build/scenario_report.json）
 
 # 模式 B（concurrent）：与 ControlMonkey 并发，在指定步数间隔注入事件并关联引擎日志
+# 默认 steps=85 / scenario-interval-steps=10（覆盖全部 8 场景）；heuristic 默认追加 --replay=off
 ./scripts/run_scenarios_d2.sh --mode=concurrent --steps=90 --scenario-interval-steps=10
 ```
 
@@ -527,7 +528,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ### P3-M1：外部事件场景注入器（2026-12-30）
 
-- 引擎：`bin/ControlMonkey.dex` 90,132 B，md5 `6855518aa7eee13188c36524774cacbe`（含 P3-M1 场景模块）。
+- 引擎：`bin/ControlMonkey.dex` 90,612 B，md5 `c801750f09d09a0225dde9d64828fe3e`（含 P3-M1 场景模块）。
 - 新增 `scenarios/mly_lx2.json`（8 场景）与 `scripts/run_scenarios_d2.sh`（模式 A/B）、`tools/run_tests.sh scenario`；
   纯逻辑模块 `Json/ScenarioObservation/ScenarioJudge/ScenarioCatalog/ScenarioReport`，设备侧 `ScenarioDevice`（模式 A 执行器，
   无障碍 `ACTION_CLICK` 精确点击 MainActivity 调试按钮）与 `ScenarioConductor`（模式 B 并发注入）。
@@ -538,11 +539,11 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   在步数间隔注入场景并输出 `[Scenario] step=.. id=.. phase=inject|observe|cleanup ok=..`；报告记录 `inject_step/cleanup_step/
   new_pages_during/new_elements/fails_during/empties_during/events[]`（事件期间引擎 fail/空窗不隐藏）。
 - `mode_camera` 过场页：`ScenarioJudge.isModeCamera` 显式识别 `com.android.externaldisplay:id/mode_camera`（nodes=5）并记录 `loading_seen`。
-- 验证：host `368` checks / device `384` checks / e2e `7` checks 通过；模式 A 全量 8/8 通过
+- 验证：host `369` checks / device `385` checks / e2e `7` checks 通过；模式 A 全量 8/8 通过
   （observed 8、recovered 8、new_pages 8、new_elements 21、loading_seen 1、crashes/tombstones/residual 0，
   camera_preview 命中 `loading=true`）；模式 B 全量 8 场景（steps=85, interval=10）`total=8 ok=8 failed=0 observed=8 recovered=8
-  new_pages=8 new_elements=21 loading_seen=1 crashes/tombstones/residual=0 fails_during=3 empties_during=5`
-  （引擎 `SUMMARY steps=80 ok=77 fail=3 empty=5 uniqueNodes=13 pages=11`），`[Scenario]` 时间线标记与报告 `events[]` 一致。
+  new_pages=8 new_elements=22 loading_seen=1 crashes/tombstones/residual=0 fails_during=3 empties_during=5`
+  （引擎 `SUMMARY steps=80 ok=77 fail=3 empty=5 uniqueNodes=11 pages=11`），`[Scenario]` 时间线标记与报告 `events[]` 一致。
   详见 `evidence/p3_m1_scenarios_20261230.md`。
 
 ## 实测结果（2026-12-24）

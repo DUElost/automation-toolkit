@@ -152,8 +152,9 @@ final class ScenarioJudge {
         return unmatched(obs, preds, baselineLog).isEmpty();
     }
 
-    static boolean isModeCamera(String pkg, int nodes, List<String> rids) {
-        if (nodes != 5 || pkg == null || !pkg.contains("com.android.externaldisplay")) {
+    static boolean isModeCamera(String pkg, String shellPkg, int nodes, List<String> rids) {
+        if (nodes != 5 || pkg == null || shellPkg == null
+                || shellPkg.length() == 0 || !pkg.contains(shellPkg)) {
             return false;
         }
         if (rids != null) {

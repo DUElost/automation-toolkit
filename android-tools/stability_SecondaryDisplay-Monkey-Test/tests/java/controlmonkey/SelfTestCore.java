@@ -1093,9 +1093,14 @@ final class SelfTestCore {
 
         ArrayList<String> rids = new ArrayList<String>();
         rids.add("com.android.externaldisplay:id/mode_camera");
-        check(ScenarioJudge.isModeCamera("com.android.externaldisplay", 5, rids), "mode camera loading");
-        check(!ScenarioJudge.isModeCamera("com.android.externaldisplay", 6, rids), "mode camera node count");
-        check(!ScenarioJudge.isModeCamera("com.other", 5, rids), "mode camera pkg");
+        check(ScenarioJudge.isModeCamera("com.android.externaldisplay",
+                "com.android.externaldisplay", 5, rids), "mode camera loading");
+        check(!ScenarioJudge.isModeCamera("com.android.externaldisplay",
+                "com.android.externaldisplay", 6, rids), "mode camera node count");
+        check(!ScenarioJudge.isModeCamera("com.other",
+                "com.android.externaldisplay", 5, rids), "mode camera pkg");
+        check(!ScenarioJudge.isModeCamera("com.android.externaldisplay",
+                "", 5, rids), "mode camera empty shell pkg");
 
         ArrayList<String> newEls = ScenarioJudge.newElements(base.elements, cur.elements);
         eqi(1, newEls.size(), "scenario new elements");

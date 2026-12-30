@@ -36,6 +36,11 @@ public final class ScenarioDevice {
             return;
         }
         sProfile = profile;
+        int[] size = Platform.detectDisplaySize(sProfile.displayId);
+        if (size != null && size[0] > 0 && size[1] > 0) {
+            sProfile.width = size[0];
+            sProfile.height = size[1];
+        }
         if (sMaxDepth <= 0) {
             sMaxDepth = 12;
         }
@@ -46,6 +51,10 @@ public final class ScenarioDevice {
             }
             scenarios = ScenarioCatalog.load(cfg.scenarios);
             scenarios = ScenarioCatalog.filter(scenarios, cfg.scenarioIds);
+            scenarios = ScenarioCatalog.filterMode(scenarios, "solo");
+            if (scenarios.isEmpty()) {
+                throw new IllegalArgumentException("no scenarios support solo mode");
+            }
         } catch (IllegalArgumentException e) {
             System.err.println("[Scenario] " + e.getMessage());
             System.exit(2);
@@ -96,8 +105,8 @@ public final class ScenarioDevice {
         e.baselineNodes = baseline.nodes;
         e.baselinePkg = baseline.pkg;
         e.baselinePageKey = baseline.pageKey;
-        int crashBefore = crashCount();
-        int tombBefore = tombstoneCount();
+        double crashSince = System.currentTimeMillis() / 1000.0;
+        String tombBefore = tombstoneSnapshot();
         String cameraBefore = cameraPid();
         boolean needLog = hasLogPredicate(sc.observe);
         boolean needBattery = hasBatteryPredicate(sc.observe);
@@ -134,15 +143,15 @@ public final class ScenarioDevice {
             p("[Scenario] id=" + sc.id + " phase=cleanup");
             e.cleanupOk = execCommands(sc.cleanup);
         }
-        ScenarioObservation after = waitRecovery(baseline, needLog);
+        ScenarioObservation after = waitRecovery(baseline);
         e.afterDisplayOn = after.displayOn;
         e.afterNodes = after.nodes;
         e.afterWins = after.wins;
         e.afterPkg = after.pkg;
         e.afterPageKey = after.pageKey;
         e.recovered = ScenarioJudge.isRecovered(baseline, after, true);
-        boolean crashNew = crashCount() > crashBefore;
-        boolean tombNew = tombstoneCount() > tombBefore;
+        boolean crashNew = crashCountSince(crashSince) > 0;
+        boolean tombNew = !tombstoneSnapshot().equals(tombBefore);
         String cameraAfter = cameraPid();
         boolean cameraResidual = cameraAfter.length() > 0 && cameraBefore.length() == 0;
         boolean mainResidual = mainActivityResidual();
@@ -203,10 +212,10 @@ public final class ScenarioDevice {
         }
     }
 
-    static ScenarioObservation waitRecovery(ScenarioObservation baseline, boolean needLog) {
+    static ScenarioObservation waitRecovery(ScenarioObservation baseline) {
         ScenarioObservation obs = null;
         for (int i = 0; i < 15; i++) {
-            obs = observe(needLog);
+            obs = observe(false);
             if (ScenarioJudge.isRecovered(baseline, obs, true)) {
                 return obs;
             }
@@ -277,7 +286,7 @@ public final class ScenarioDevice {
                 }
             }
             o.pageKey = Integer.toHexString(key.toString().hashCode());
-            o.loading = ScenarioJudge.isModeCamera(o.pkg, o.nodes, o.rids);
+            o.loading = ScenarioJudge.isModeCamera(o.pkg, sProfile.shellPkg, o.nodes, o.rids);
         }
         if (needLog) {
             o.logText = logSnapshot();
@@ -402,7 +411,8 @@ public final class ScenarioDevice {
 
     static String shellCapture(String cmd) {
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", cmd});
+            Process p = new ProcessBuilder("sh", "-c", cmd)
+                    .redirectErrorStream(true).start();
             BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
             StringBuilder sb = new StringBuilder();
             String line;
@@ -410,10 +420,6 @@ public final class ScenarioDevice {
                 sb.append(line).append('\n');
             }
             reader.close();
-            BufferedReader err = new BufferedReader(new InputStreamReader(p.getErrorStream()));
-            while (err.readLine() != null) {
-            }
-            err.close();
             p.waitFor();
             return sb.toString();
         } catch (Exception e) {
@@ -423,15 +429,12 @@ public final class ScenarioDevice {
 
     static int shell(String cmd) {
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", cmd});
+            Process p = new ProcessBuilder("sh", "-c", cmd)
+                    .redirectErrorStream(true).start();
             BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
             while (reader.readLine() != null) {
             }
             reader.close();
-            BufferedReader err = new BufferedReader(new InputStreamReader(p.getErrorStream()));
-            while (err.readLine() != null) {
-            }
-            err.close();
             return p.waitFor();
         } catch (Exception e) {
             return -1;
@@ -442,12 +445,28 @@ public final class ScenarioDevice {
         return shellCapture("logcat -d -v brief -t 1500 2>/dev/null");
     }
 
-    static int crashCount() {
-        String out = shellCapture("logcat -d -b crash -v brief -t 200 2>/dev/null");
+    /** Count crash-buffer events newer than the epoch timestamp (survives ring rotation). */
+    static int crashCountSince(double sinceEpochSec) {
+        String out = shellCapture("logcat -d -b crash -v epoch 2>/dev/null");
         String[] lines = out.split("\\n");
         int n = 0;
         for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
+            String line = lines[i].trim();
+            if (line.length() == 0) {
+                continue;
+            }
+            int sp = line.indexOf(' ');
+            if (sp <= 0) {
+                continue;
+            }
+            try {
+                double ts = Double.parseDouble(line.substring(0, sp));
+                if (ts + 0.001 < sinceEpochSec) {
+                    continue;
+                }
+            } catch (NumberFormatException e) {
+                continue;
+            }
             if (line.contains("FATAL EXCEPTION") || line.contains("ANR in ")) {
                 n++;
             }
@@ -455,13 +474,9 @@ public final class ScenarioDevice {
         return n;
     }
 
-    static int tombstoneCount() {
-        String out = shellCapture("ls /data/tombstones 2>/dev/null | wc -l").trim();
-        try {
-            return Integer.parseInt(out);
-        } catch (Exception e) {
-            return 0;
-        }
+    /** Tombstone listing snapshot (name/mtime/size changes detect rotation). */
+    static String tombstoneSnapshot() {
+        return shellCapture("ls -l /data/tombstones 2>/dev/null");
     }
 
     static String cameraPid() {
@@ -471,7 +486,8 @@ public final class ScenarioDevice {
     static boolean mainActivityResidual() {
         for (int i = 0; i < 6; i++) {
             String out = shellCapture("dumpsys activity activities 2>/dev/null | grep -E "
-                    + "'(topResumedActivity|mResumedActivity).*com.android.externaldisplay/.MainActivity' | head -1");
+                    + "'(topResumedActivity|mResumedActivity).*" + sProfile.shellPkg
+                    + "/.MainActivity' | head -1");
             if (out.trim().length() == 0) {
                 return false;
             }
