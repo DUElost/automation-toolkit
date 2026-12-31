@@ -30,6 +30,7 @@ final class IncidentInput {
     String scenarioReportJson = "";
     String stepsLog = "";
     ArrayList<String> modeCameraPages = new ArrayList<String>();
+    ArrayList<String> expectedModeCameraPages = new ArrayList<String>();
     ArrayList<String> pageFiles = new ArrayList<String>();
     ArrayList<String> rawFiles = new ArrayList<String>();
 }

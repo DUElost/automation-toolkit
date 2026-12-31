@@ -82,13 +82,18 @@ final class IncidentPackager {
                 if (pageFiles[i].getName().endsWith(".xml")) {
                     String content = read(pageFiles[i]);
                     if (content.contains("mode_camera")) {
-                        in.modeCameraPages.add(pageFiles[i].getName());
+                        if (content.contains("camera_launch_cover")) {
+                            in.expectedModeCameraPages.add(pageFiles[i].getName());
+                        } else {
+                            in.modeCameraPages.add(pageFiles[i].getName());
+                        }
                     }
                 }
             }
         }
         Collections.sort(in.pageFiles);
         Collections.sort(in.modeCameraPages);
+        Collections.sort(in.expectedModeCameraPages);
         in.rawFiles = listRawFiles(raw, "");
         return in;
     }
