@@ -579,9 +579,11 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - `fallback`：logcat 原始缓冲区 fallback 规则 `camera_crash` / `externaldisplay_crash` / `systemui_crash` / `other_crash` /
     `anr` / `native_tombstone`；平台已知时置信度降级至 0.55–0.60，仅作交叉验证；
   - `controlmonkey`：`display_off`（采集时实时 OFF 0.95 / summary off 0.70）、`scenario_failure`（0.80）、
-    失败场景的 `window_stuck/mode_camera`（0.90）；`candidate`：`injection_fail_transient`（0.65；伴随异常证据 0.45）、
-    页面快照含 mode_camera（0.65）；
-  - `expected`：正常通过的 `camera_preview` loading、通过的 `battery_low_15` 软灭屏空窗，不判为缺陷。
+    失败场景的 `window_stuck/mode_camera`（0.90）；`candidate`：高失败率或伴随 crash/tombstone/anr 的 `injection_fail_transient`
+    （0.65/0.45）、非 launch-cover 的 mode_camera 页面快照（0.65）；
+  - `info`：低失败率（<1%）`injection_fail_transient`（0.40）、`platform_info` 通用平台事件（0.80，不单独升级 verdict）；
+  - `expected`：正常通过的 `camera_preview` loading、含 `camera_launch_cover` 的 `mode_camera` 页面快照（0.80）、
+    通过的 `battery_low_15` 软灭屏空窗，不判为缺陷。
 - `incident.json` 含 `raw_files`/`findings[]`（kind/disposition/confidence/process/timestamp/signature/occurrences/evidence/summary）
   与 `summary`（含 `platform`、`verdict`：`confirmed_platform_defect` / `confirmed_defect` / `controlmonkey_anomaly` /
   `anomaly_candidate` / `expected_transition` / `no_issue`）；`report.md` 为表格摘要。

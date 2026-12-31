@@ -1400,6 +1400,49 @@ final class SelfTestCore {
                 "incident mode camera failing disposition");
         eq("controlmonkey_anomaly", IncidentAnalyzer.verdict(ex, cf),
                 "incident controlmonkey verdict");
+
+        // Expected camera launch-cover page and low-rate transient/platform-info findings do not fail.
+        File raw3 = new File(tmpDir, "controlmonkey_incident_selftest_pages");
+        deleteTree(raw3);
+        Artifacts.writeText(raw3.getAbsolutePath() + "/controlmonkey/pages/page-cover.xml",
+                "<node resource-id=\"com.android.externaldisplay:id/camera_launch_cover\"/>"
+                + "<node resource-id=\"com.android.externaldisplay:id/mode_camera\"/>");
+        Artifacts.writeText(raw3.getAbsolutePath() + "/controlmonkey/pages/page-stuck.xml",
+                "<node resource-id=\"com.android.externaldisplay:id/mode_camera\"/>");
+        IncidentInput pi = IncidentPackager.loadRaw(raw3.getAbsolutePath(), "inc-pages",
+                "unit", "mly_lx2", 2, "com.myos.camera", "com.android.externaldisplay");
+        eqi(1, pi.expectedModeCameraPages.size(), "incident expected cover page list");
+        eqi(1, pi.modeCameraPages.size(), "incident non-cover page list");
+        ArrayList<IncidentFinding> pif = IncidentAnalyzer.analyze(pi);
+        eqi(2, countIncidentKind(pif, "window_stuck/mode_camera"), "incident cover/stuck pages");
+        boolean sawExpectedPage = false;
+        boolean sawCandidatePage = false;
+        for (int i = 0; i < pif.size(); i++) {
+            IncidentFinding f = pif.get(i);
+            if (f.kind.equals("window_stuck/mode_camera") && f.disposition.equals("expected")) {
+                sawExpectedPage = true;
+            }
+            if (f.kind.equals("window_stuck/mode_camera") && f.disposition.equals("candidate")) {
+                sawCandidatePage = true;
+            }
+        }
+        check(sawExpectedPage && sawCandidatePage, "incident cover page expected vs non-cover candidate");
+
+        IncidentInput ep = new IncidentInput();
+        ep.platformName = "sprd_uniview";
+        ep.expectedModeCameraPages.add("page-2.xml");
+        ep.platformEvents.add("1798618000|10|/data/ylog/uniview_event/107000003/unievent_info");
+        ep.summaryJson = "{\"steps\":33275,\"ok\":33273,\"fail\":2,\"empty\":0}";
+        ArrayList<IncidentFinding> epf = IncidentAnalyzer.analyze(ep);
+        eq("info", findIncidentKind(epf, "injection_fail_transient").disposition,
+                "incident low-rate injection fail info");
+        eq("platform_info", findIncidentKind(epf, "platform_event").disposition,
+                "incident platform info disposition");
+        eq("expected", findIncidentKind(epf, "window_stuck/mode_camera").disposition,
+                "incident expected page disposition");
+        eq("expected_transition", IncidentAnalyzer.verdict(ep, epf),
+                "incident info-only expected verdict");
+        deleteTree(raw3);
         deleteTree(raw2);
     }
 

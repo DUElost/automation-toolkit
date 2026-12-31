@@ -338,6 +338,18 @@ final class IncidentAnalyzer {
                 }
             }
         }
+        for (int i = 0; i < in.expectedModeCameraPages.size(); i++) {
+            String page = in.expectedModeCameraPages.get(i);
+            IncidentFinding f = new IncidentFinding();
+            f.kind = "window_stuck/mode_camera";
+            f.confidence = 0.8;
+            f.disposition = "expected";
+            f.process = in.shellPkg;
+            f.signature = "expected-page:" + page;
+            f.evidence.add("raw/controlmonkey/pages/" + page);
+            f.summary = "expected camera launch cover/mode_camera page snapshot " + page;
+            out.add(f);
+        }
         for (int i = 0; i < in.modeCameraPages.size(); i++) {
             String page = in.modeCameraPages.get(i);
             IncidentFinding f = new IncidentFinding();
@@ -395,16 +407,20 @@ final class IncidentAnalyzer {
         if (fail <= 0) {
             return;
         }
+        int steps = Json.integer(summary, "steps", 0);
+        boolean lowRate = steps > 0 && fail * 100 < steps;
         boolean hasCrash = hasCrashEvidence(out);
         IncidentFinding f = new IncidentFinding();
         f.kind = "injection_fail_transient";
-        f.disposition = "candidate";
-        f.confidence = hasCrash ? 0.45 : 0.65;
+        f.disposition = (hasCrash || !lowRate) ? "candidate" : "info";
+        f.confidence = hasCrash ? 0.45 : (lowRate ? 0.4 : 0.65);
         f.process = "";
         f.signature = "fail=" + fail;
         f.evidence.add("raw/controlmonkey/summary.json");
         f.summary = "summary reports " + fail + " injection failure(s)"
-                + (hasCrash ? " alongside crash/tombstone/anr evidence" : " without crash/tombstone/anr evidence");
+                + (hasCrash ? " alongside crash/tombstone/anr evidence"
+                : lowRate ? " below 1% transient threshold (" + steps + " steps)"
+                : " without crash/tombstone/anr evidence");
         out.add(f);
     }
 
@@ -534,7 +550,7 @@ final class IncidentAnalyzer {
             if (f.disposition.equals("controlmonkey")) {
                 cmAnomaly = true;
             }
-            if (f.disposition.equals("candidate") || f.disposition.equals("platform_info")) {
+            if (f.disposition.equals("candidate")) {
                 candidate = true;
             }
             if (f.disposition.equals("expected")) {
