@@ -683,11 +683,12 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ## P4-M3：流式步骤观测 steps.jsonl + 离线汇总 CLI + 事故取证接入（2027-01-01）
 
-- 引擎：`bin/ControlMonkey.dex` 143,800 B，md5 `95c6e74d74b049ef6b676672c88545e1`
+- 引擎：`bin/ControlMonkey.dex` 144,740 B，md5 `ebc4ce45bfdc0cb6361c4ef36e0c21f0`
 - **R6 流式 `steps.jsonl`**
   - 新增 `StepLog`：`BufferedWriter`(8KB) 流式追加，严禁整文件覆写；每 20 行批量 flush + `close()` flush；
     支持 `--steps-log=on|off`（默认 on）、`--steps-log-sample=N`（默认 1 全部，隔 N 采样）、`--steps-log-max-kb=N`（默认 8192KB=8MB）
-    硬体积上限，超限置 `truncated=true` 不再写；写 `summary.json` 的 `stepsLog/stepsLogLines/stepsLogBytes/stepsLogTruncated`；
+    硬体积上限，首次截断打印日志并置 `truncated=true`，异常分支同步置截断标志（8h 长跑建议按需 `--steps-log-max-kb=16384` 或 `--steps-log-sample=2`）；
+    写 `summary.json` 的 `stepsLog/stepsLogLines/stepsLogBytes/stepsLogTruncated`；
   - 每行 JSON 字段：`step/action/ok/target/pageStableKey/pageId/nodeCount/unique/newElements/emptyReason/mode`；
     Engine 正常步与 `SKIP_NO_WINDOW` 空窗步均记录；`run_control_d2.sh` 清理本轮 `steps.jsonl`，`monkey_d2_stp.sh`/`collect_incident_d2.sh` 拉取。
 - **离线汇总**
@@ -695,8 +696,10 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
     `--steps=FILE [--coverage=FILE] [--out=FILE] [--format=json|text] [--limit=N]`；
   - 输出 `step_summary.json`：`total/ok/fail/empty/okRate/emptyReasons/actionStates`、按页 `steps/ok/fail/empty/okRate/newElements/actions/actionStates`
     （按页停留/有效率/饱和状态曲线）以及 `head`/`tail` 最近 N 步操作轨迹；text 格式输出可读摘要；
-  - `collect_incident_d2.sh` 事故包拉取 `steps.jsonl` 并自动生成 `step_summary.json` / `step_summary.txt`。
-- 验证：host `583` checks + `STP_DRYRUN_OK`；device `599` checks；e2e `7` checks 通过；
+  - `collect_incident_d2.sh` 事故包拉取 `steps.jsonl` 并复用同一编译目录单次编译生成 `step_summary.json` / `step_summary.txt`；
+  - `StepSummaryCli` 流式按行读取、无 `--out` 时 stdout 仅输出纯结果（`STEP_SUMMARY_OK` 仅写 stderr/带 `--out` 时写 stdout），
+    校验 `json|text` 与 `limit>=0`；`summarize_steps_d2.sh` 原样 `"$@"` 透传支持空格路径。
+- 验证：host `583` checks + `STP_DRYRUN_OK` + `STEP_SUMMARY_CLI_OK`；device `599` checks；e2e `7` checks 通过；
   真机 10 步 `steps.jsonl` 10 行（2320 B）与 `summary.json stepsLogLines=10` 一致，incident 包生成 `step_summary.json/txt`
   （`total=10 ok=10 okRate=100 actionStates={valid:3,saturated:1} pages=3 tail=10`）。详见 `evidence/p4_m3_steps_observability_20270101.md`。
 

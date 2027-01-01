@@ -22,6 +22,7 @@ final class StepLog {
     private int pendingFlush;
     private long bytes;
     private boolean truncated;
+    private boolean truncationLogged;
 
     private StepLog(Writer out, int sampleEvery, long maxBytes) {
         this.out = out;
@@ -84,6 +85,11 @@ final class StepLog {
             if (bytes + b.length > maxBytes) {
                 truncated = true;
                 sStepsLogTruncated = true;
+                if (!truncationLogged) {
+                    truncationLogged = true;
+                    p("[ControlMonkey] steps log truncated at " + bytes
+                            + " bytes (max=" + maxBytes + ")");
+                }
                 return;
             }
             out.write(s);
@@ -99,6 +105,7 @@ final class StepLog {
         } catch (Exception e) {
             p("[ControlMonkey] steps log write failed: " + e.getMessage());
             truncated = true;
+            sStepsLogTruncated = true;
         }
     }
 

@@ -1,5 +1,6 @@
 package controlmonkey;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +39,7 @@ final class StepAnalyzer {
         LinkedHashMap<String, Integer> emptyReasons = new LinkedHashMap<String, Integer>();
         LinkedHashMap<String, PageStat> pages = new LinkedHashMap<String, PageStat>();
         ArrayList<String> head = new ArrayList<String>();
-        ArrayList<String> tail = new ArrayList<String>();
+        ArrayDeque<String> tail = new ArrayDeque<String>();
         if (stepLines != null) {
             for (int i = 0; i < stepLines.size(); i++) {
                 String raw = stepLines.get(i);
@@ -94,16 +95,17 @@ final class StepAnalyzer {
                 ps.newElements += Json.integer(m, "newElements", 0);
                 Integer ac = ps.actions.get(action);
                 ps.actions.put(action, Integer.valueOf(ac == null ? 1 : ac.intValue() + 1));
-                if (head.size() < limit) {
+                if (limit > 0 && head.size() < limit) {
                     head.add(trimmed);
                 }
-                tail.add(trimmed);
-                if (tail.size() > limit) {
-                    tail.remove(0);
+                if (limit > 0) {
+                    tail.addLast(trimmed);
+                    if (tail.size() > limit) {
+                        tail.removeFirst();
+                    }
                 }
             }
         }
-        int[][] pageActionStates = new int[4][0];
         // coverage.json action states (threshold mirrors PageActionState: effects>0 VALID, attempts>=2 SATURATED).
         int[] globalStates = new int[4];
         LinkedHashMap<String, int[]> statesByPage = new LinkedHashMap<String, int[]>();
@@ -178,7 +180,7 @@ final class StepAnalyzer {
                     .append('}');
         }
         sb.append("],\"head\":").append(strArray(head))
-                .append(",\"tail\":").append(strArray(tail))
+                .append(",\"tail\":").append(strArray(new ArrayList<String>(tail)))
                 .append('}');
         return sb.toString();
     }
@@ -193,7 +195,7 @@ final class StepAnalyzer {
                 .append(" empty=").append(Json.integer(root, "empty", 0))
                 .append(" okRate=").append(root.get("okRate"))
                 .append(" pages=").append(Json.arr(root.get("pages")).size()).append('\n');
-        sb.append("actionStates ").append(root.get("actionStates")).append('\n');
+        sb.append("actionStates ").append(statesText(root.get("actionStates"))).append('\n');
         List<Object> pages = Json.arr(root.get("pages"));
         for (int i = 0; i < pages.size(); i++) {
             Map<String, Object> p = Json.obj(pages.get(i));
@@ -204,7 +206,7 @@ final class StepAnalyzer {
                     .append(" empty=").append(p.get("empty"))
                     .append(" okRate=").append(p.get("okRate"))
                     .append(" newElements=").append(p.get("newElements"))
-                    .append(" states=").append(p.get("actionStates"))
+                    .append(" states=").append(statesText(p.get("actionStates")))
                     .append('\n');
         }
         List<Object> tail = Json.arr(root.get("tail"));
@@ -213,6 +215,17 @@ final class StepAnalyzer {
             sb.append(tail.get(i)).append('\n');
         }
         return sb.toString();
+    }
+
+    private static String statesText(Object o) {
+        if (!(o instanceof Map)) {
+            return "{\"unvisited\":0,\"valid\":0,\"attempted\":0,\"saturated\":0}";
+        }
+        Map<String, Object> m = Json.obj(o);
+        return "{\"unvisited\":" + Json.integer(m, "unvisited", 0)
+                + ",\"valid\":" + Json.integer(m, "valid", 0)
+                + ",\"attempted\":" + Json.integer(m, "attempted", 0)
+                + ",\"saturated\":" + Json.integer(m, "saturated", 0) + "}";
     }
 
     private static String rate(int ok, int total) {

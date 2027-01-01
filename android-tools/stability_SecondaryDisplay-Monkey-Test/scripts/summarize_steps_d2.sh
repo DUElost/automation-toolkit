@@ -6,7 +6,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 # shellcheck source=../tools/toolchain.sh
 source "$ROOT/tools/toolchain.sh"
-ARGS="$*"
 if [ -z "${JAVAC:-}" ] || [ -z "${JAVA:-}" ]; then
   echo "缺少 JDK（JAVAC/JAVA）" >&2
   exit 1
@@ -18,5 +17,4 @@ trap cleanup EXIT
   "$ROOT/src/java/controlmonkey/Json.java" \
   "$ROOT/src/java/controlmonkey/StepAnalyzer.java" \
   "$ROOT/src/java/controlmonkey/StepSummaryCli.java"
-# shellcheck disable=SC2086
-"$JAVA" -cp "$CLASSES" controlmonkey.StepSummaryCli $ARGS
+"$JAVA" -cp "$CLASSES" controlmonkey.StepSummaryCli "$@"

@@ -201,7 +201,7 @@ public final class Engine {
                     }
                     p("step=" + step + " action=SKIP_NO_WINDOW");
                     if (stepLog != null) {
-                        stepLog.log(step, "SKIP_NO_WINDOW", 0, "-", sCurStableKey, sCurPageId,
+                        stepLog.log(step, "SKIP_NO_WINDOW", 0, "-", "", 0,
                                 0, sVisited.size(), 0, Empty.reasonName(reason), 0);
                     }
                     step++;
@@ -233,6 +233,7 @@ public final class Engine {
                 Artifacts.savePageXml(pageId, xml);
             }
             Pages.recordTransition();
+            int visitedBeforeAction = sVisited.size();
             int dlg = Dialogs.detectDialog(nodes);
             boolean normalChoose = false;
             if (dlg != 0) {
@@ -249,7 +250,6 @@ public final class Engine {
                 sDlgCount = 0;
                 normalChoose = true;
             }
-            int visitedBeforeAction = sVisited.size();
             if (normalChoose) {
                 Pages.updatePageStats(nodes);
                 boolean replayed = false;

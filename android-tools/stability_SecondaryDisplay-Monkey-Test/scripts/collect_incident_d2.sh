@@ -177,18 +177,6 @@ for p in $_page_names; do
   "${ADB[@]}" pull "$ARTIFACT_DIR/pages/$p" "$RAW/controlmonkey/pages/$p" >/dev/null 2>&1 || true
 done
 cp "$PROFILE_SRC" "$RAW/profile.properties" 2>/dev/null || true
-if [ -f "$RAW/controlmonkey/steps.jsonl" ]; then
-  if [ -z "${JAVAC:-}" ] || [ -z "${JAVA:-}" ]; then
-    echo "[incident] JDK missing, skip step summary" >&2
-  else
-    "$ROOT/scripts/summarize_steps_d2.sh" --steps="$RAW/controlmonkey/steps.jsonl" \
-      --coverage="$RAW/controlmonkey/coverage.json" --out="$OUT_DIR/step_summary.json" \
-      --format=json --limit=50 >/dev/null 2>&1 || true
-    "$ROOT/scripts/summarize_steps_d2.sh" --steps="$RAW/controlmonkey/steps.jsonl" \
-      --coverage="$RAW/controlmonkey/coverage.json" --out="$OUT_DIR/step_summary.txt" \
-      --format=text --limit=50 >/dev/null 2>&1 || true
-  fi
-fi
 
 if [ -n "$STEPS_LOG" ]; then
   tail -n 200 "$STEPS_LOG" > "$RAW/recent_steps.log" || true
@@ -226,11 +214,24 @@ trap cleanup_classes EXIT
   "$ROOT/src/java/controlmonkey/IncidentAnalyzer.java" \
   "$ROOT/src/java/controlmonkey/IncidentReport.java" \
   "$ROOT/src/java/controlmonkey/IncidentPackager.java" \
-  "$ROOT/src/java/controlmonkey/IncidentCli.java"
+  "$ROOT/src/java/controlmonkey/IncidentCli.java" \
+  "$ROOT/src/java/controlmonkey/StepAnalyzer.java" \
+  "$ROOT/src/java/controlmonkey/StepSummaryCli.java"
 
 "$JAVA" -cp "$CLASSES" controlmonkey.IncidentCli \
   --raw="$RAW" --out="$OUT_DIR" --id="$INCIDENT_ID" --trigger="$TRIGGER" \
   --profile="$PROFILE_NAME" --display-id="$DISPLAY_ID" \
   --camera-pkg="$CAMERA_PKG" --shell-pkg="$SHELL_PKG" --since-epoch="$SINCE_EPOCH"
+
+if [ -f "$RAW/controlmonkey/steps.jsonl" ]; then
+  "$JAVA" -cp "$CLASSES" controlmonkey.StepSummaryCli \
+    --steps="$RAW/controlmonkey/steps.jsonl" --coverage="$RAW/controlmonkey/coverage.json" \
+    --out="$OUT_DIR/step_summary.json" --format=json --limit=50 || \
+    echo "[incident] step_summary.json generation failed" >&2
+  "$JAVA" -cp "$CLASSES" controlmonkey.StepSummaryCli \
+    --steps="$RAW/controlmonkey/steps.jsonl" --coverage="$RAW/controlmonkey/coverage.json" \
+    --out="$OUT_DIR/step_summary.txt" --format=text --limit=50 || \
+    echo "[incident] step_summary.txt generation failed" >&2
+fi
 
 echo "[incident] dir: $OUT_DIR"

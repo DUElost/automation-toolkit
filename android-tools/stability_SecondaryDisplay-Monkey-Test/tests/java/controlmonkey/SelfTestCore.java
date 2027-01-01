@@ -1845,12 +1845,6 @@ final class SelfTestCore {
                     + "\"target\":\"t\",\"attempts\":-3,\"effects\":-2,\"fails\":-1,\"first\":0,\"last\":0}]}");
             PageActionState.reset();
             sHistoricalPages = new HashSet<String>();
-        sStepsLog = true;
-        sStepsLogSample = 1;
-        sStepsLogMaxBytes = 8L * 1024L * 1024L;
-        sStepsLogLines = 0;
-        sStepsLogBytes = 0;
-        sStepsLogTruncated = false;
             CoverageLedger.load();
             eqi(0, PageActionState.actionCount(), "coverage ledger mismatch skipped");
             check(!sHistoricalPages.contains("badpage"), "coverage ledger mismatch page skipped");
