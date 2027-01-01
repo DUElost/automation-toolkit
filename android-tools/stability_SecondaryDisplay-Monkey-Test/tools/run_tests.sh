@@ -3,7 +3,8 @@
 #   tools/run_tests.sh host   —— 宿主 JVM 纯逻辑测试（无需 Android SDK，CI 可跑）
 #   tools/run_tests.sh device —— 构建 dex 并在已连接设备上运行 DeviceSelfTest（需 adb + 副屏设备）
 #   tools/run_tests.sh e2e    —— 拉起副屏相机后运行 hardReset 真机 E2E（需 adb + 副屏设备）
-#   tools/run_tests.sh scenario —— 运行模式 A 设备场景回归（scripts/run_scenarios_d2.sh，需 adb + 副屏设备）
+#   tools/run_tests.sh scenario —— 运行模式 A 外部事件场景回归（scenarios/mly_lx2.json，需 adb + 副屏设备）
+#   tools/run_tests.sh paths  —— 运行 P4-M4 DSL 定向 UI 路径回归（scenarios/mly_lx2_paths.json，需 adb + 副屏设备）
 #   tools/run_tests.sh all    —— host + device
 # 环境变量: JAVAC / JAVA / D8 / ANDROID_JAR / ANDROID_HOME / ANDROID_SERIAL
 set -euo pipefail
@@ -58,6 +59,7 @@ PURE_SOURCES=(
   src/java/controlmonkey/Json.java
   src/java/controlmonkey/ScenarioObservation.java
   src/java/controlmonkey/ScenarioJudge.java
+  src/java/controlmonkey/FastbotStats.java
   src/java/controlmonkey/ScenarioCatalog.java
   src/java/controlmonkey/ScenarioReport.java
   src/java/controlmonkey/IncidentInput.java
@@ -130,6 +132,21 @@ run_host() {
     exit 1
   fi
   echo "STEP_SUMMARY_CLI_OK"
+  # P4-M4 A/B runner dry-run regression (plan output only, no device/adb call)
+  "$ROOT/scripts/run_ab_d2.sh" --dry-run --steps=12 --seeds=1,2 --modes=heuristic,fastbot \
+    --out-dir="$out/ab_dry" > "$out/ab_dryrun.txt"
+  grep -q "AB_DRY_RUN .*steps=12 .*normalize=on" "$out/ab_dryrun.txt"
+  grep -q "AB_RUN mode=heuristic seed=1" "$out/ab_dryrun.txt"
+  grep -q "AB_RUN mode=fastbot seed=2" "$out/ab_dryrun.txt"
+  if "$ROOT/scripts/run_ab_d2.sh" --dry-run --seeds=bad >/dev/null 2>&1; then
+    echo "AB_DRYRUN_INVALID_SEEDS_NOT_REJECTED" >&2
+    exit 1
+  fi
+  if "$ROOT/scripts/run_ab_d2.sh" --dry-run --modes=nope >/dev/null 2>&1; then
+    echo "AB_DRYRUN_INVALID_MODES_NOT_REJECTED" >&2
+    exit 1
+  fi
+  echo "AB_DRYRUN_OK"
 }
 
 find_serial() {
@@ -226,6 +243,10 @@ case "$mode" in
   device) run_device ;;
   e2e) run_e2e ;;
   scenario) "$ROOT/scripts/run_scenarios_d2.sh" --report="${SCENARIO_REPORT:-$ROOT/build/scenario_report.json}" ;;
+  paths)
+    "$ROOT/scripts/run_scenarios_d2.sh" --catalog="$ROOT/scenarios/mly_lx2_paths.json" \
+      --report="${SCENARIO_REPORT:-$ROOT/build/scenario_paths_report.json}"
+    ;;
   all) run_host; run_device ;;
-  *) echo "用法: tools/run_tests.sh [host|device|e2e|scenario|all]" >&2; exit 2 ;;
+  *) echo "用法: tools/run_tests.sh [host|device|e2e|scenario|paths|all]" >&2; exit 2 ;;
 esac

@@ -330,6 +330,15 @@ public final class ScenarioDevice {
                 String text = c.substring(6).trim();
                 ok = clickText(text);
                 p("[Scenario] click text=\"" + text + "\" ok=" + (ok ? 1 : 0));
+            } else if (c.equals("back")) {
+                ok = Input.backKey();
+                p("[Scenario] back ok=" + (ok ? 1 : 0));
+            } else if (c.startsWith("tap:") || c.startsWith("longclick:")) {
+                boolean longClick = c.startsWith("longclick:");
+                String target = c.substring(longClick ? 10 : 4).trim();
+                ok = tapTarget(target, longClick);
+                p("[Scenario] " + (longClick ? "longclick" : "tap")
+                        + " target=\"" + target + "\" ok=" + (ok ? 1 : 0));
             } else if (c.startsWith("sh:")) {
                 String shellCmd = c.substring(3);
                 int rc = shell(shellCmd);
@@ -345,6 +354,37 @@ public final class ScenarioDevice {
             }
         }
         return allOk;
+    }
+
+    /** Directed UI action for scenario DSL: tap/longclick by x,y or text:/desc:/rid: selector. */
+    static boolean tapTarget(String target, boolean longClick) {
+        if (!ScenarioJudge.hasSelectorPrefix(target == null ? "" : target.trim())) {
+            int[] xy = ScenarioJudge.parseCoords(target);
+            if (xy != null) {
+                if (xy[0] < 0 || xy[1] < 0 || xy[0] >= sProfile.width || xy[1] >= sProfile.height) {
+                    return false;
+                }
+                return longClick ? Input.longPress(xy[0], xy[1]) : Input.tap(xy[0], xy[1]);
+            }
+        }
+        if (!ScenarioJudge.isValidTapTarget(target)) {
+            return false;
+        }
+        AccessibilityNodeInfo root = A11yTree.getRoot2();
+        if (root == null) {
+            return false;
+        }
+        ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
+        A11yTree.collectNodes(root, 0, nodes);
+        NodeInfo node = ScenarioJudge.resolveTapTarget(nodes, target);
+        if (node == null) {
+            return false;
+        }
+        int cx = node.bounds.centerX();
+        int cy = node.bounds.centerY();
+        p("[Scenario] target node rid=" + node.rid + " cls=" + node.cls
+                + " bounds=" + node.bounds + " center=" + cx + "," + cy);
+        return longClick ? Input.longPress(cx, cy) : Input.tap(cx, cy);
     }
 
     /** Click a clickable node with exact (case-insensitive) text/desc on any display, then substring fallback. */
