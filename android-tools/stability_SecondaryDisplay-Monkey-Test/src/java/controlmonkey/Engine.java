@@ -58,6 +58,9 @@ public final class Engine {
         if (sReplayLoad) {
             Artifacts.loadTransitions();
         }
+        if (sCoverageLoad) {
+            CoverageLedger.load();
+        }
         A11yTree.connect();
         if (sUseFastbot) {
             Fastbot.fbInit();
@@ -75,6 +78,10 @@ public final class Engine {
                 scenarioFailed = conductor.finish(Math.max(finalStep, sCurStep));
             }
         }
+        PageActionState.resolvePending(sCurStableKey, sVisited.size(), sCurStep);
+        if (sCoverageSave) {
+            CoverageLedger.write();
+        }
         printSummary();
         Artifacts.writeSummaryJson();
         Artifacts.writeDialogsJson();
@@ -91,7 +98,7 @@ public final class Engine {
         sVisited = new HashMap<String, Integer>();
         sPages = new HashMap<String, Integer>();
         sPageLabels = new ArrayList<String>();
-        sTried = new HashMap<String, Integer>();
+        PageActionState.reset();
         sDlgSeen = new HashSet<String>();
         sDlgLog = new StringBuilder();
         sRootPkg = "";
@@ -206,6 +213,7 @@ public final class Engine {
             int nodeCount = nodes.size();
             int pagesBefore = sPages.size();
             int pageId = Pages.beginPage(nodes);
+            PageActionState.resolvePending(sCurStableKey, sVisited.size(), sCurStep);
             if (sPages.size() != pagesBefore) {
                 String xml = A11yTree.buildPageXml(root);
                 Artifacts.savePageXml(pageId, xml);
@@ -251,6 +259,7 @@ public final class Engine {
             String label = sLastLabel;
             String target = sLastTarget;
             int ok = sLastOk;
+            PageActionState.setPendingResult(ok != 0);
             Pages.setPendingAction();
             sStepsDone++;
             if (ok != 0) {

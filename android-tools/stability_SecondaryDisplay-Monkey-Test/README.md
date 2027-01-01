@@ -45,7 +45,7 @@ stability_SecondaryDisplay-Monkey-Test/
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化、PageActionState/CoverageLedger 动作账本）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
@@ -206,7 +206,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
   --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] \
   [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b --scenario-report=<device path>] \
-  [--normalize=on|off] [--blacklist=on|off]
+  [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -230,6 +230,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # --scenario-ids: 逗号分隔场景 id 过滤；--scenario-report: 设备端报告路径（默认 <artifact_dir>/scenario_report.json）
 # --normalize=on|off: 动态文本归一化 + 统一 stablePageKey（默认 on；off 为旧逻辑 fallback，summary 仍输出 rawUniqueNodes/rawPages）
 # --blacklist=on|off: Profile 黑名单开关（默认 on；ignore.tap 仅禁止点选、保留树/页面签名；ignore.all 完全屏蔽）
+# --coverage-load/--coverage-save: P4-M2 跨轮动作覆盖账本 coverage.json 加载/保存（load 默认跟随 replay-load，save 默认 on）
 ```
 
 设备端直接运行（等价；位置参数与命名参数均支持）：
@@ -650,6 +651,30 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 验证：host `512` checks + `STP_DRYRUN_OK`；device `528` checks；e2e `7` checks 通过；设备场景回归 8/8 通过；
   真机 `--normalize=on --blacklist=on` 8 步 `NORM_STATS ... ignoredTap=15` 对比 `--normalize=off --blacklist=off` 的
   `rawUniqueNodes` 口径符合预期；Fastbot 6 步 `ok=6` 使用归一化 actId/XML 正常。详见 `evidence/p4_m1_normalization_20270101.md`。
+
+## P4-M2：按页动作饱和状态机 + 跨轮覆盖账本（2027-01-01）
+
+- 引擎：`bin/ControlMonkey.dex` 133,488 B，md5 `832bb8fc9783ef07111a7144db669070`
+- **R2 PageActionState**
+  - 新增纯逻辑 `PageActionState` 替代旧 `sTried`：按 `stablePageKey × action kind(TAP/LONG/SWIPE/NODE/BACK/GESTURE) × 稳定控件键`
+    记录最小因果计数 `attempts/effectCount/failCount` 与 `firstStep/lastStep`；状态 `unvisited/valid/attempted/saturated`
+    （有因果 effect 为 valid；无 effect 且 attempts 达到阈值 saturated）；
+  - `NodeOps.weight` 改为 `PageActionState.weighted`：`UNVISITED` 保留旧 `+8` 优先，causal/valid `+2`，saturated 保持非零下限 1，
+    且 `sCurStep - lastStep >= EPOCH_DECAY_STEPS(100)` 时 `+2` 周期衰减防长跑饱和饥饿；
+  - `Actions`/`Replay`/`Fastbot`/`Dialog` 按具体动作类型记录 TAP/LONG/SWIPE，`NodeOps.markElemTried` 兼容为 NODE；
+    Engine 在每步 `Pages.beginPage` 后用下一步页面/visited 增量 `resolvePending` 判定 causal，结束时结算最后一步；
+  - `summary.json` 新增 `actions` 与 `actionStates{unvisited,valid,attempted,saturated}`；动作状态条目上限 `MAX_ENTRIES=2000`。
+- **R3 CoverageLedger**
+  - 新增纯逻辑 `CoverageLedger`：`/data/local/tmp/ControlMonkey/coverage.json`（schema 1，profile/display_id/pages[]/actions[]，
+    每 action 含 page/kind/target/attempts/effects/fails/first/last）；`MAX_PAGES=500`、`MAX_ACTIONS=2000` 有上限；
+  - `Config`/`State` 新增 `--coverage-load=on|off`（默认继承 `replay-load`）与 `--coverage-save=on|off`（默认 on）；
+    `Artifacts.coveragePath()`；Engine 启动加载、结束保存；`transitions.txt` 保持独立兼容；
+  - `run_control_d2.sh` 清理改为按文件精确清理（只删 `pages/`、`summary.json`、`dialogs.json`、`steps.jsonl`、`scenario_report.json`），
+    按 `REPLAY_LOAD`/`COVERAGE_LOAD` 分别保留 `transitions.txt`/`coverage.json`；`run_scenarios_d2.sh` 透传 coverage 选项；
+    `collect_incident_d2.sh` 产物拉取包含 `coverage.json`。
+- 验证：host `549` checks + `STP_DRYRUN_OK`；device `565` checks；e2e `7` checks；场景 `8/8` 通过；
+  真机验证 `coverage-load=0` 首次生成 `coverage.json`，随后 `--replay-load=0 --coverage-load=1` 跨轮加载成功且清理后文件保留
+  （`summary coverageLoad=true actions=9 actionStates.valid=9`）。详见 `evidence/p4_m2_action_ledger_20270101.md`。
 
 ## 实测结果（2026-12-24）
 

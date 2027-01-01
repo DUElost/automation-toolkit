@@ -30,19 +30,27 @@ final class Actions {
                 NodeOps.setRes("TAP_RANDOM", "-", ok);
                 return;
             }
-            NodeOps.markElemTried(node);
-            NodeOps.markVisited(node);
             int r2 = sRandom.nextInt(100);
             String label;
+            String kind;
             int ok;
             if (node.scrollable && r2 < 50) {
                 label = "SWIPE_NODE";
+                kind = "SWIPE";
+                NodeOps.markElemAction(node, kind);
+                NodeOps.markVisited(node);
                 ok = Input.swipeInNode(node) ? 1 : 0;
             } else if (r2 >= 20) {
                 label = "TAP_NODE";
+                kind = "TAP";
+                NodeOps.markElemAction(node, kind);
+                NodeOps.markVisited(node);
                 ok = Input.tapNode(node) ? 1 : 0;
             } else {
                 label = "LONG_NODE";
+                kind = "LONG";
+                NodeOps.markElemAction(node, kind);
+                NodeOps.markVisited(node);
                 ok = Input.longPressNode(node) ? 1 : 0;
             }
             NodeOps.setRes(label, NodeOps.nodeTarget(node), ok);
@@ -60,7 +68,7 @@ final class Actions {
                 NodeInfo node = NodeOps.pickCandidate(nodes);
                 if (node != null) {
                     sEscapes++;
-                    NodeOps.markElemTried(node);
+                    NodeOps.markElemAction(node, "LONG");
                     NodeOps.markVisited(node);
                     int ok = Input.longPressNode(node) ? 1 : 0;
                     NodeOps.setRes("ESCAPE_LONG", NodeOps.nodeTarget(node), ok);
@@ -71,7 +79,7 @@ final class Actions {
             NodeInfo node = NodeOps.pickCandidate(nodes);
             if (node != null) {
                 sEscapes++;
-                NodeOps.markElemTried(node);
+                NodeOps.markElemAction(node, "LONG");
                 NodeOps.markVisited(node);
                 int ok = Input.longPressNode(node) ? 1 : 0;
                 NodeOps.setRes("ESCAPE_LONG", NodeOps.nodeTarget(node), ok);
@@ -135,8 +143,8 @@ final class Actions {
             doBack(type, label);
             return;
         }
+        NodeOps.markElemAction(target, "TAP");
         NodeOps.markVisited(target);
-        NodeOps.markElemTried(target);
         int ok;
         String targetStr;
         if (root != null && kw != null) {

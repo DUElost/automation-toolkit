@@ -135,7 +135,7 @@ final class Fastbot {
             if (NodeOps.fbClickBlocked(NodeOps.findNodeAt(nodes, cx, cy))) {
                 return false;
             }
-            target = NodeOps.markPointTried(nodes, cx, cy);
+            target = NodeOps.markPointAction(nodes, cx, cy, "TAP");
             ok = Input.tapRect(x1, y1, x2, y2) ? 1 : 0;
             label = "FB_CLICK";
         } else if ("LONG_CLICK".equals(name)) {
@@ -143,7 +143,7 @@ final class Fastbot {
             if (longNode != null && longNode.tapBlocked) {
                 return false;
             }
-            target = NodeOps.markPointTried(nodes, cx, cy);
+            target = NodeOps.markPointAction(nodes, cx, cy, "LONG");
             ok = Input.longPress(cx, cy) ? 1 : 0;
             label = "FB_LONG_CLICK";
         } else if ("SCROLL_TOP_DOWN".equals(name)) {
