@@ -627,9 +627,9 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   dry-run 以 `monkey_d2_stp.sh --dry-run`（及 `tools/run_tests.sh host` 的 `STP_DRYRUN_OK`）为准。
 - Fastbot 工件仍仅本地，不随 bundle/仓库分发；无 `aim.jar`、`RearWake` 依赖；raw/incident 仅留 gitignored `logs/` 或 STP 指定输出目录。
 
-## P4-M1：覆盖统计归一化 + Profile 黑名单 + Fastbot 归一化输入（2026-01-01）
+## P4-M1：覆盖统计归一化 + Profile 黑名单 + Fastbot 归一化输入（2027-01-01）
 
-- 引擎：`bin/ControlMonkey.dex` 124,508 B，md5 `10e452d6db89810939a6bc3adf05c25c`
+- 引擎：`bin/ControlMonkey.dex` 125,924 B，md5 `d118a42e0319fecb9496b864f7727e93`
 - **R1 动态归一化与稳定键**
   - 新增纯逻辑 `Normalizer`：保守归一化 `Battery N percent`、`N%`、`HH:MM`/AM/PM、日期/星期/ISO 日期、纯数字；语义文本（`Delete`/`Cancel`/`Flash is on` 等）保持不变；
   - `A11yTree.collectNodes` **保留原始 `NodeInfo.text/desc`**（弹窗、Scenario 断言、页面 XML 快照仍用原文），新增派生
@@ -647,9 +647,9 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - `Fastbot.pageActId()` 改用统一 `sCurStableKey`（`d2_<stablePageKey>`），归一化后的电量/时间/日期变化不再分裂 actId；
   - `Fastbot` 调用 `AiClient.getAction` 时传入 `A11yTree.buildNormalizedPageXml(root)`（按 R1/profile 归一化并遵守 ignore.all），
     `pages/page-*.xml` 与审核快照仍保持原始文本；`--normalize=off` 时回退 raw XML 与旧式键。
-- 验证：host `495` checks + `STP_DRYRUN_OK`；device `511` checks；e2e `7` checks 通过；设备场景回归 8/8 通过；
+- 验证：host `512` checks + `STP_DRYRUN_OK`；device `528` checks；e2e `7` checks 通过；设备场景回归 8/8 通过；
   真机 `--normalize=on --blacklist=on` 8 步 `NORM_STATS ... ignoredTap=15` 对比 `--normalize=off --blacklist=off` 的
-  `rawUniqueNodes` 口径符合预期；Fastbot 6 步 `ok=6` 使用归一化 actId/XML 正常。详见 `evidence/p4_m1_normalization_20260101.md`。
+  `rawUniqueNodes` 口径符合预期；Fastbot 6 步 `ok=6` 使用归一化 actId/XML 正常。详见 `evidence/p4_m1_normalization_20270101.md`。
 
 ## 实测结果（2026-12-24）
 

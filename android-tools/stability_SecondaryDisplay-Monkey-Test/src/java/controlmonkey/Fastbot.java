@@ -92,8 +92,7 @@ final class Fastbot {
 
     private static boolean fastbotActInner(AccessibilityNodeInfo root, ArrayList<NodeInfo> nodes) throws Exception {
         ensureLoaded();
-        String xml = sNormalizeEnabled ? A11yTree.buildNormalizedPageXml(root)
-                : A11yTree.buildPageXml(root);
+        String xml = A11yTree.buildFastbotPageXml(root);
         String actId = pageActId();
         Object action;
         try {
@@ -140,6 +139,10 @@ final class Fastbot {
             ok = Input.tapRect(x1, y1, x2, y2) ? 1 : 0;
             label = "FB_CLICK";
         } else if ("LONG_CLICK".equals(name)) {
+            NodeInfo longNode = NodeOps.findNodeAt(nodes, cx, cy);
+            if (longNode != null && longNode.tapBlocked) {
+                return false;
+            }
             target = NodeOps.markPointTried(nodes, cx, cy);
             ok = Input.longPress(cx, cy) ? 1 : 0;
             label = "FB_LONG_CLICK";

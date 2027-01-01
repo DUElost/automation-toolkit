@@ -940,7 +940,7 @@ final class SelfTestCore {
         eqi(120, p.cancelY, "profile cancel y");
         eq("com.android.externaldisplay:id/home_time_image,com.android.externaldisplay:id/home_date",
                 p.ignoreTapRids, "profile default ignore tap rids");
-        eq("Battery [0-9]+ percent", p.ignoreTapRegex, "profile default ignore tap regex");
+        eq("(?i)Battery [0-9]+ percent", p.ignoreTapRegex, "profile default ignore tap regex");
         check(!p.isTapBlocked("com.android.externaldisplay:id/pet_wallpaper", "", "Corgi pet live wallpaper"),
                 "profile default keeps wallpaper clickable");
         DeviceProfile same = DeviceProfile.load("mly_lx2");
@@ -1535,10 +1535,19 @@ final class SelfTestCore {
         eq("#time", Normalizer.normalizeText("10:47 AM"), "normalize time am");
         eq("#time", Normalizer.normalizeText("23:59"), "normalize time 24h");
         eq("#date", Normalizer.normalizeText("Thu, Dec 31"), "normalize date");
+        eq("#date", Normalizer.normalizeText("Thu, Dec. 31"), "normalize date dot");
+        eq("#date", Normalizer.normalizeText("Thursday, December 31"), "normalize full date");
+        eq("#date", Normalizer.normalizeText("Mar. 3"), "normalize month dot");
         eq("#date", Normalizer.normalizeText("2026-12-31"), "normalize iso date");
         eq("#num", Normalizer.normalizeText("12345"), "normalize pure num");
         eq("Delete", Normalizer.normalizeText("Delete"), "normalize semantic untouched");
         eq("Flash is on", Normalizer.normalizeText("Flash is on"), "normalize label untouched");
+        eq("Mark 2", Normalizer.normalizeText("Mark 2"), "normalize negative Mark");
+        eq("Margin 10", Normalizer.normalizeText("Margin 10"), "normalize negative Margin");
+        eq("Decoder 1", Normalizer.normalizeText("Decoder 1"), "normalize negative Decoder");
+        eq("Separate 5", Normalizer.normalizeText("Separate 5"), "normalize negative Separate");
+        eq("Junior 2", Normalizer.normalizeText("Junior 2"), "normalize negative Junior");
+        eq("Apron 3", Normalizer.normalizeText("Apron 3"), "normalize negative Apron");
         eq("#%", Normalizer.normalizeText("50%"), "normalize percent");
 
         DeviceProfile p = new DeviceProfile();
@@ -1606,5 +1615,47 @@ final class SelfTestCore {
         String idb = Util.fastbotActId("d2_", Pages.stablePageKey(pb));
         check(ida.startsWith("d2_") && !ida.equals(idb), "fastbot actId prefix and semantic change");
         eq("d2_0", Util.fastbotActId("d2_", ""), "fastbot actId empty key");
+
+        // ignore.all node excluded from stable page key but retained in raw page key.
+        reset();
+        ArrayList<NodeInfo> allNodes = new ArrayList<NodeInfo>();
+        NodeInfo keep = node("android.widget.Button", "OK", "", "com.x:id/ok", 0, 0, 1, 1, true, false);
+        NodeInfo hidden = node("android.widget.TextView", "secret", "", "com.x:id/hidden", 0, 0, 1, 1, false, false);
+        hidden.blocked = true;
+        allNodes.add(keep);
+        allNodes.add(hidden);
+        ArrayList<NodeInfo> keepOnly = new ArrayList<NodeInfo>();
+        keepOnly.add(node("android.widget.Button", "OK", "", "com.x:id/ok", 0, 0, 1, 1, true, false));
+        eq(Pages.stablePageKey(keepOnly), Pages.stablePageKey(allNodes), "ignore.all excluded stable key");
+        check(!Pages.rawPageKey(keepOnly).equals(Pages.rawPageKey(allNodes)), "ignore.all kept raw key");
+
+        // tapBlocked target must not be allowed for replay actions.
+        reset();
+        NodeInfo blockedTarget = node("android.widget.Button", "T", "", "com.x:id/t", 0, 0, 1, 1, true, false);
+        blockedTarget.tapBlocked = true;
+        check(!replayAllowed(blockedTarget), "replay tapBlocked blocked");
+        NodeInfo normalTarget = node("android.widget.Button", "T", "", "com.x:id/t", 0, 0, 1, 1, true, false);
+        check(replayAllowed(normalTarget), "replay normal target allowed");
+
+        // >256 distinct pages no longer hit fixed array limit.
+        reset();
+        int lastId = 0;
+        for (int i = 0; i < 300; i++) {
+            ArrayList<NodeInfo> loopNodes = new ArrayList<NodeInfo>();
+            loopNodes.add(node("cls" + i, "txt" + i, "", "rid" + i, 0, 0, 1, 1, true, false));
+            lastId = Pages.beginPage(loopNodes);
+        }
+        eqi(300, lastId, "beginPage over 256 pages");
+        eqi(300, sPages.size(), "pages map over 256");
+        sSatSteps = 0;
+        sPageBudget = 40;
+        sSamePageStreak = 0;
+        ArrayList<NodeInfo> lastNodes = new ArrayList<NodeInfo>();
+        NodeInfo lastNode = node("cls299", "txt299", "", "rid299", 0, 0, 1, 1, true, false);
+        lastNodes.add(lastNode);
+        Pages.updatePageStats(lastNodes);
+        eqi(1, pg(sPgSteps, sCurStableKey), "page stats over 256 keyed map");
+        NodeOps.markElemTried(lastNode);
+        check(countUntried(lastNodes) == 0, "untried over 256 page");
     }
 }

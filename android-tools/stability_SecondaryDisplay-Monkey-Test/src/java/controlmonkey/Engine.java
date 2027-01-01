@@ -195,6 +195,14 @@ public final class Engine {
             emptyStreak = 0;
             ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
             A11yTree.collectNodes(root, 0, nodes);
+            for (int ni = 0; ni < nodes.size(); ni++) {
+                NodeInfo nn = nodes.get(ni);
+                if (nn.blocked) {
+                    sIgnoredAll++;
+                } else if (nn.tapBlocked) {
+                    sIgnoredTap++;
+                }
+            }
             int nodeCount = nodes.size();
             int pagesBefore = sPages.size();
             int pageId = Pages.beginPage(nodes);
@@ -202,7 +210,6 @@ public final class Engine {
                 String xml = A11yTree.buildPageXml(root);
                 Artifacts.savePageXml(pageId, xml);
             }
-            Pages.computeStableKey(nodes);
             Pages.recordTransition();
             int dlg = Dialogs.detectDialog(nodes);
             boolean normalChoose = false;

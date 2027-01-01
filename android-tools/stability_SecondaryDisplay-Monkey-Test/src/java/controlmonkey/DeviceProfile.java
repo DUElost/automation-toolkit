@@ -35,7 +35,7 @@ final class DeviceProfile {
     String normalizeRids = "";
     String ignoreTapRids = "com.android.externaldisplay:id/home_time_image,com.android.externaldisplay:id/home_date";
     String ignoreTapDescs = "";
-    String ignoreTapRegex = "Battery [0-9]+ percent";
+    String ignoreTapRegex = "(?i)Battery [0-9]+ percent";
     String ignoreAllRids = "";
     String ignoreAllDescs = "";
     String ignoreAllRegex = "";
@@ -43,6 +43,16 @@ final class DeviceProfile {
     private Pattern[] cachedTapRegex;
     private String cachedAllRegexSource;
     private Pattern[] cachedAllRegex;
+    private String cachedNormRidsSrc;
+    private String[] cachedNormRids;
+    private String cachedTapRidsSrc;
+    private String[] cachedTapRids;
+    private String cachedAllRidsSrc;
+    private String[] cachedAllRids;
+    private String cachedTapDescsSrc;
+    private String[] cachedTapDescs;
+    private String cachedAllDescsSrc;
+    private String[] cachedAllDescs;
 
     static DeviceProfile load(String spec) {
         DeviceProfile profile = new DeviceProfile();
@@ -176,51 +186,97 @@ final class DeviceProfile {
     }
 
     boolean shouldNormalizeRid(String rid) {
-        return rid != null && rid.length() > 0 && listExactContains(normalizeRids, rid);
+        if (rid == null || rid.length() == 0 || normalizeRids == null || normalizeRids.length() == 0) {
+            return false;
+        }
+        if (cachedNormRidsSrc == null || !cachedNormRidsSrc.equals(normalizeRids)) {
+            cachedNormRids = splitCsv(normalizeRids);
+            cachedNormRidsSrc = normalizeRids;
+        }
+        for (int i = 0; i < cachedNormRids.length; i++) {
+            if (cachedNormRids[i].equals(rid)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     boolean isTapBlocked(String rid, String text, String desc) {
-        return listExactContains(ignoreTapRids, rid)
-                || descExactContains(ignoreTapDescs, text, desc)
+        return listExactContains(ignoreTapRids, rid, true)
+                || descExactContains(ignoreTapDescs, text, desc, true)
                 || regexMatches(ignoreTapRegex, text, desc, true);
     }
 
     boolean isAllIgnored(String rid, String text, String desc) {
-        return listExactContains(ignoreAllRids, rid)
-                || descExactContains(ignoreAllDescs, text, desc)
+        return listExactContains(ignoreAllRids, rid, false)
+                || descExactContains(ignoreAllDescs, text, desc, false)
                 || regexMatches(ignoreAllRegex, text, desc, false);
     }
 
-    private static boolean listExactContains(String csv, String value) {
+    private boolean listExactContains(String csv, String value, boolean tap) {
         if (csv == null || csv.length() == 0 || value == null || value.length() == 0) {
             return false;
         }
-        String[] parts = csv.split(",");
+        String[] parts;
+        if (tap) {
+            if (cachedTapRidsSrc == null || !cachedTapRidsSrc.equals(csv)) {
+                cachedTapRids = splitCsv(csv);
+                cachedTapRidsSrc = csv;
+            }
+            parts = cachedTapRids;
+        } else {
+            if (cachedAllRidsSrc == null || !cachedAllRidsSrc.equals(csv)) {
+                cachedAllRids = splitCsv(csv);
+                cachedAllRidsSrc = csv;
+            }
+            parts = cachedAllRids;
+        }
         for (int i = 0; i < parts.length; i++) {
-            String p = parts[i].trim();
-            if (p.length() > 0 && p.equals(value)) {
+            if (parts[i].equals(value)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean descExactContains(String csv, String text, String desc) {
+    private boolean descExactContains(String csv, String text, String desc, boolean tap) {
         if (csv == null || csv.length() == 0) {
             return false;
         }
-        String[] parts = csv.split(",");
-        for (int i = 0; i < parts.length; i++) {
-            String p = parts[i].trim();
-            if (p.length() == 0) {
-                continue;
+        String[] parts;
+        if (tap) {
+            if (cachedTapDescsSrc == null || !cachedTapDescsSrc.equals(csv)) {
+                cachedTapDescs = splitCsv(csv);
+                cachedTapDescsSrc = csv;
             }
-            if (p.equalsIgnoreCase(text == null ? "" : text)
-                    || p.equalsIgnoreCase(desc == null ? "" : desc)) {
+            parts = cachedTapDescs;
+        } else {
+            if (cachedAllDescsSrc == null || !cachedAllDescsSrc.equals(csv)) {
+                cachedAllDescs = splitCsv(csv);
+                cachedAllDescsSrc = csv;
+            }
+            parts = cachedAllDescs;
+        }
+        String t = text == null ? "" : text;
+        String d = desc == null ? "" : desc;
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].equalsIgnoreCase(t) || parts[i].equalsIgnoreCase(d)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static String[] splitCsv(String csv) {
+        String[] raw = csv.split(",");
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        for (int i = 0; i < raw.length; i++) {
+            String p = raw[i].trim();
+            if (p.length() > 0) {
+                out.add(p);
+            }
+        }
+        return out.toArray(new String[0]);
     }
 
     private boolean regexMatches(String semicolonSource, String text, String desc, boolean tap) {

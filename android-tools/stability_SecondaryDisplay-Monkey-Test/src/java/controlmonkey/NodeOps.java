@@ -12,6 +12,10 @@ final class NodeOps {
     private NodeOps() {
     }
 
+    static boolean replayAllowed(NodeInfo n) {
+        return n != null && isSelectable(n);
+    }
+
     static String coverSig(NodeInfo n) {
         if (n.stableSig != null && n.stableSig.length() > 0) {
             return n.stableSig;

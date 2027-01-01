@@ -181,6 +181,9 @@ fi
 "${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
 # 预授权副屏相关应用运行权限（与 run_control_d2.sh 一致）
 "${ADB[@]}" shell "for pkg in $CAMERA_PKG $SHELL_PKG; do for perm in android.permission.CAMERA android.permission.RECORD_AUDIO android.permission.READ_MEDIA_IMAGES android.permission.READ_MEDIA_VIDEO android.permission.READ_EXTERNAL_STORAGE android.permission.WRITE_EXTERNAL_STORAGE android.permission.ACCESS_FINE_LOCATION android.permission.POST_NOTIFICATIONS; do pm grant \$pkg \$perm 2>/dev/null; done; done; true" >/dev/null 2>&1 || true
+NORM_OPTS=""
+[ -n "$NORMALIZE_OPT" ] && NORM_OPTS="$NORM_OPTS --normalize=$NORMALIZE_OPT"
+[ -n "$BLACKLIST_OPT" ] && NORM_OPTS="$NORM_OPTS --blacklist=$BLACKLIST_OPT"
 
 if [ "$MODE" = "solo" ]; then
   rm -f "$REPORT"
@@ -193,7 +196,7 @@ if [ "$MODE" = "solo" ]; then
   _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')
   case "$_dev_now" in ''|*[!0-9]*) RUN_START_EPOCH=$(date +%s) ;; *) RUN_START_EPOCH="$_dev_now" ;; esac
   set +e
-  "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin controlmonkey.ScenarioDevice --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --scenarios=$CAT_DEV --scenario-report=$REPORT_DEV$IDS_OPT" 2>&1 | tee "$RUN_LOG"
+  "${ADB[@]}" shell "CLASSPATH=$CTL app_process /system/bin controlmonkey.ScenarioDevice --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --scenarios=$CAT_DEV --scenario-report=$REPORT_DEV$NORM_OPTS$IDS_OPT" 2>&1 | tee "$RUN_LOG"
   rc=${PIPESTATUS[0]}
   set -e
 else

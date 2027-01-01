@@ -116,11 +116,6 @@ final class A11yTree {
                 node.blocked = sProfile.isAllIgnored(node.rid, node.text, node.desc);
                 node.tapBlocked = !node.blocked
                         && sProfile.isTapBlocked(node.rid, node.text, node.desc);
-                if (node.blocked) {
-                    sIgnoredAll++;
-                } else if (node.tapBlocked) {
-                    sIgnoredTap++;
-                }
             }
             out.add(node);
         }
@@ -136,8 +131,11 @@ final class A11yTree {
         return sb.toString();
     }
 
-    /** Normalized XML for Fastbot input; raw page snapshots still use buildPageXml. */
-    static String buildNormalizedPageXml(AccessibilityNodeInfo root) {
+    /**
+     * Fastbot input XML: applies normalization when enabled and ignore.all when blacklist
+     * is enabled (independent flags); raw page snapshots still use buildPageXml.
+     */
+    static String buildFastbotPageXml(AccessibilityNodeInfo root) {
         StringBuilder sb = new StringBuilder();
         nodeXml(root, 0, sb, 0, true);
         return sb.toString();
@@ -154,10 +152,9 @@ final class A11yTree {
         String ridStr = rid == null ? "" : rid;
         String text = rawText;
         String desc = rawDesc;
+        boolean blocked = false;
         if (normalized) {
-            if (sBlacklistEnabled && sProfile.isAllIgnored(ridStr, rawText, rawDesc)) {
-                return;
-            }
+            blocked = sBlacklistEnabled && sProfile.isAllIgnored(ridStr, rawText, rawDesc);
             if (sNormalizeEnabled) {
                 text = Normalizer.normalizeText(rawText);
                 desc = Normalizer.normalizeText(rawDesc);
@@ -169,8 +166,6 @@ final class A11yTree {
                         desc = "#dynamic";
                     }
                 }
-            } else {
-                text = Util.norm(rawText);
             }
         }
         sb.append("<node index=\"").append(index)
@@ -181,12 +176,12 @@ final class A11yTree {
                 .append("\" content-desc=\"").append(esc(desc))
                 .append("\" checkable=\"").append(node.isCheckable())
                 .append("\" checked=\"").append(node.isChecked())
-                .append("\" clickable=\"").append(node.isClickable())
-                .append("\" enabled=\"").append(node.isEnabled())
+                .append("\" clickable=\"").append(node.isClickable() && !blocked)
+                .append("\" enabled=\"").append(node.isEnabled() && !blocked)
                 .append("\" focusable=\"").append(node.isFocusable())
                 .append("\" focused=\"").append(node.isFocused())
-                .append("\" scrollable=\"").append(node.isScrollable())
-                .append("\" long-clickable=\"").append(node.isLongClickable())
+                .append("\" scrollable=\"").append(node.isScrollable() && !blocked)
+                .append("\" long-clickable=\"").append(node.isLongClickable() && !blocked)
                 .append("\" password=\"").append(node.isPassword())
                 .append("\" selected=\"").append(node.isSelected())
                 .append("\" bounds=\"[");

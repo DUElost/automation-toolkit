@@ -36,6 +36,8 @@ public final class ScenarioDevice {
             return;
         }
         sProfile = profile;
+        sNormalizeEnabled = cfg.normalize;
+        sBlacklistEnabled = cfg.blacklist;
         int[] size = Platform.detectDisplaySize(sProfile.displayId);
         if (size != null && size[0] > 0 && size[1] > 0) {
             sProfile.width = size[0];
@@ -264,10 +266,8 @@ public final class ScenarioDevice {
             ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
             A11yTree.collectNodes(root, 0, nodes);
             o.nodes = nodes.size();
-            StringBuilder key = new StringBuilder();
             for (int i = 0; i < nodes.size(); i++) {
                 NodeInfo n = nodes.get(i);
-                key.append(n.cls).append('|').append(n.desc).append('|').append(n.rid).append(';');
                 if (n.rid.length() > 0) {
                     o.rids.add(n.rid);
                 }
@@ -285,7 +285,7 @@ public final class ScenarioDevice {
                     o.candidates++;
                 }
             }
-            o.pageKey = Integer.toHexString(key.toString().hashCode());
+            o.pageKey = Pages.stablePageKey(nodes);
             o.loading = ScenarioJudge.isModeCamera(o.pkg, sProfile.shellPkg, o.nodes, o.rids);
         }
         if (needLog) {

@@ -1,8 +1,8 @@
-# ControlMonkey P4-M1 验证：覆盖统计归一化 + Profile 黑名单 + Fastbot 归一化输入（2026-01-01）
+# ControlMonkey P4-M1 验证：覆盖统计归一化 + Profile 黑名单 + Fastbot 归一化输入（2027-01-01）
 
 - 设备：`MLY-LX2`（P525AAN，Android 16 / API 36，root），副屏 Display 2（296x240）
 - 依据：Issue #72 评审结论（P4-M1 = R1 + R5 + R7 核心；先修尺子、保留原始文本、移除 `int[256]`、黑名单不误杀壁纸）
-- 引擎：`bin/ControlMonkey.dex` 124,508 B，md5 `10e452d6db89810939a6bc3adf05c25c`
+- 引擎：`bin/ControlMonkey.dex` 125,924 B，md5 `d118a42e0319fecb9496b864f7727e93`
 - 新增/修改：
   - 新增 `src/java/controlmonkey/Normalizer.java`
   - 修改 `NodeInfo/State/DeviceProfile/Config/A11yTree/NodeOps/Pages/Engine/Artifacts/Fastbot/ScenarioDevice`
@@ -23,8 +23,8 @@
 
 ### 自动测试
 
-- `./tools/run_tests.sh host`：`HOST_TESTS_OK checks=495` + `STP_DRYRUN_OK` 通过。
-- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=495`、`DEVICE_TESTS_OK checks=511` 通过。
+- `./tools/run_tests.sh host`：`HOST_TESTS_OK checks=512` + `STP_DRYRUN_OK` 通过。
+- `./tools/run_tests.sh device`：`SELF_TEST_CORE_OK checks=512`、`DEVICE_TESTS_OK checks=528` 通过。
 - `./tools/run_tests.sh e2e`：`HARD_RESET_E2E_OK checks=7` 通过。
 - `./tools/run_tests.sh scenario`：`[Scenario] SUMMARY mode=A total=8 ok=8 failed=0` 通过（原始 text/desc 的 Scenario 断言无回归）。
 
@@ -35,6 +35,25 @@
 - 关闭对照：同参数 `--normalize=off --blacklist=off` → `NORM_STATS normalize=0 blacklist=0 uniqueNodes=3 pages=2 rawUniqueNodes=3 rawPages=2 ignoredTap=0 ignoredAll=0`；
 - Fastbot：`--decider=fastbot --steps=6 --normalize=on --blacklist=on --replay=off` → `ok=6`、`FB_CLICK/FB_SCROLL_TD` 正常，
   `fastbot native : library load!`、`NORM_STATS normalize=1 blacklist=1 uniqueNodes=4 pages=3`；归一化 actId/XML 输入无异常。
+
+## PR #73 评审复核修复
+
+- **P1-1 Normalizer 日期正则收敛**：显式枚举星期/月份全称与缩写并支持可选点号，修复 `Mark 2`/`Margin 10`/`Decoder 1`/`Separate 5`/`Junior 2`/`Apron 3` 误匹配；
+  正例覆盖 `Thu, Dec. 31`、`Thursday, December 31`、`Mar. 3`；host 单测全部补齐。
+- **P1-2 Fastbot XML 与黑名单解耦**：新增 `A11yTree.buildFastbotPageXml(root)`，`sNormalizeEnabled` 与 `sBlacklistEnabled` 独立生效，
+  `--normalize=off` 保留原始文本（不再走 `Util.norm` 死代码）；`ignore.all` 不再剪掉节点/子树或产生空根 XML，而是以
+  `clickable/enabled/scrollable/long-clickable=false` 写入节点，与 `collectNodes` 保留树结构语义一致；`Fastbot` 始终调用该构建器。
+- **P1-3 统计副作用与场景一致性**：移除 `A11yTree.collectNodes()` 内全局 `sIgnoredTap/sIgnoredAll` 自增，改为 `Engine` 主循环每步
+  `collectNodes` 后显式统计（避免 ScenarioDevice 轮询污染 summary）；`ScenarioDevice.observe()` 的 `pageKey` 统一使用
+  `Pages.stablePageKey(nodes)`；`ScenarioDevice.main()` 应用 `cfg.normalize/cfg.blacklist`；`run_scenarios_d2.sh` solo 模式透传
+  `--normalize/--blacklist`。
+- **P2-4 tapBlocked 全链路**：`Fastbot` `FB_LONG_CLICK` 检查 `node.tapBlocked`；`Replay` 使用 `NodeOps.replayAllowed` 拦截 tapBlocked
+  目标；host 单测覆盖。
+- **P3-5/6/7**：证据/文档日期统一改为 `2027-01-01`（文件改名为 `p4_m1_normalization_20270101.md`）；移除 Engine 重复
+  `Pages.computeStableKey` 调用；`DeviceProfile` 缓存 rid/desc 拆分数组；profile 默认 regex 统一 `(?i)Battery [0-9]+ percent`；
+  host 单测补充 >256 页 `beginPage/updatePageStats`、ignore.all 排除 stablePageKey 但保留 rawPageKey、tapBlocked/replayAllowed、
+  Normalizer 负例。
+- 复核后回归：host `512` + `STP_DRYRUN_OK`、device `528`、e2e `7`、场景 `8/8` 通过；dex `125,924 B` md5 `d118a42e0319fecb9496b864f7727e93`。
 
 ## 边界与后续
 
