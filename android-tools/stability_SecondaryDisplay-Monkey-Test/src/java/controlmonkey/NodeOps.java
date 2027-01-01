@@ -114,11 +114,7 @@ final class NodeOps {
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
             if (eligibleCandidate(node, skipTapBlocked)) {
-                int w = weight(node) - visitCount(node) * 3;
-                if (w <= 0) {
-                    w = 1;
-                }
-                total += w;
+                total += weight(node);
             }
         }
         if (total <= 0) {
@@ -130,11 +126,7 @@ final class NodeOps {
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
             if (eligibleCandidate(node, skipTapBlocked)) {
-                int w = weight(node) - visitCount(node) * 3;
-                if (w <= 0) {
-                    w = 1;
-                }
-                acc += w;
+                acc += weight(node);
                 if (r < acc) {
                     return node;
                 }
@@ -343,10 +335,15 @@ final class NodeOps {
         sLastOk = ok;
     }
 
-    static void clearPending() {
+    static void clearTransitionPending() {
         sPendingSrc = null;
         sPendingKind = null;
         sPendingTarget = null;
+    }
+
+    static void clearPending() {
+        clearTransitionPending();
+        PageActionState.clearPending();
     }
 
     static boolean fbClickBlocked(NodeInfo node) {

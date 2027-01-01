@@ -109,6 +109,7 @@ final class SelfTestCore {
         sPgUntried = new HashMap<String, Integer>();
         sRawPages = new HashSet<String>();
         sRawVisited = new HashSet<String>();
+        sHistoricalPages = new HashSet<String>();
         sIgnoredTap = 0;
         sIgnoredAll = 0;
         sNormalizeEnabled = true;
@@ -1691,19 +1692,19 @@ final class SelfTestCore {
         eqi(PageActionState.ATTEMPTED, PageActionState.stateOf(e), "action attempted after attempt");
         eq("attempted", PageActionState.stateName(PageActionState.stateOf(e)), "action state name attempted");
         PageActionState.setPendingResult(true);
-        PageActionState.resolvePending("A", 0, 2);
+        PageActionState.resolvePending("A", 2);
         eqi(0, e.effectCount, "action non-causal ok no effect");
         eqi(0, e.failCount, "action non-causal ok no fail");
         PageActionState.recordAttempt("A", "TAP", "x", 3);
         PageActionState.setPendingResult(false);
-        PageActionState.resolvePending("A", 0, 4);
+        PageActionState.resolvePending("A", 4);
         eqi(2, e.attempts, "action attempts increment");
         eqi(1, e.failCount, "action fail count");
         eqi(PageActionState.SATURATED, PageActionState.stateOf(e), "action saturated");
         eq("saturated", PageActionState.stateName(PageActionState.stateOf(e)), "action state name saturated");
         PageActionState.Entry causal = PageActionState.recordAttempt("A", "TAP", "y", 5);
         PageActionState.setPendingResult(true);
-        PageActionState.resolvePending("B", 1, 6);
+        PageActionState.resolvePending("B", 6);
         eqi(1, causal.effectCount, "action causal effect");
         eqi(PageActionState.VALID, PageActionState.stateOf(causal), "action valid causal");
         eqi(0, PageActionState.attemptsForTarget("B", "x"), "action cross-page isolation");
@@ -1717,14 +1718,53 @@ final class SelfTestCore {
         int wSat = PageActionState.weighted("A", "x", 22);
         eqi(30, wUnvisited, "action weight unvisited");
         eqi(21, wValid, "action weight valid causal");
-        eqi(16, wSat, "action weight saturated");
+        eqi(1, wSat, "action weight saturated fresh floor");
         sCurStep = 200;
-        eqi(18, PageActionState.weighted("A", "x", 22), "action epoch decay boost");
+        eqi(17, PageActionState.weighted("A", "x", 22), "action epoch decay boost");
+        check(wValid > PageActionState.weighted("A", "x", 22), "action valid above decayed");
         sThrTried = 2;
+        sCurStep = 20;
         for (int i = 0; i < 20; i++) {
             PageActionState.recordAttempt("A", "TAP", "lowbase", i);
         }
         eqi(1, PageActionState.weighted("A", "lowbase", 1), "action saturated floor non-zero");
+
+        // Real markElemAction + markVisited chain must not treat first visit as causal.
+        reset();
+        PageActionState.reset();
+        sCurStableKey = "P";
+        sCurStep = 1;
+        sThrTried = 2;
+        ArrayList<NodeInfo> chainNodes = new ArrayList<NodeInfo>();
+        NodeInfo chainNode = node("android.widget.Button", "NoOp", "", "com.x:id/noop", 0, 0, 1, 1, true, false);
+        chainNodes.add(chainNode);
+        NodeOps.markElemAction(chainNode, "TAP");
+        NodeOps.markVisited(chainNode);
+        PageActionState.setPendingResult(false);
+        PageActionState.resolvePending("P", 2);
+        PageActionState.Entry chain = PageActionState.get("P", "TAP", NodeOps.coverSig(chainNode));
+        eqi(0, chain.effectCount, "action chain failed first visit not causal");
+        eqi(PageActionState.ATTEMPTED, PageActionState.stateOf(chain), "action chain attempted");
+        sCurStep = 3;
+        NodeOps.markElemAction(chainNode, "TAP");
+        NodeOps.markVisited(chainNode);
+        PageActionState.setPendingResult(false);
+        PageActionState.resolvePending("P", 4);
+        eqi(PageActionState.SATURATED, PageActionState.stateOf(chain), "action chain saturated after threshold");
+
+        // High attempts keep VALID > decayed SATURATED > fresh SATURATED >= 1; historical lastStep decays.
+        reset();
+        PageActionState.reset();
+        sThrTried = 2;
+        sCurStep = 5;
+        PageActionState.mergeEntry("P", "TAP", "valid", 20, 1, 0, 1, 5);
+        PageActionState.mergeEntry("P", "TAP", "old", 20, 0, 0, 1, 30000);
+        PageActionState.mergeEntry("P", "TAP", "fresh", 20, 0, 0, 1, 5);
+        int vw = PageActionState.weighted("P", "valid", 22);
+        int dw = PageActionState.weighted("P", "old", 22);
+        int fw = PageActionState.weighted("P", "fresh", 22);
+        check(vw > dw && dw >= 3 && dw > fw && fw >= 1,
+                "action high attempts ordering: " + vw + ">" + dw + ">" + fw);
 
         reset();
         PageActionState.reset();
@@ -1749,10 +1789,10 @@ final class SelfTestCore {
             sPageLabels.add("p1");
             PageActionState.recordAttempt("pageA", "TAP", "t1", 1);
             PageActionState.setPendingResult(false);
-            PageActionState.resolvePending("pageA", 0, 2);
+            PageActionState.resolvePending("pageA", 2);
             PageActionState.recordAttempt("pageA", "LONG", "t2", 3);
             PageActionState.setPendingResult(true);
-            PageActionState.resolvePending("pageB", 1, 4);
+            PageActionState.resolvePending("pageB", 4);
             String json = CoverageLedger.buildJson();
             HashMap<?, ?> root = (HashMap<?, ?>) Json.parse(json);
             eqi(1, ((Number) root.get("schema")).intValue(), "coverage ledger schema");
@@ -1770,12 +1810,24 @@ final class SelfTestCore {
             eqi(1, PageActionState.get("pageA", "TAP", "t1").failCount, "coverage ledger load fails");
             eqi(PageActionState.VALID, PageActionState.stateOf(
                     PageActionState.get("pageA", "LONG", "t2")), "coverage ledger load effect");
-            check(sPages.containsKey("pageA"), "coverage ledger load page");
+            check(sHistoricalPages.contains("pageA"), "coverage ledger historical page kept separate");
+            check(!sPages.containsKey("pageA"), "coverage ledger does not prefill sPages");
+            check(CoverageLedger.buildJson().contains("pageA"), "coverage ledger writes historical page");
             // Legacy transitions load remains compatible alongside coverage ledger.
             sTrans = new HashMap<String, String>();
             Artifacts.writeText(Artifacts.transitionsPath(), "A\tTAP\tD:x\tB\n");
             Artifacts.loadTransitions();
             eq("B", sTrans.get("A|TAP|D:x"), "legacy transitions load with coverage ledger");
+            // Profile/display mismatch and negative counters are defended on load.
+            Artifacts.writeText(Artifacts.coveragePath(),
+                    "{\"schema\":1,\"profile\":\"other\",\"display_id\":2,"
+                    + "\"pages\":[\"badpage\"],\"actions\":[{\"page\":\"p\",\"kind\":\"TAP\","
+                    + "\"target\":\"t\",\"attempts\":-3,\"effects\":-2,\"fails\":-1,\"first\":0,\"last\":0}]}");
+            PageActionState.reset();
+            sHistoricalPages = new HashSet<String>();
+            CoverageLedger.load();
+            eqi(0, PageActionState.actionCount(), "coverage ledger mismatch skipped");
+            check(!sHistoricalPages.contains("badpage"), "coverage ledger mismatch page skipped");
         } finally {
             Artifacts.sBaseDir = oldBase;
             deleteTree(covDir);

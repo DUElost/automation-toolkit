@@ -39,7 +39,6 @@ final class PageActionState {
     private static HashMap<String, Agg> sTargets = new HashMap<String, Agg>();
     private static String sPendingKey;
     private static String sPendingPage;
-    private static int sPendingVisitedBefore;
     private static boolean sPendingOk;
     private static boolean sPendingHasResult;
 
@@ -105,7 +104,6 @@ final class PageActionState {
         a.lastStep = step;
         sPendingKey = actionKey(e.page, e.kind, e.target);
         sPendingPage = e.page;
-        sPendingVisitedBefore = State.sVisited == null ? 0 : State.sVisited.size();
         sPendingOk = false;
         sPendingHasResult = false;
         return e;
@@ -119,16 +117,19 @@ final class PageActionState {
         sPendingHasResult = true;
     }
 
-    /** Resolves the previous step's last action using the next observed page/visited delta. */
-    static void resolvePending(String newPageKey, int visitedSize, int step) {
+    /**
+     * Resolves the previous step's last action: causal only when the action succeeded and
+     * the observed normalized page key changed (sVisited must not be used as an oracle).
+     */
+    static void resolvePending(String newPageKey, int step) {
         if (sPendingKey == null) {
             return;
         }
         if (sPendingHasResult) {
             Entry e = sActions.get(sPendingKey);
             if (e != null) {
-                boolean causal = (newPageKey != null && !newPageKey.equals(sPendingPage))
-                        || visitedSize > sPendingVisitedBefore;
+                boolean causal = sPendingOk && newPageKey != null
+                        && !newPageKey.equals(sPendingPage);
                 recordOutcomeEntry(e, sPendingOk, causal);
             }
         }
@@ -153,10 +154,9 @@ final class PageActionState {
         }
     }
 
-    private static void clearPending() {
+    static void clearPending() {
         sPendingKey = null;
         sPendingPage = null;
-        sPendingVisitedBefore = 0;
         sPendingOk = false;
         sPendingHasResult = false;
     }
@@ -199,22 +199,32 @@ final class PageActionState {
         }
     }
 
-    /** Sampled weight: UNVISITED base+8, causal +2, saturated floor 1 with epoch decay +2. */
+    /**
+     * Sampled weight: clamp decay first, then add status floor so VALID stays clearly above
+     * decayed SATURATED (>=3), which stays above fresh SATURATED (1); UNVISITED keeps +8.
+     */
     static int weighted(String page, String target, int base) {
         Agg a = agg(page, target, false);
         if (a == null || a.attempts == 0) {
             return base + 8;
         }
-        int w = base - a.attempts * 3;
-        if (a.effects > 0) {
-            w += 2;
-        } else {
-            int threshold = State.sThrTried > 0 ? State.sThrTried : 2;
-            if (a.attempts >= threshold && State.sCurStep - a.lastStep >= EPOCH_DECAY_STEPS) {
-                w += 2;
-            }
+        int floor = base - a.attempts * 3;
+        if (floor < 1) {
+            floor = 1;
         }
-        return w <= 0 ? 1 : w;
+        if (a.effects > 0) {
+            return Math.max(4, floor + 2);
+        }
+        int threshold = State.sThrTried > 0 ? State.sThrTried : 2;
+        if (a.attempts < threshold) {
+            return Math.max(2, floor);
+        }
+        boolean historical = State.sCurStep < a.lastStep;
+        boolean decayed = historical || State.sCurStep - a.lastStep >= EPOCH_DECAY_STEPS;
+        if (decayed) {
+            return Math.max(3, floor + 1);
+        }
+        return 1;
     }
 
     static void mergeEntry(String page, String kind, String target,

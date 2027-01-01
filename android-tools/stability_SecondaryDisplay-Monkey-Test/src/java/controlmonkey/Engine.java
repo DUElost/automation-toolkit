@@ -78,7 +78,7 @@ public final class Engine {
                 scenarioFailed = conductor.finish(Math.max(finalStep, sCurStep));
             }
         }
-        PageActionState.resolvePending(sCurStableKey, sVisited.size(), sCurStep);
+        PageActionState.resolvePending(sCurStableKey, sCurStep);
         if (sCoverageSave) {
             CoverageLedger.write();
         }
@@ -110,6 +110,7 @@ public final class Engine {
         sPgUntried = new HashMap<String, Integer>();
         sRawPages = new HashSet<String>();
         sRawVisited = new HashSet<String>();
+        sHistoricalPages = new HashSet<String>();
         sIgnoredTap = 0;
         sIgnoredAll = 0;
         sLastPage = null;
@@ -213,7 +214,7 @@ public final class Engine {
             int nodeCount = nodes.size();
             int pagesBefore = sPages.size();
             int pageId = Pages.beginPage(nodes);
-            PageActionState.resolvePending(sCurStableKey, sVisited.size(), sCurStep);
+            PageActionState.resolvePending(sCurStableKey, sCurStep);
             if (sPages.size() != pagesBefore) {
                 String xml = A11yTree.buildPageXml(root);
                 Artifacts.savePageXml(pageId, xml);

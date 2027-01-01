@@ -101,6 +101,7 @@ final class State {
     static boolean sBlacklistEnabled = true;
     static HashSet<String> sRawPages;
     static HashSet<String> sRawVisited;
+    static HashSet<String> sHistoricalPages;
     static int sIgnoredTap;
     static int sIgnoredAll;
 }

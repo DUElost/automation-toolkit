@@ -21,16 +21,33 @@ final class CoverageLedger {
                 .append("\",\"display_id\":").append(sProfile == null ? 0 : sProfile.displayId)
                 .append(",\"pages\":[");
         int pn = 0;
+        java.util.HashSet<String> pageSet = new java.util.HashSet<String>();
         if (sPages != null) {
             for (String key : sPages.keySet()) {
                 if (pn >= MAX_PAGES) {
                     break;
                 }
-                if (pn > 0) {
-                    sb.append(',');
+                if (pageSet.add(key)) {
+                    if (pn > 0) {
+                        sb.append(',');
+                    }
+                    sb.append('"').append(Json.esc(key)).append('"');
+                    pn++;
                 }
-                sb.append('"').append(Json.esc(key)).append('"');
-                pn++;
+            }
+        }
+        if (sHistoricalPages != null) {
+            for (String key : sHistoricalPages) {
+                if (pn >= MAX_PAGES) {
+                    break;
+                }
+                if (key != null && key.length() > 0 && pageSet.add(key)) {
+                    if (pn > 0) {
+                        sb.append(',');
+                    }
+                    sb.append('"').append(Json.esc(key)).append('"');
+                    pn++;
+                }
             }
         }
         sb.append("],\"actions\":[");
@@ -69,25 +86,31 @@ final class CoverageLedger {
         try {
             Object rootObj = Json.parse(text);
             Map<String, Object> root = Json.obj(rootObj);
+            String fileProfile = Json.str(root, "profile", "");
+            int fileDisplay = Json.integer(root, "display_id", -1);
+            if (fileProfile.length() > 0 && sProfile != null
+                    && !fileProfile.equals(sProfile.profileName)) {
+                Util.p("[ControlMonkey] coverage.json skipped: profile mismatch");
+                return;
+            }
+            if (fileDisplay >= 0 && sProfile != null && fileDisplay != sProfile.displayId) {
+                Util.p("[ControlMonkey] coverage.json skipped: display_id mismatch");
+                return;
+            }
             Object po = root.get("pages");
             if (po instanceof List) {
                 List<Object> pages = Json.arr(po);
-                if (sPages == null) {
-                    sPages = new java.util.HashMap<String, Integer>();
-                    sPageLabels = new ArrayList<String>();
+                if (sHistoricalPages == null) {
+                    sHistoricalPages = new java.util.HashSet<String>();
                 }
-                for (int i = 0; i < pages.size() && sPages.size() < MAX_PAGES; i++) {
+                for (int i = 0; i < pages.size() && sHistoricalPages.size() < MAX_PAGES; i++) {
                     Object p = pages.get(i);
                     if (!(p instanceof String)) {
                         continue;
                     }
                     String key = (String) p;
-                    if (key.length() > 0 && !sPages.containsKey(key)) {
-                        int id = sPages.size() + 1;
-                        sPages.put(key, Integer.valueOf(id));
-                        if (sPageLabels != null) {
-                            sPageLabels.add("");
-                        }
+                    if (key.length() > 0) {
+                        sHistoricalPages.add(key);
                     }
                 }
             }
@@ -104,9 +127,9 @@ final class CoverageLedger {
                             Json.str(m, "page", ""),
                             Json.str(m, "kind", ""),
                             Json.str(m, "target", ""),
-                            Json.integer(m, "attempts", 0),
-                            Json.integer(m, "effects", 0),
-                            Json.integer(m, "fails", 0),
+                            Math.max(0, Json.integer(m, "attempts", 0)),
+                            Math.max(0, Json.integer(m, "effects", 0)),
+                            Math.max(0, Json.integer(m, "fails", 0)),
                             Json.integer(m, "first", -1),
                             Json.integer(m, "last", 0));
                 }

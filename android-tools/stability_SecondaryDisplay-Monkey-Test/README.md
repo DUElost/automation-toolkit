@@ -298,7 +298,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
    `cls / text(仅由数字/`:`/空格/`.` 组成的文本归一化为 `#num`，含其他字符保留原文) / desc / rid / bounds / clickable / scrollable`，
    签名 = `cls#text#desc#rid`。
 3. **页面/元素跟踪（v2）**：用当前节点树的签名序列（`sig;` 拼接）作为页面 key，统计唯一页面数 `pages` 与页面标签；
-   记录 `(pageId, 元素签名)` 的已尝试次数 `sTried`，并在同页停留步数 `sSamePageStreak` 超阈值（6）时进入逃逸逻辑。
+   通过 `PageActionState` 记录 `(稳定页面键, 动作类型, 稳定控件键)` 的尝试/因果计数与饱和状态，并在同页停留步数 `sSamePageStreak` 超阈值（6）时进入逃逸逻辑。
 4. 选择动作：
    - **弹窗优先（P1-M1）**：先检测弹窗（`detectDialog`）：`PERM`（权限弹窗，包名 permissioncontroller/packageinstaller）、
      `CONFIRM`（rid 含 `sub_screen_delete_confirm/title` 或 Delete+Cancel / 删除+取消按钮对）、
@@ -646,7 +646,7 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
     `home_static_wallpaper` 保持可长按进入壁纸选择器）；`--blacklist=off` 可关闭并输出 `ignoredTap=0/ignoredAll=0`。
 - **R7 Fastbot 归一化输入**
   - `Fastbot.pageActId()` 改用统一 `sCurStableKey`（`d2_<stablePageKey>`），归一化后的电量/时间/日期变化不再分裂 actId；
-  - `Fastbot` 调用 `AiClient.getAction` 时传入 `A11yTree.buildNormalizedPageXml(root)`（按 R1/profile 归一化并遵守 ignore.all），
+  - `Fastbot` 调用 `AiClient.getAction` 时传入 `A11yTree.buildFastbotPageXml(root)`（按 R1/profile 归一化并遵守 ignore.all），
     `pages/page-*.xml` 与审核快照仍保持原始文本；`--normalize=off` 时回退 raw XML 与旧式键。
 - 验证：host `512` checks + `STP_DRYRUN_OK`；device `528` checks；e2e `7` checks 通过；设备场景回归 8/8 通过；
   真机 `--normalize=on --blacklist=on` 8 步 `NORM_STATS ... ignoredTap=15` 对比 `--normalize=off --blacklist=off` 的
@@ -654,13 +654,14 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 
 ## P4-M2：按页动作饱和状态机 + 跨轮覆盖账本（2027-01-01）
 
-- 引擎：`bin/ControlMonkey.dex` 133,488 B，md5 `832bb8fc9783ef07111a7144db669070`
+- 引擎：`bin/ControlMonkey.dex` 133,880 B，md5 `2eda2d72e88c3e43737362df84bcae0d`
 - **R2 PageActionState**
   - 新增纯逻辑 `PageActionState` 替代旧 `sTried`：按 `stablePageKey × action kind(TAP/LONG/SWIPE/NODE/BACK/GESTURE) × 稳定控件键`
     记录最小因果计数 `attempts/effectCount/failCount` 与 `firstStep/lastStep`；状态 `unvisited/valid/attempted/saturated`
     （有因果 effect 为 valid；无 effect 且 attempts 达到阈值 saturated）；
-  - `NodeOps.weight` 改为 `PageActionState.weighted`：`UNVISITED` 保留旧 `+8` 优先，causal/valid `+2`，saturated 保持非零下限 1，
-    且 `sCurStep - lastStep >= EPOCH_DECAY_STEPS(100)` 时 `+2` 周期衰减防长跑饱和饥饿；
+  - `NodeOps.weight` 改为 `PageActionState.weighted`：先对基础衰减 `max(1, base-attempts*3)` 夹紧，再叠加状态保底
+    （入 `UNVISITED base+8`、`VALID >= max(4, floor+2)`、`ATTEMPTED max(2,floor)`、`SATURATED` 新鲜 1 / epoch 衰减
+    `max(3, floor+1)`，历史 `lastStep` 大于当前步也视为已过期），移除 `pickCandidate` 双重 visit 扣权；
   - `Actions`/`Replay`/`Fastbot`/`Dialog` 按具体动作类型记录 TAP/LONG/SWIPE，`NodeOps.markElemTried` 兼容为 NODE；
     Engine 在每步 `Pages.beginPage` 后用下一步页面/visited 增量 `resolvePending` 判定 causal，结束时结算最后一步；
   - `summary.json` 新增 `actions` 与 `actionStates{unvisited,valid,attempted,saturated}`；动作状态条目上限 `MAX_ENTRIES=2000`。
@@ -672,9 +673,10 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   - `run_control_d2.sh` 清理改为按文件精确清理（只删 `pages/`、`summary.json`、`dialogs.json`、`steps.jsonl`、`scenario_report.json`），
     按 `REPLAY_LOAD`/`COVERAGE_LOAD` 分别保留 `transitions.txt`/`coverage.json`；`run_scenarios_d2.sh` 透传 coverage 选项；
     `collect_incident_d2.sh` 产物拉取包含 `coverage.json`。
-- 验证：host `549` checks + `STP_DRYRUN_OK`；device `565` checks；e2e `7` checks；场景 `8/8` 通过；
+- 验证：host `558` checks + `STP_DRYRUN_OK`；device `574` checks；e2e `7` checks；场景 `8/8` 通过；
   真机验证 `coverage-load=0` 首次生成 `coverage.json`，随后 `--replay-load=0 --coverage-load=1` 跨轮加载成功且清理后文件保留
-  （`summary coverageLoad=true actions=9 actionStates.valid=9`）。详见 `evidence/p4_m2_action_ledger_20270101.md`。
+  （run1 `actions=11 actionStates={valid:3,attempted:8,saturated:0}`；run2 `actions=14 actionStates={valid:5,attempted:8,saturated:1}`，
+  `pages=2` 不混入历史页、旧页保留在 coverage.json（5 pages），本轮 `pages/page-*.xml` 正常保存）。详见 `evidence/p4_m2_action_ledger_20270101.md`。
 
 ## 实测结果（2026-12-24）
 
