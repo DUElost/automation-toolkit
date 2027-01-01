@@ -166,7 +166,7 @@ fi
 "${ADB[@]}" shell "ls -l /data/tombstones 2>/dev/null" > "$RAW/tombstones.txt" || true
 
 # ControlMonkey 产物（不覆盖设备文件；按固定文件名拉取）
-for f in summary.json dialogs.json transitions.txt scenario_report.json coverage.json; do
+for f in summary.json dialogs.json transitions.txt scenario_report.json coverage.json steps.jsonl; do
   if "${ADB[@]}" shell "[ -f $ARTIFACT_DIR/$f ]" >/dev/null 2>&1; then
     "${ADB[@]}" pull "$ARTIFACT_DIR/$f" "$RAW/controlmonkey/$f" >/dev/null 2>&1 || true
   fi
@@ -214,11 +214,24 @@ trap cleanup_classes EXIT
   "$ROOT/src/java/controlmonkey/IncidentAnalyzer.java" \
   "$ROOT/src/java/controlmonkey/IncidentReport.java" \
   "$ROOT/src/java/controlmonkey/IncidentPackager.java" \
-  "$ROOT/src/java/controlmonkey/IncidentCli.java"
+  "$ROOT/src/java/controlmonkey/IncidentCli.java" \
+  "$ROOT/src/java/controlmonkey/StepAnalyzer.java" \
+  "$ROOT/src/java/controlmonkey/StepSummaryCli.java"
 
 "$JAVA" -cp "$CLASSES" controlmonkey.IncidentCli \
   --raw="$RAW" --out="$OUT_DIR" --id="$INCIDENT_ID" --trigger="$TRIGGER" \
   --profile="$PROFILE_NAME" --display-id="$DISPLAY_ID" \
   --camera-pkg="$CAMERA_PKG" --shell-pkg="$SHELL_PKG" --since-epoch="$SINCE_EPOCH"
+
+if [ -f "$RAW/controlmonkey/steps.jsonl" ]; then
+  "$JAVA" -cp "$CLASSES" controlmonkey.StepSummaryCli \
+    --steps="$RAW/controlmonkey/steps.jsonl" --coverage="$RAW/controlmonkey/coverage.json" \
+    --out="$OUT_DIR/step_summary.json" --format=json --limit=50 || \
+    echo "[incident] step_summary.json generation failed" >&2
+  "$JAVA" -cp "$CLASSES" controlmonkey.StepSummaryCli \
+    --steps="$RAW/controlmonkey/steps.jsonl" --coverage="$RAW/controlmonkey/coverage.json" \
+    --out="$OUT_DIR/step_summary.txt" --format=text --limit=50 || \
+    echo "[incident] step_summary.txt generation failed" >&2
+fi
 
 echo "[incident] dir: $OUT_DIR"

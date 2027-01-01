@@ -28,6 +28,9 @@ final class Config {
     boolean coverageLoad = false;
     boolean coverageLoadSet = false;
     boolean coverageSave = true;
+    boolean stepsLog = true;
+    int stepsLogSample = 1;
+    int stepsLogMaxKb = 8192;
     int emptyRetry = 2;
     String profile = DeviceProfile.DEFAULT_PROFILE;
     int displayId = -1;
@@ -195,6 +198,20 @@ final class Config {
             coverageLoadSet = true;
         } else if (key.equals("coverage-save")) {
             coverageSave = parseOnOff(key, value);
+        } else if (key.equals("steps-log")) {
+            stepsLog = parseOnOff(key, value);
+        } else if (key.equals("steps-log-sample")) {
+            int n = Integer.parseInt(value);
+            if (n <= 0) {
+                throw new IllegalArgumentException("invalid --steps-log-sample: " + value);
+            }
+            stepsLogSample = n;
+        } else if (key.equals("steps-log-max-kb")) {
+            int n = Integer.parseInt(value);
+            if (n <= 0) {
+                throw new IllegalArgumentException("invalid --steps-log-max-kb: " + value);
+            }
+            stepsLogMaxKb = n;
         } else if (key.equals("empty-retry")) {
             emptyRetry = Integer.parseInt(value);
         } else if (key.equals("profile")) {
@@ -286,6 +303,9 @@ final class Config {
         State.sReplayLoad = replayLoad;
         State.sCoverageLoad = coverageLoadSet ? coverageLoad : replayLoad;
         State.sCoverageSave = coverageSave;
+        State.sStepsLog = stepsLog;
+        State.sStepsLogSample = stepsLogSample;
+        State.sStepsLogMaxBytes = ((long) stepsLogMaxKb) * 1024L;
         State.sEmptyRetryLimit = emptyRetry;
         State.sNormalizeEnabled = normalize;
         State.sBlacklistEnabled = blacklist;
@@ -299,6 +319,7 @@ final class Config {
                 + "--scroll-gate-pct=40 --sat-steps=20 --page-budget=40 --replay=legacy --replay-load=0 "
                 + "[--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] [--wake-only]\n"
                 + "  scenario: [--scenarios=<file>] [--scenario-ids=a,b] [--scenario-interval-steps=20] [--scenario-report=<path>]\n"
-                + "  P4: [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]";
+                + "  P4: [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]\n"
+                + "      [--steps-log=on|off] [--steps-log-sample=N] [--steps-log-max-kb=8192]";
     }
 }

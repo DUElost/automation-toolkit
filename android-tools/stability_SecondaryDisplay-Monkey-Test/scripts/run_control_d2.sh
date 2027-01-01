@@ -17,6 +17,7 @@
 #   --scenarios / --scenario-ids / --scenario-interval-steps / --scenario-report: 模式 B 并发场景注入（本地 JSON 自动推送设备端）
 #   --normalize=on|off / --blacklist=on|off: P4 归一化稳定键/Profile 黑名单开关（默认 on）
 #   --coverage-load=on|off / --coverage-save=on|off: P4-M2 跨轮覆盖账本 coverage.json 加载/保存（默认 load 跟随 replay-load，save on）
+#   --steps-log=on|off / --steps-log-sample=N / --steps-log-max-kb=N: P4-M3 流式 steps.jsonl（默认 on/采样1/上限8192KB）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -53,6 +54,7 @@ REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
 SCENARIOS_LOCAL_SRC=""; SCENARIOS_ARG=""; SCENARIO_IDS=""; SCENARIO_INTERVAL=20; SCENARIO_REPORT_DEV=""
 NORMALIZE_OPT=""; BLACKLIST_OPT=""
 COVERAGE_LOAD_OPT=""; COVERAGE_SAVE_OPT=""
+STEPS_LOG_OPT=""; STEPS_LOG_SAMPLE_OPT=""; STEPS_LOG_MAX_KB_OPT=""
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
 _pos=0
 for a in "$@"; do
@@ -108,6 +110,15 @@ for a in "$@"; do
     --coverage-save=*)
       v="${a#*=}"
       case "$v" in on|1|true|ON|TRUE) COVERAGE_SAVE_OPT=1 ;; off|0|false|OFF|FALSE) COVERAGE_SAVE_OPT=0 ;; *) echo "无效 --coverage-save=$v" >&2; exit 2 ;; esac
+      ;;
+    --steps-log=*) STEPS_LOG_OPT="${a#*=}"; case "$STEPS_LOG_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --steps-log=$STEPS_LOG_OPT" >&2; exit 2 ;; esac ;;
+    --steps-log-sample=*)
+      STEPS_LOG_SAMPLE_OPT="${a#*=}"
+      case "$STEPS_LOG_SAMPLE_OPT" in ''|*[!0-9]*|0) echo "无效 --steps-log-sample=$STEPS_LOG_SAMPLE_OPT" >&2; exit 2 ;; esac
+      ;;
+    --steps-log-max-kb=*)
+      STEPS_LOG_MAX_KB_OPT="${a#*=}"
+      case "$STEPS_LOG_MAX_KB_OPT" in ''|*[!0-9]*|0) echo "无效 --steps-log-max-kb=$STEPS_LOG_MAX_KB_OPT" >&2; exit 2 ;; esac
       ;;
     --scenarios=*)
       SCENARIOS_LOCAL_SRC="${a#*=}"
@@ -233,6 +244,9 @@ fi
 NORM_OPTS=""
 [ -n "$NORMALIZE_OPT" ] && NORM_OPTS="$NORM_OPTS --normalize=$NORMALIZE_OPT"
 [ -n "$BLACKLIST_OPT" ] && NORM_OPTS="$NORM_OPTS --blacklist=$BLACKLIST_OPT"
+[ -n "$STEPS_LOG_OPT" ] && NORM_OPTS="$NORM_OPTS --steps-log=$STEPS_LOG_OPT"
+[ -n "$STEPS_LOG_SAMPLE_OPT" ] && NORM_OPTS="$NORM_OPTS --steps-log-sample=$STEPS_LOG_SAMPLE_OPT"
+[ -n "$STEPS_LOG_MAX_KB_OPT" ] && NORM_OPTS="$NORM_OPTS --steps-log-max-kb=$STEPS_LOG_MAX_KB_OPT"
 SCENARIO_OPTS=""
 if [ -n "$SCENARIOS_LOCAL_SRC" ]; then
   SCENARIO_OPTS=" --scenarios=$SCENARIOS_ARG --scenario-interval-steps=$SCENARIO_INTERVAL"

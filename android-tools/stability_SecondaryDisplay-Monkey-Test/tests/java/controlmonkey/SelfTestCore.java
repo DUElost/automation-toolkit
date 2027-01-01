@@ -110,6 +110,12 @@ final class SelfTestCore {
         sRawPages = new HashSet<String>();
         sRawVisited = new HashSet<String>();
         sHistoricalPages = new HashSet<String>();
+        sStepsLog = true;
+        sStepsLogSample = 1;
+        sStepsLogMaxBytes = 8L * 1024L * 1024L;
+        sStepsLogLines = 0;
+        sStepsLogBytes = 0;
+        sStepsLogTruncated = false;
         sIgnoredTap = 0;
         sIgnoredAll = 0;
         sNormalizeEnabled = true;
@@ -158,6 +164,7 @@ final class SelfTestCore {
         testIncidentRulesReport();
         testP4NormalizerBlacklist();
         testP4ActionStateAndLedger();
+        testP4StepLogAnalyzer();
     }
 
     private static void testUtil() {
@@ -685,6 +692,14 @@ final class SelfTestCore {
         check(!nb.normalize && !nb.blacklist, "named normalize/blacklist off");
         Config cov = Config.parse(new String[]{"--coverage-load=on", "--coverage-save=off"});
         check(cov.coverageLoad && cov.coverageLoadSet && !cov.coverageSave, "named coverage flags");
+        Config sl = Config.parse(new String[]{"--steps-log=off", "--steps-log-sample=3", "--steps-log-max-kb=512"});
+        check(!sl.stepsLog && sl.stepsLogSample == 3 && sl.stepsLogMaxKb == 512, "named steps log flags");
+        try {
+            Config.parse(new String[]{"--steps-log-sample=0"});
+            check(false, "zero steps-log-sample must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
         try {
             Config.parse(new String[]{"--coverage-load=maybe"});
             check(false, "invalid coverage-load must fail");
@@ -770,6 +785,9 @@ final class SelfTestCore {
         eqi(2, sEmptyRetryLimit, "apply emptyRetry");
         eqi(5, sThrVisit, "apply clickVisit");
         eqi(2, sEmptyRetryLimit, "apply emptyRetry2");
+        Config slApply = Config.parse(new String[]{"--steps-log=off", "--steps-log-sample=2", "--steps-log-max-kb=256"});
+        slApply.apply();
+        check(!sStepsLog && sStepsLogSample == 2 && sStepsLogMaxBytes == 256 * 1024L, "steps log apply");
         Config covApply = Config.parse(new String[]{"--replay-load=1", "--coverage-save=0"});
         covApply.apply();
         check(sCoverageLoad, "coverage load inherits replay-load");
@@ -817,7 +835,9 @@ final class SelfTestCore {
                 + "\"dialogPages\":1,\"satEscapes\":2,\"escapes\":3,\"adapts\":4,\"replays\":5,"
                 + "\"transitions\":1,\"normalize\":true,\"blacklist\":true,"
                 + "\"rawUniqueNodes\":0,\"rawPages\":0,\"ignoredTap\":0,\"ignoredAll\":0,"
-                + "\"coverageLoad\":false,\"coverageSave\":true,\"actions\":0,"
+                + "\"coverageLoad\":false,\"coverageSave\":true,"
+                + "\"stepsLog\":true,\"stepsLogLines\":0,\"stepsLogBytes\":0,\"stepsLogTruncated\":false,"
+                + "\"actions\":0,"
                 + "\"actionStates\":{\"unvisited\":0,\"valid\":0,\"attempted\":0,\"saturated\":0},"
                 + "\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
                 + "\"satSteps\":20,\"pageBudget\":40}}", json, "summary json");
@@ -1831,6 +1851,74 @@ final class SelfTestCore {
         } finally {
             Artifacts.sBaseDir = oldBase;
             deleteTree(covDir);
+        }
+    }
+
+    private static void testP4StepLogAnalyzer() {
+        reset();
+        String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
+        File f = new File(tmpDir, "controlmonkey_steps_selftest.jsonl");
+        try {
+            StepLog log = StepLog.open(f.getAbsolutePath(), 1, 1024 * 1024L);
+            log.log(0, "TAP_NODE", 1, "R:x", "pkA", 1, 9, 1, 1, "", 0);
+            log.log(1, "SKIP_NO_WINDOW", 0, "-", "pkA", 1, 0, 1, 0, "no_root", 0);
+            log.log(2, "TAP_NODE", 0, "R:y", "pkB", 2, 5, 2, 1, "", 0);
+            log.close();
+            String txt = Artifacts.readText(f.getAbsolutePath());
+            String[] ls = txt.trim().split("\n");
+            eqi(3, ls.length, "step log line count");
+            HashMap<?, ?> first = (HashMap<?, ?>) Json.parse(ls[0]);
+            eqi(0, ((Number) first.get("step")).intValue(), "step log step");
+            eq("TAP_NODE", first.get("action"), "step log action");
+            eqi(1, ((Number) first.get("ok")).intValue(), "step log ok");
+            eq("pkA", first.get("pageStableKey"), "step log page key");
+            eqi(9, ((Number) first.get("nodeCount")).intValue(), "step log node count");
+            eqi(1, ((Number) first.get("newElements")).intValue(), "step log new elements");
+            eqi(3, sStepsLogLines, "step log state lines");
+            check(sStepsLogBytes > 0 && !sStepsLogTruncated, "step log state bytes");
+
+            StepLog sampled = StepLog.open(f.getAbsolutePath(), 2, 1024 * 1024L);
+            for (int i = 0; i < 5; i++) {
+                sampled.log(i, "GESTURE", 1, "-", "pkA", 1, 1, 1, 0, "", 0);
+            }
+            sampled.close();
+            eqi(3, Artifacts.readText(f.getAbsolutePath()).trim().split("\n").length,
+                    "step log sampling every 2");
+
+            StepLog capped = StepLog.open(f.getAbsolutePath(), 1, 120L);
+            for (int i = 0; i < 20; i++) {
+                capped.log(i, "TAP_NODE", 1, "R:x", "pkA", 1, 9, 1, 0, "", 0);
+            }
+            capped.close();
+            check(capped.truncated() && capped.bytes() <= 120L, "step log hard cap");
+            check(sStepsLogTruncated, "step log truncated state");
+
+            ArrayList<String> lines = new ArrayList<String>();
+            lines.add(StepLog.line(0, "TAP_NODE", 1, "R:x", "pkA", 1, 9, 1, 1, "", 0));
+            lines.add(StepLog.line(1, "SKIP_NO_WINDOW", 0, "-", "pkA", 1, 0, 1, 0, "no_root", 0));
+            lines.add(StepLog.line(2, "TAP_NODE", 0, "R:y", "pkB", 2, 5, 2, 1, "", 0));
+            String cov = "{\"schema\":1,\"actions\":["
+                    + "{\"page\":\"pkA\",\"kind\":\"TAP\",\"target\":\"t1\",\"attempts\":2,\"effects\":0,\"fails\":1},"
+                    + "{\"page\":\"pkA\",\"kind\":\"LONG\",\"target\":\"t2\",\"attempts\":1,\"effects\":1,\"fails\":0}]}";
+            String summ = StepAnalyzer.buildJson(lines, cov, 2);
+            HashMap<?, ?> sj = (HashMap<?, ?>) Json.parse(summ);
+            eqi(3, ((Number) sj.get("total")).intValue(), "step analyzer total");
+            eqi(1, ((Number) sj.get("ok")).intValue(), "step analyzer ok");
+            eqi(1, ((Number) sj.get("fail")).intValue(), "step analyzer fail");
+            eqi(1, ((Number) sj.get("empty")).intValue(), "step analyzer empty");
+            check(Math.abs(((Number) sj.get("okRate")).doubleValue() - 33.33) < 0.01,
+                    "step analyzer okRate");
+            HashMap<?, ?> ast = (HashMap<?, ?>) sj.get("actionStates");
+            eqi(1, ((Number) ast.get("valid")).intValue(), "step analyzer valid");
+            eqi(1, ((Number) ast.get("saturated")).intValue(), "step analyzer saturated");
+            eqi(2, ((java.util.List<?>) sj.get("pages")).size(), "step analyzer pages");
+            eqi(2, ((java.util.List<?>) sj.get("tail")).size(), "step analyzer tail limit");
+            String text = StepAnalyzer.buildText(lines, cov, 2);
+            check(text.contains("STEP_SUMMARY total=3 ok=1 fail=1 empty=1")
+                    && text.contains("recent_steps n=2") && text.contains("pkA"),
+                    "step analyzer text summary");
+        } finally {
+            f.delete();
         }
     }
 }

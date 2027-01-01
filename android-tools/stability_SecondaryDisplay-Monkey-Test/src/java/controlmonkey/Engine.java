@@ -69,13 +69,19 @@ public final class Engine {
         if (conductor != null) {
             conductor.start();
         }
+        StepLog stepLog = sStepsLog
+                ? StepLog.open(Artifacts.baseDir() + "/" + StepLog.FILE_NAME,
+                sStepsLogSample, sStepsLogMaxBytes) : null;
         boolean scenarioFailed = false;
         int finalStep = sCurStep;
         try {
-            finalStep = runLoop(conductor);
+            finalStep = runLoop(conductor, stepLog);
         } finally {
             if (conductor != null) {
                 scenarioFailed = conductor.finish(Math.max(finalStep, sCurStep));
+            }
+            if (stepLog != null) {
+                stepLog.close();
             }
         }
         PageActionState.resolvePending(sCurStableKey, sCurStep);
@@ -111,6 +117,9 @@ public final class Engine {
         sRawPages = new HashSet<String>();
         sRawVisited = new HashSet<String>();
         sHistoricalPages = new HashSet<String>();
+        sStepsLogLines = 0;
+        sStepsLogBytes = 0;
+        sStepsLogTruncated = false;
         sIgnoredTap = 0;
         sIgnoredAll = 0;
         sLastPage = null;
@@ -147,7 +156,7 @@ public final class Engine {
         sReplayCnt = 0;
     }
 
-    private static int runLoop(ScenarioConductor conductor) {
+    private static int runLoop(ScenarioConductor conductor, StepLog stepLog) {
         int step = 0;
         int emptyStreak = 0;
         while (true) {
@@ -191,6 +200,10 @@ public final class Engine {
                         A11yTree.hardReset();
                     }
                     p("step=" + step + " action=SKIP_NO_WINDOW");
+                    if (stepLog != null) {
+                        stepLog.log(step, "SKIP_NO_WINDOW", 0, "-", "", 0,
+                                0, sVisited.size(), 0, Empty.reasonName(reason), 0);
+                    }
                     step++;
                     long sleep = sThrottleMs + sRandom.nextInt(150);
                     if (sleep < 350) {
@@ -220,6 +233,7 @@ public final class Engine {
                 Artifacts.savePageXml(pageId, xml);
             }
             Pages.recordTransition();
+            int visitedBeforeAction = sVisited.size();
             int dlg = Dialogs.detectDialog(nodes);
             boolean normalChoose = false;
             if (dlg != 0) {
@@ -270,6 +284,11 @@ public final class Engine {
             }
             p("step=" + step + " action=" + label + " ok=" + ok + " nodes=" + nodeCount
                     + " unique=" + sVisited.size() + " target=" + target + " mode=" + sPageMode);
+            if (stepLog != null) {
+                stepLog.log(step, label, ok, target, sCurStableKey, sCurPageId,
+                        nodeCount, sVisited.size(), sVisited.size() - visitedBeforeAction,
+                        "", sPageMode);
+            }
             step++;
             long sleep = sThrottleMs + sRandom.nextInt(150);
             if (sleep < 350) {

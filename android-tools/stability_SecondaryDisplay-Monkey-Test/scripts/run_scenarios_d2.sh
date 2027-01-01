@@ -10,6 +10,7 @@
 #       [--decider=heuristic|fastbot] [--scenario-interval-steps=N]
 #       [--runtime-min=MIN] [--gesture-pct=N] [--depth=N] [--replay=off|legacy|auto] [--empty-retry=N]
 #       [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]
+#       [--steps-log=on|off] [--steps-log-sample=N] [--steps-log-max-kb=N]
 # 默认: catalog=scenarios/mly_lx2.json profile=mly_lx2 mode=solo report=logs/scenario_report.json
 #       concurrent 默认 steps=85 throttle=500 seed=0 decider=heuristic interval=10（覆盖全部 8 场景）
 # 说明:
@@ -42,6 +43,7 @@ STEPS=85; THROTTLE=500; SEED=0; DECIDER=heuristic; INTERVAL=10
 RUNTIME_MIN=0; GEST=20; DEPTH=12; REPLAY_OPT=""; EMPTY_RETRY=2
 NORMALIZE_OPT=""; BLACKLIST_OPT=""
 COVERAGE_LOAD_OPT=""; COVERAGE_SAVE_OPT=""
+STEPS_LOG_OPT=""; STEPS_LOG_SAMPLE_OPT=""; STEPS_LOG_MAX_KB_OPT=""
 PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCEL_Y=""
 
@@ -82,6 +84,9 @@ for a in "$@"; do
     --blacklist=*) BLACKLIST_OPT="${a#*=}"; case "$BLACKLIST_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --blacklist=$BLACKLIST_OPT" >&2; exit 2 ;; esac ;;
     --coverage-load=*) COVERAGE_LOAD_OPT="${a#*=}"; case "$COVERAGE_LOAD_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --coverage-load=$COVERAGE_LOAD_OPT" >&2; exit 2 ;; esac ;;
     --coverage-save=*) COVERAGE_SAVE_OPT="${a#*=}"; case "$COVERAGE_SAVE_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --coverage-save=$COVERAGE_SAVE_OPT" >&2; exit 2 ;; esac ;;
+    --steps-log=*) STEPS_LOG_OPT="${a#*=}"; case "$STEPS_LOG_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --steps-log=$STEPS_LOG_OPT" >&2; exit 2 ;; esac ;;
+    --steps-log-sample=*) STEPS_LOG_SAMPLE_OPT="${a#*=}"; case "$STEPS_LOG_SAMPLE_OPT" in ''|*[!0-9]*|0) echo "无效 --steps-log-sample=$STEPS_LOG_SAMPLE_OPT" >&2; exit 2 ;; esac ;;
+    --steps-log-max-kb=*) STEPS_LOG_MAX_KB_OPT="${a#*=}"; case "$STEPS_LOG_MAX_KB_OPT" in ''|*[!0-9]*|0) echo "无效 --steps-log-max-kb=$STEPS_LOG_MAX_KB_OPT" >&2; exit 2 ;; esac ;;
     --help|-h)
       sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0
@@ -220,6 +225,9 @@ else
   [ -n "$BLACKLIST_OPT" ] && RUN_ARGS+=("--blacklist=$BLACKLIST_OPT")
   [ -n "$COVERAGE_LOAD_OPT" ] && RUN_ARGS+=("--coverage-load=$COVERAGE_LOAD_OPT")
   [ -n "$COVERAGE_SAVE_OPT" ] && RUN_ARGS+=("--coverage-save=$COVERAGE_SAVE_OPT")
+  [ -n "$STEPS_LOG_OPT" ] && RUN_ARGS+=("--steps-log=$STEPS_LOG_OPT")
+  [ -n "$STEPS_LOG_SAMPLE_OPT" ] && RUN_ARGS+=("--steps-log-sample=$STEPS_LOG_SAMPLE_OPT")
+  [ -n "$STEPS_LOG_MAX_KB_OPT" ] && RUN_ARGS+=("--steps-log-max-kb=$STEPS_LOG_MAX_KB_OPT")
   echo "---- Scenario mode=B catalog=$(basename "$CATALOG") interval=$INTERVAL steps=$STEPS ----"
   rm -f "$REPORT"
   _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')

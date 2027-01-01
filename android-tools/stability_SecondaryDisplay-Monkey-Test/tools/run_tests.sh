@@ -47,6 +47,9 @@ PURE_SOURCES=(
   src/java/controlmonkey/NodeOps.java
   src/java/controlmonkey/Pages.java
   src/java/controlmonkey/CoverageLedger.java
+  src/java/controlmonkey/StepLog.java
+  src/java/controlmonkey/StepAnalyzer.java
+  src/java/controlmonkey/StepSummaryCli.java
   src/java/controlmonkey/Dialogs.java
   src/java/controlmonkey/Artifacts.java
   src/java/controlmonkey/DeviceProfile.java
@@ -109,6 +112,24 @@ run_host() {
     exit 1
   fi
   echo "STP_DRYRUN_OK"
+  # Offline step summary CLI regression (pure JSON on stdout, space-safe path, invalid format rejected)
+  mkdir -p "$out/steps dir"
+  printf '%s\n' '{"step":0,"action":"TAP_NODE","ok":1,"target":"R:x","pageStableKey":"pkA","pageId":1,"nodeCount":9,"unique":1,"newElements":1,"emptyReason":"","mode":0}' > "$out/steps dir/steps.jsonl"
+  "$ROOT/scripts/summarize_steps_d2.sh" --steps="$out/steps dir/steps.jsonl" --format=json > "$out/steps_stdout.json"
+  if grep -q "STEP_SUMMARY_OK" "$out/steps_stdout.json"; then
+    echo "STEP_SUMMARY_CLI_STDOUT_POLLUTED" >&2
+    exit 1
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["total"]==1' "$out/steps_stdout.json"
+  else
+    grep -q '"total":1' "$out/steps_stdout.json"
+  fi
+  if "$ROOT/scripts/summarize_steps_d2.sh" --steps="$out/steps dir/steps.jsonl" --format=yaml >/dev/null 2>&1; then
+    echo "STEP_SUMMARY_CLI_INVALID_FORMAT_NOT_REJECTED" >&2
+    exit 1
+  fi
+  echo "STEP_SUMMARY_CLI_OK"
 }
 
 find_serial() {

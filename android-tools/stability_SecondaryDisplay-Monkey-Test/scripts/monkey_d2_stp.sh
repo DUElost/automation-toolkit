@@ -274,7 +274,7 @@ log "child_exit=$RUN_RC"
 # 拉取 ControlMonkey 产物到 out/artifacts
 ARTIFACTS_DIR="$OUT_DIR/artifacts"
 mkdir -p "$ARTIFACTS_DIR/pages"
-for f in summary.json dialogs.json transitions.txt scenario_report.json coverage.json; do
+for f in summary.json dialogs.json transitions.txt scenario_report.json coverage.json steps.jsonl; do
   if "${ADB[@]}" shell "[ -f $ARTIFACT_DIR/$f ]" >/dev/null 2>&1; then
     "${ADB[@]}" pull "$ARTIFACT_DIR/$f" "$ARTIFACTS_DIR/$f" >/dev/null 2>&1 || true
   fi
