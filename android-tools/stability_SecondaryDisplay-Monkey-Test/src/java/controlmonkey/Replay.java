@@ -32,7 +32,7 @@ final class Replay {
             target = "back";
         } else if ("TAP".equals(kind)) {
             NodeInfo node = NodeOps.findNodeByKey(nodes, targetKey);
-            if (node == null) {
+            if (!NodeOps.replayAllowed(node)) {
                 return 0;
             }
             NodeOps.markVisited(node);
@@ -42,7 +42,7 @@ final class Replay {
             label = "REPLAY_TAP";
         } else if ("LONG".equals(kind)) {
             NodeInfo node = NodeOps.findNodeByKey(nodes, targetKey);
-            if (node == null) {
+            if (!NodeOps.replayAllowed(node)) {
                 return 0;
             }
             NodeOps.markVisited(node);
@@ -52,7 +52,7 @@ final class Replay {
             label = "REPLAY_LONG";
         } else if ("SWIPE".equals(kind)) {
             NodeInfo node = NodeOps.findNodeByKey(nodes, targetKey);
-            if (node == null) {
+            if (!NodeOps.replayAllowed(node)) {
                 return 0;
             }
             NodeOps.markVisited(node);

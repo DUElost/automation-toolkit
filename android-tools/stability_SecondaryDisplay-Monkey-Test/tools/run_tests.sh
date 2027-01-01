@@ -49,6 +49,7 @@ PURE_SOURCES=(
   src/java/controlmonkey/Artifacts.java
   src/java/controlmonkey/DeviceProfile.java
   src/java/controlmonkey/Config.java
+  src/java/controlmonkey/Normalizer.java
   src/java/controlmonkey/Json.java
   src/java/controlmonkey/ScenarioObservation.java
   src/java/controlmonkey/ScenarioJudge.java

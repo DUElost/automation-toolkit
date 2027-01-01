@@ -88,6 +88,14 @@ final class Util {
         return null;
     }
 
+    static String fastbotActId(String prefix, String stableKey) {
+        String p = prefix == null ? "" : prefix;
+        if (stableKey == null || stableKey.length() == 0) {
+            return p + "0";
+        }
+        return p + stableKey;
+    }
+
     static String dialogTypeName(int type) {
         switch (type) {
             case 1:

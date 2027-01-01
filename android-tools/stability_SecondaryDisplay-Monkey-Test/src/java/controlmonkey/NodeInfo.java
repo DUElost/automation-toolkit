@@ -11,4 +11,11 @@ public class NodeInfo {
     public boolean scrollable;
     public boolean visible;
     public String sig;
+    /** Derived normalized fields; raw text/desc above are never overwritten. */
+    public String normText;
+    public String normDesc;
+    public String stableSig;
+    public String legacySig;
+    public boolean tapBlocked;
+    public boolean blocked;
 }

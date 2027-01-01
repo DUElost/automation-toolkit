@@ -63,11 +63,11 @@ final class State {
     static String[] sKwClose;
     static String[] sKwCancel;
     static String[] sKwOk;
-    static int[] sPgSteps;
-    static int[] sPgLastNew;
-    static int[] sPgEnter;
-    static int[] sPgDone;
-    static int[] sPgUntried;
+    static HashMap<String, Integer> sPgSteps;
+    static HashMap<String, Integer> sPgLastNew;
+    static HashMap<String, Integer> sPgEnter;
+    static HashMap<String, Integer> sPgDone;
+    static HashMap<String, Integer> sPgUntried;
     static int sPageMode;
     static int sSatEscapes;
     static int sEscapes;
@@ -76,8 +76,8 @@ final class State {
     static int sBaseTried;
     static int sBaseScrollPct;
     static int sPrevVisitedSize;
-    static int sLastActPageId;
-    static int sLogPage;
+    static String sLastActPageKey;
+    static String sLogPageKey;
     static int sLogMode;
     static String sCurStableKey;
     static String sPendingSrc;
@@ -96,4 +96,10 @@ final class State {
     /** Bounded in-step recovery attempts before declaring SKIP_NO_WINDOW; 0 disables recovery. */
     static int sEmptyRetryLimit;
     static Random sRandom;
+    static boolean sNormalizeEnabled = true;
+    static boolean sBlacklistEnabled = true;
+    static HashSet<String> sRawPages;
+    static HashSet<String> sRawVisited;
+    static int sIgnoredTap;
+    static int sIgnoredAll;
 }

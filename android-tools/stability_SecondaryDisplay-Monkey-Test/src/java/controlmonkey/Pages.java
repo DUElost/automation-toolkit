@@ -11,13 +11,33 @@ final class Pages {
     private Pages() {
     }
 
-    static int beginPage(ArrayList<NodeInfo> nodes) {
+    static String stablePageKey(ArrayList<NodeInfo> nodes) {
         StringBuilder sb = new StringBuilder();
         int n = nodes.size();
         for (int i = 0; i < n; i++) {
-            sb.append(nodes.get(i).sig).append(';');
+            NodeInfo node = nodes.get(i);
+            if (node.blocked) {
+                continue;
+            }
+            sb.append(NodeOps.coverSig(node)).append(';');
         }
-        String key = sb.toString();
+        return Integer.toHexString(sb.toString().hashCode());
+    }
+
+    static String rawPageKey(ArrayList<NodeInfo> nodes) {
+        StringBuilder sb = new StringBuilder();
+        int n = nodes.size();
+        for (int i = 0; i < n; i++) {
+            sb.append(NodeOps.legacySig(nodes.get(i))).append(';');
+        }
+        return Integer.toHexString(sb.toString().hashCode());
+    }
+
+    static int beginPage(ArrayList<NodeInfo> nodes) {
+        String key = stablePageKey(nodes);
+        if (sRawPages != null) {
+            sRawPages.add(rawPageKey(nodes));
+        }
         String last = sLastPage;
         boolean same = last != null && key.equals(last);
         if (!same) {
@@ -26,6 +46,7 @@ final class Pages {
         } else {
             sSamePageStreak++;
         }
+        sCurStableKey = key;
         HashMap<String, Integer> pages = sPages;
         Integer existing = pages.get(key);
         if (existing != null) {
@@ -36,10 +57,10 @@ final class Pages {
         int id = pages.size() + 1;
         pages.put(key, Integer.valueOf(id));
         String label = "";
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < nodes.size(); i++) {
             NodeInfo node = nodes.get(i);
             if (NodeOps.isCandidate(node)) {
-                label = node.cls + "|" + node.text + "|" + node.desc + "|nodes=" + n;
+                label = node.cls + "|" + node.text + "|" + node.desc + "|nodes=" + nodes.size();
                 break;
             }
         }
@@ -49,47 +70,56 @@ final class Pages {
     }
 
     static void computeStableKey(ArrayList<NodeInfo> nodes) {
-        StringBuilder sb = new StringBuilder();
-        int n = nodes.size();
-        for (int i = 0; i < n; i++) {
-            NodeInfo node = nodes.get(i);
-            sb.append(node.cls).append('|').append(node.desc).append('|').append(node.rid).append(';');
+        sCurStableKey = stablePageKey(nodes);
+    }
+
+    private static int mapGet(HashMap<String, Integer> m, String key) {
+        if (m == null) {
+            return 0;
         }
-        sCurStableKey = Integer.toHexString(sb.toString().hashCode());
+        Integer v = m.get(key);
+        return v == null ? 0 : v.intValue();
+    }
+
+    private static void mapPut(HashMap<String, Integer> m, String key, int value) {
+        if (m != null) {
+            m.put(key, Integer.valueOf(value));
+        }
     }
 
     static void updatePageStats(ArrayList<NodeInfo> nodes) {
-        int pid = sCurPageId;
-        if (pid <= 0 || pid >= 256) {
+        String key = sCurStableKey;
+        if (key == null || key.length() == 0) {
             sPageMode = 0;
             return;
         }
         int visitedSize = sVisited.size();
         if (visitedSize > sPrevVisitedSize) {
-            int lastAct = sLastActPageId;
-            if (lastAct > 0 && lastAct < 256) {
-                sPgLastNew[lastAct] = sCurStep + 1;
-                sPgDone[lastAct] = 0;
+            String lastAct = sLastActPageKey;
+            if (lastAct != null && lastAct.length() > 0) {
+                mapPut(sPgLastNew, lastAct, sCurStep + 1);
+                mapPut(sPgDone, lastAct, 0);
             }
             sPrevVisitedSize = visitedSize;
         }
         if (sSamePageStreak == 0) {
-            sPgSteps[pid] = 0;
-            sPgEnter[pid] = sCurStep + 1;
-            sPgLastNew[pid] = 0;
+            mapPut(sPgSteps, key, 0);
+            mapPut(sPgEnter, key, sCurStep + 1);
+            mapPut(sPgLastNew, key, 0);
             sReplayPage = null;
             sReplayCnt = 0;
         }
-        sPgSteps[pid]++;
+        int steps = mapGet(sPgSteps, key) + 1;
+        mapPut(sPgSteps, key, steps);
         int untried = NodeOps.countUntried(nodes);
-        sPgUntried[pid] = untried;
-        int marker = sPgLastNew[pid];
+        mapPut(sPgUntried, key, untried);
+        int marker = mapGet(sPgLastNew, key);
         if (marker == 0) {
-            marker = sPgEnter[pid];
+            marker = mapGet(sPgEnter, key);
         }
         int stale = (sCurStep + 1) - marker;
         int budget = sPageBudget;
-        if (budget > 0 && sPgDone[pid] != 0) {
+        if (budget > 0 && mapGet(sPgDone, key) != 0) {
             budget = budget / 4;
             if (budget < 4) {
                 budget = 4;
@@ -97,7 +127,7 @@ final class Pages {
         }
         int mode = 0;
         if (sSatSteps > 0 || sPageBudget > 0) {
-            if (budget > 0 && sPgSteps[pid] >= budget) {
+            if (budget > 0 && steps >= budget) {
                 mode = 2;
             } else if (untried <= 0) {
                 if (NodeOps.hasScrollable(nodes)) {
@@ -109,15 +139,15 @@ final class Pages {
         }
         sPageMode = mode;
         if (mode == 2) {
-            sPgDone[pid] = 1;
+            mapPut(sPgDone, key, 1);
             sSatEscapes++;
         }
-        sLastActPageId = pid;
-        if (pid != sLogPage || mode != sLogMode) {
-            sLogPage = pid;
+        sLastActPageKey = key;
+        if (!key.equals(sLogPageKey) || mode != sLogMode) {
+            sLogPageKey = key;
             sLogMode = mode;
-            p("[ControlMonkey] PAGE page=" + pid + " mode=" + mode
-                    + " steps=" + sPgSteps[pid] + " untried=" + untried + " stale=" + stale);
+            p("[ControlMonkey] PAGE page=" + sCurPageId + " mode=" + mode
+                    + " steps=" + steps + " untried=" + untried + " stale=" + stale);
         }
         adaptThresholds();
     }
@@ -132,20 +162,20 @@ final class Pages {
         if (sSatSteps <= 0 && sPageBudget <= 0) {
             return;
         }
-        int pid = sCurPageId;
-        if (pid <= 0 || pid >= 256) {
+        String key = sCurStableKey;
+        if (key == null || key.length() == 0) {
             return;
         }
         int visit = sBaseVisit;
         int tried = sBaseTried;
         int scroll = sBaseScrollPct;
-        int steps = sPgSteps[pid];
-        int lastNew = sPgLastNew[pid];
+        int steps = mapGet(sPgSteps, key);
+        int lastNew = mapGet(sPgLastNew, key);
         boolean productive = lastNew != 0;
-        int marker = productive ? lastNew : sPgEnter[pid];
+        int marker = productive ? lastNew : mapGet(sPgEnter, key);
         int stale = (sCurStep + 1) - marker;
         int half = sSatSteps <= 0 ? 10 : sSatSteps / 2;
-        int untried = sPgUntried[pid];
+        int untried = mapGet(sPgUntried, key);
         if (steps >= 5 && productive && stale < half) {
             if (visit > 0) {
                 visit = clampInt(visit + 1, 2, 8);
@@ -179,7 +209,7 @@ final class Pages {
         }
         if (changed) {
             sAdapts++;
-            p("[ControlMonkey] ADAPT page=" + pid + " visit=" + visit + " tried=" + tried + " scroll=" + scroll);
+            p("[ControlMonkey] ADAPT page=" + sCurPageId + " visit=" + visit + " tried=" + tried + " scroll=" + scroll);
         }
     }
 

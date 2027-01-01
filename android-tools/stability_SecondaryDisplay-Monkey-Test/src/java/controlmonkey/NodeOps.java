@@ -12,23 +12,48 @@ final class NodeOps {
     private NodeOps() {
     }
 
+    static boolean replayAllowed(NodeInfo n) {
+        return n != null && isSelectable(n);
+    }
+
+    static String coverSig(NodeInfo n) {
+        if (n.stableSig != null && n.stableSig.length() > 0) {
+            return n.stableSig;
+        }
+        return n.sig == null ? "" : n.sig;
+    }
+
+    static String legacySig(NodeInfo n) {
+        if (n.legacySig != null && n.legacySig.length() > 0) {
+            return n.legacySig;
+        }
+        return n.sig == null ? "" : n.sig;
+    }
+
     static boolean isCandidate(NodeInfo n) {
+        if (n.blocked) {
+            return false;
+        }
         return n.text.length() > 0 || n.desc.length() > 0 || n.clickable || n.scrollable;
     }
 
     static int visitCount(NodeInfo n) {
-        Integer v = sVisited.get(n.sig);
+        Integer v = sVisited.get(coverSig(n));
         return v == null ? 0 : v.intValue();
     }
 
     static int triedElem(NodeInfo n) {
-        Integer v = sTried.get(sCurPageId + "::E:" + n.sig);
+        Integer v = sTried.get(sCurPageId + "::E:" + coverSig(n));
         return v == null ? 0 : v.intValue();
     }
 
     static void markVisited(NodeInfo n) {
-        Integer v = sVisited.get(n.sig);
-        sVisited.put(n.sig, v == null ? 1 : v.intValue() + 1);
+        String key = coverSig(n);
+        Integer v = sVisited.get(key);
+        sVisited.put(key, v == null ? 1 : v.intValue() + 1);
+        if (sRawVisited != null) {
+            sRawVisited.add(legacySig(n));
+        }
     }
 
     static void addTried(String key) {
@@ -38,7 +63,7 @@ final class NodeOps {
     }
 
     static void markElemTried(NodeInfo n) {
-        addTried("E:" + n.sig);
+        addTried("E:" + coverSig(n));
     }
 
     static int weight(NodeInfo n) {
@@ -63,12 +88,20 @@ final class NodeOps {
         return w;
     }
 
+    static boolean isSelectable(NodeInfo n) {
+        return isCandidate(n) && !n.tapBlocked;
+    }
+
     static NodeInfo pickCandidate(ArrayList<NodeInfo> nodes) {
+        return pickCandidate(nodes, true);
+    }
+
+    static NodeInfo pickCandidate(ArrayList<NodeInfo> nodes, boolean skipTapBlocked) {
         int n = nodes.size();
         int total = 0;
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
-            if (isCandidate(node)) {
+            if (eligibleCandidate(node, skipTapBlocked)) {
                 int w = weight(node) - visitCount(node) * 3;
                 if (w <= 0) {
                     w = 1;
@@ -84,7 +117,7 @@ final class NodeOps {
         int acc = 0;
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
-            if (isCandidate(node)) {
+            if (eligibleCandidate(node, skipTapBlocked)) {
                 int w = weight(node) - visitCount(node) * 3;
                 if (w <= 0) {
                     w = 1;
@@ -96,6 +129,13 @@ final class NodeOps {
             }
         }
         return null;
+    }
+
+    private static boolean eligibleCandidate(NodeInfo node, boolean skipTapBlocked) {
+        if (!isCandidate(node)) {
+            return false;
+        }
+        return !(skipTapBlocked && node.tapBlocked);
     }
 
     static String nodeTarget(NodeInfo n) {
@@ -147,7 +187,7 @@ final class NodeOps {
         int n = nodes.size();
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
-            if (isCandidate(node) && triedElem(node) == 0) {
+            if (isSelectable(node) && triedElem(node) == 0) {
                 return true;
             }
         }
@@ -236,7 +276,7 @@ final class NodeOps {
         int count = 0;
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
-            if (isCandidate(node) && triedElem(node) == 0) {
+            if (isSelectable(node) && triedElem(node) == 0) {
                 count++;
             }
         }
@@ -296,6 +336,9 @@ final class NodeOps {
     static boolean fbClickBlocked(NodeInfo node) {
         if (node == null) {
             return false;
+        }
+        if (node.tapBlocked) {
+            return true;
         }
         if (sThrVisit > 0 && visitCount(node) >= sThrVisit) {
             return true;

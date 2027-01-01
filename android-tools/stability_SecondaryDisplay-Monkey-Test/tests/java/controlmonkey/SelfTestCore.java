@@ -49,7 +49,7 @@ final class SelfTestCore {
         n.clickable = clickable;
         n.scrollable = scrollable;
         n.visible = true;
-        n.sig = cls + "#" + text + "#" + desc + "#" + rid;
+        Normalizer.fillNode(n, sProfile, sNormalizeEnabled);
         return n;
     }
 
@@ -102,20 +102,26 @@ final class SelfTestCore {
         sDlgLog = new StringBuilder();
         sDlgLogN = 0;
         sCurStep = 0;
-        sPgSteps = new int[256];
-        sPgLastNew = new int[256];
-        sPgEnter = new int[256];
-        sPgDone = new int[256];
-        sPgUntried = new int[256];
+        sPgSteps = new HashMap<String, Integer>();
+        sPgLastNew = new HashMap<String, Integer>();
+        sPgEnter = new HashMap<String, Integer>();
+        sPgDone = new HashMap<String, Integer>();
+        sPgUntried = new HashMap<String, Integer>();
+        sRawPages = new HashSet<String>();
+        sRawVisited = new HashSet<String>();
+        sIgnoredTap = 0;
+        sIgnoredAll = 0;
+        sNormalizeEnabled = true;
+        sBlacklistEnabled = true;
         sPageMode = 0;
         sSatEscapes = 0;
         sEscapes = 0;
         sAdapts = 0;
         sPrevVisitedSize = 0;
-        sLastActPageId = 0;
-        sLogPage = 0;
+        sLastActPageKey = null;
+        sLogPageKey = null;
         sLogMode = 0;
-        sCurStableKey = null;
+        sCurStableKey = "k1";
         sPendingSrc = null;
         sPendingKind = null;
         sPendingTarget = null;
@@ -147,6 +153,7 @@ final class SelfTestCore {
         testDeviceProfile();
         testScenarioConfigJudgeReport();
         testIncidentRulesReport();
+        testP4NormalizerBlacklist();
     }
 
     private static void testUtil() {
@@ -316,7 +323,7 @@ final class SelfTestCore {
         eqi(1, Pages.beginPage(nodes), "beginPage same id");
         eqi(1, sSamePageStreak, "streak increment");
         nodes.get(1).text = "B2";
-        nodes.get(1).sig = "clsB#B2##rB";
+        Normalizer.fillNode(nodes.get(1), sProfile, sNormalizeEnabled);
         eqi(2, Pages.beginPage(nodes), "beginPage new id");
         eqi(0, sSamePageStreak, "streak reset");
 
@@ -325,12 +332,12 @@ final class SelfTestCore {
         kn.add(node("android.widget.TextView", "12:30", "D", "R", 0, 0, 1, 1, true, false));
         Pages.computeStableKey(kn);
         String k1 = sCurStableKey;
-        kn.get(0).text = "Thu, Dec 24";
-        kn.get(0).sig = "android.widget.TextView#Thu, Dec 24#D#R";
+        kn.get(0).text = "10:47";
+        Normalizer.fillNode(kn.get(0), sProfile, sNormalizeEnabled);
         Pages.computeStableKey(kn);
-        eq(k1, sCurStableKey, "stable key ignores text");
+        eq(k1, sCurStableKey, "stable key ignores normalized time text");
         kn.get(0).desc = "D2";
-        kn.get(0).sig = "android.widget.TextView#Thu, Dec 24#D2#R";
+        Normalizer.fillNode(kn.get(0), sProfile, sNormalizeEnabled);
         Pages.computeStableKey(kn);
         check(!k1.equals(sCurStableKey), "stable key changes with desc");
 
@@ -348,9 +355,9 @@ final class SelfTestCore {
         un.add(u1);
         un.add(u2);
         Pages.updatePageStats(un);
-        eqi(1, sPgSteps[1], "page steps increment");
-        eqi(1, sPgEnter[1], "page enter mark");
-        eqi(2, sPgUntried[1], "page untried");
+        eqi(1, pg(sPgSteps, "k1"), "page steps increment");
+        eqi(1, pg(sPgEnter, "k1"), "page enter mark");
+        eqi(2, pg(sPgUntried, "k1"), "page untried");
         eqi(0, sPageMode, "page mode click");
         check(sReplayPage == null && sReplayCnt == 0, "page change resets replay limit");
 
@@ -364,7 +371,7 @@ final class SelfTestCore {
         un2.add(node("a", "x", "", "", 0, 0, 1, 1, true, false));
         Pages.updatePageStats(un2);
         eqi(2, sPageMode, "budget escape mode");
-        eqi(1, sPgDone[1], "budget marks done");
+        eqi(1, pg(sPgDone, "k1"), "budget marks done");
         eqi(1, sSatEscapes, "satEscapes increment");
 
         reset();
@@ -384,7 +391,7 @@ final class SelfTestCore {
         sPageBudget = 40;
         sSamePageStreak = 1;
         sCurStep = 25;
-        sPgEnter[1] = 1;
+        sPgEnter.put("k1", 1);
         ArrayList<NodeInfo> staleNodes = new ArrayList<NodeInfo>();
         NodeInfo st = node("a", "x", "", "", 0, 0, 1, 1, true, false);
         staleNodes.add(st);
@@ -407,9 +414,9 @@ final class SelfTestCore {
         sUseFastbot = false;
         sCurPageId = 1;
         sSamePageStreak = 0;
-        sPgSteps[1] = 6;
-        sPgLastNew[1] = 5;
-        sPgUntried[1] = 2;
+        sPgSteps.put("k1", 6);
+        sPgLastNew.put("k1", 5);
+        sPgUntried.put("k1", 2);
         Pages.adaptThresholds();
         eqi(0, sAdapts, "adapt disabled for heuristic");
 
@@ -418,9 +425,9 @@ final class SelfTestCore {
         sCurPageId = 1;
         sSamePageStreak = 4;
         sCurStep = 10;
-        sPgSteps[1] = 6;
-        sPgLastNew[1] = 10;
-        sPgUntried[1] = 2;
+        sPgSteps.put("k1", 6);
+        sPgLastNew.put("k1", 10);
+        sPgUntried.put("k1", 2);
         Pages.adaptThresholds();
         eqi(1, sAdapts, "adapt productive");
         eqi(5, sThrVisit, "adapt visit up");
@@ -432,10 +439,10 @@ final class SelfTestCore {
         sCurPageId = 1;
         sSamePageStreak = 4;
         sCurStep = 20;
-        sPgSteps[1] = 6;
-        sPgLastNew[1] = 0;
-        sPgEnter[1] = 1;
-        sPgUntried[1] = 2;
+        sPgSteps.put("k1", 6);
+        sPgLastNew.put("k1", 0);
+        sPgEnter.put("k1", 1);
+        sPgUntried.put("k1", 2);
         Pages.adaptThresholds();
         eqi(1, sAdapts, "adapt stale");
         eqi(3, sThrVisit, "adapt visit down");
@@ -447,9 +454,9 @@ final class SelfTestCore {
         sCurPageId = 1;
         sSamePageStreak = 0;
         sCurStep = 10;
-        sPgSteps[1] = 6;
-        sPgLastNew[1] = 10;
-        sPgUntried[1] = 2;
+        sPgSteps.put("k1", 6);
+        sPgLastNew.put("k1", 10);
+        sPgUntried.put("k1", 2);
         sBaseVisit = 8;
         sBaseScrollPct = 0;
         sThrVisit = 8;
@@ -608,6 +615,8 @@ final class SelfTestCore {
         eqi(-1, c.displayId, "default displayId override");
         check(c.cameraPkg == null, "default cameraPkg override");
         check(!c.wakeOnly, "default wakeOnly");
+        check(c.normalize, "default normalize");
+        check(c.blacklist, "default blacklist");
         eq("", c.scenarios, "default scenarios");
         eq("", c.scenarioIds, "default scenarioIds");
         eqi(20, c.scenarioIntervalSteps, "default scenarioIntervalSteps");
@@ -667,6 +676,14 @@ final class SelfTestCore {
         eqi(7, dp.displayId, "named display id");
         eq("com.example.cam", dp.cameraPkg, "named camera pkg");
         check(dp.wakeOnly, "named wake-only");
+        Config nb = Config.parse(new String[]{"--normalize=off", "--blacklist=false"});
+        check(!nb.normalize && !nb.blacklist, "named normalize/blacklist off");
+        try {
+            Config.parse(new String[]{"--normalize=maybe"});
+            check(false, "invalid normalize must fail");
+        } catch (IllegalArgumentException ok) {
+            passed++;
+        }
         check(Config.parse(new String[]{"--wake-only"}).wakeOnly, "bare wake-only flag");
         check(!Config.parse(new String[]{"--wake-only=0"}).wakeOnly, "wake-only false");
         try {
@@ -777,7 +794,9 @@ final class SelfTestCore {
                 + "\"emptyRetries\":4,\"emptyRecovered\":5,\"emptyRaw\":9,"
                 + "\"uniqueNodes\":2,\"pages\":1,\"rewakes\":0,\"hardResets\":0,\"dialogs\":1,"
                 + "\"dialogPages\":1,\"satEscapes\":2,\"escapes\":3,\"adapts\":4,\"replays\":5,"
-                + "\"transitions\":1,\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
+                + "\"transitions\":1,\"normalize\":true,\"blacklist\":true,"
+                + "\"rawUniqueNodes\":0,\"rawPages\":0,\"ignoredTap\":0,\"ignoredAll\":0,"
+                + "\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
                 + "\"satSteps\":20,\"pageBudget\":40}}", json, "summary json");
         String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
         File tmp = new File(tmpDir, "controlmonkey_selftest.txt");
@@ -919,6 +938,11 @@ final class SelfTestCore {
         eq("d2_", p.fastbotPagePrefix, "profile fastbot prefix");
         eqi(150, p.cancelX, "profile cancel x");
         eqi(120, p.cancelY, "profile cancel y");
+        eq("com.android.externaldisplay:id/home_time_image,com.android.externaldisplay:id/home_date",
+                p.ignoreTapRids, "profile default ignore tap rids");
+        eq("(?i)Battery [0-9]+ percent", p.ignoreTapRegex, "profile default ignore tap regex");
+        check(!p.isTapBlocked("com.android.externaldisplay:id/pet_wallpaper", "", "Corgi pet live wallpaper"),
+                "profile default keeps wallpaper clickable");
         DeviceProfile same = DeviceProfile.load("mly_lx2");
         eqi(2, same.displayId, "builtin profile load");
 
@@ -932,7 +956,14 @@ final class SelfTestCore {
                     + "wake.component.class=com.test.Recv\nwake.keycode=50\n"
                     + "wake.flags=0x11000001\nsleep.timeout.setting=test_timeout\n"
                     + "fastbot.model=test_model\nfastbot.page.prefix=t_\n"
-                    + "cancel.x=10\ncancel.y=20\n");
+                    + "cancel.x=10\ncancel.y=20\n"
+                    + "normalize.rid=com.test:id/dyn,com.test:id/dyn2\n"
+                    + "ignore.tap.rid=com.test:id/tap1,com.test:id/tap2\n"
+                    + "ignore.tap.desc=Static Label\n"
+                    + "ignore.tap.regex=Count [0-9]+;Other [0-9]+\n"
+                    + "ignore.all.rid=com.test:id/all1\n"
+                    + "ignore.all.desc=Hidden\n"
+                    + "ignore.all.regex=Secret [0-9]+\n");
             DeviceProfile custom = DeviceProfile.load(f.getAbsolutePath());
             eqi(3, custom.displayId, "custom display id");
             eqi(320, custom.width, "custom width");
@@ -949,6 +980,13 @@ final class SelfTestCore {
             eq("t_", custom.fastbotPagePrefix, "custom fastbot prefix");
             eqi(10, custom.cancelX, "custom cancel x");
             eqi(20, custom.cancelY, "custom cancel y");
+            check(custom.shouldNormalizeRid("com.test:id/dyn2"), "custom normalize rid");
+            check(custom.isTapBlocked("com.test:id/tap2", "", ""), "custom ignore tap rid");
+            check(custom.isTapBlocked("", "Static Label", ""), "custom ignore tap desc");
+            check(custom.isTapBlocked("", "Other 42", ""), "custom ignore tap regex list");
+            check(custom.isAllIgnored("com.test:id/all1", "", ""), "custom ignore all rid");
+            check(custom.isAllIgnored("", "", "Hidden"), "custom ignore all desc");
+            check(custom.isAllIgnored("", "Secret 7", ""), "custom ignore all regex");
             custom.applyOverrides(5, "com.override.cam");
             eqi(5, custom.displayId, "override display id");
             eq("com.override.cam", custom.cameraPkg, "override camera pkg");
@@ -963,6 +1001,13 @@ final class SelfTestCore {
             try {
                 DeviceProfile.load(f.getAbsolutePath());
                 check(false, "negative cancel.x must fail");
+            } catch (IllegalArgumentException ok) {
+                passed++;
+            }
+            Artifacts.writeText(f.getAbsolutePath(), "ignore.tap.regex=bad[\n");
+            try {
+                DeviceProfile.load(f.getAbsolutePath());
+                check(false, "invalid ignore regex must fail");
             } catch (IllegalArgumentException ok) {
                 passed++;
             }
@@ -1446,6 +1491,11 @@ final class SelfTestCore {
         deleteTree(raw2);
     }
 
+    private static int pg(HashMap<String, Integer> m, String key) {
+        Integer v = m.get(key);
+        return v == null ? 0 : v.intValue();
+    }
+
     private static void deleteTree(File f) {
         if (f == null) {
             return;
@@ -1476,5 +1526,136 @@ final class SelfTestCore {
             }
         }
         throw new AssertionError("missing incident kind: " + kind);
+    }
+
+    private static void testP4NormalizerBlacklist() {
+        reset();
+        eq("Battery # percent", Normalizer.normalizeText("Battery 96 percent"), "normalize battery");
+        eq("Battery # percent", Normalizer.normalizeText("Battery 100 percent"), "normalize battery 100");
+        eq("#time", Normalizer.normalizeText("10:47 AM"), "normalize time am");
+        eq("#time", Normalizer.normalizeText("23:59"), "normalize time 24h");
+        eq("#date", Normalizer.normalizeText("Thu, Dec 31"), "normalize date");
+        eq("#date", Normalizer.normalizeText("Thu, Dec. 31"), "normalize date dot");
+        eq("#date", Normalizer.normalizeText("Thursday, December 31"), "normalize full date");
+        eq("#date", Normalizer.normalizeText("Mar. 3"), "normalize month dot");
+        eq("#date", Normalizer.normalizeText("2026-12-31"), "normalize iso date");
+        eq("#num", Normalizer.normalizeText("12345"), "normalize pure num");
+        eq("Delete", Normalizer.normalizeText("Delete"), "normalize semantic untouched");
+        eq("Flash is on", Normalizer.normalizeText("Flash is on"), "normalize label untouched");
+        eq("Mark 2", Normalizer.normalizeText("Mark 2"), "normalize negative Mark");
+        eq("Margin 10", Normalizer.normalizeText("Margin 10"), "normalize negative Margin");
+        eq("Decoder 1", Normalizer.normalizeText("Decoder 1"), "normalize negative Decoder");
+        eq("Separate 5", Normalizer.normalizeText("Separate 5"), "normalize negative Separate");
+        eq("Junior 2", Normalizer.normalizeText("Junior 2"), "normalize negative Junior");
+        eq("Apron 3", Normalizer.normalizeText("Apron 3"), "normalize negative Apron");
+        eq("#%", Normalizer.normalizeText("50%"), "normalize percent");
+
+        DeviceProfile p = new DeviceProfile();
+        check(p.isTapBlocked("com.android.externaldisplay:id/home_time_image", "", ""), "profile tap rid blocked");
+        check(p.isTapBlocked("", "", "Battery 96 percent"), "profile tap battery regex blocked");
+        check(!p.isTapBlocked("com.android.externaldisplay:id/pet_wallpaper", "", "Corgi pet live wallpaper"),
+                "profile wallpaper not blocked");
+        check(!p.isAllIgnored("", "", "Battery 96 percent"), "profile tap not all-blocked");
+        p.normalizeRids = "com.test:id/dynamic";
+        check(p.shouldNormalizeRid("com.test:id/dynamic"), "profile normalize rid");
+        check(!p.shouldNormalizeRid("com.test:id/other"), "profile normalize rid miss");
+        DeviceProfile p2 = new DeviceProfile();
+        p2.ignoreAllRids = "com.test:id/hidden";
+        p2.ignoreAllRegex = "secret;foo [0-9]+";
+        check(p2.isAllIgnored("com.test:id/hidden", "", ""), "profile all rid");
+        check(p2.isAllIgnored("", "secret value", ""), "profile all regex1");
+        check(p2.isAllIgnored("", "", "foo 42"), "profile all regex2");
+        check(!p2.isTapBlocked("com.test:id/hidden", "", ""), "profile all not tap-only");
+
+        NodeInfo n1 = node("android.view.View", "", "Battery 96 percent", "", 0, 0, 1, 1, false, false);
+        NodeInfo n2 = node("android.view.View", "", "Battery 97 percent", "", 0, 0, 1, 1, false, false);
+        eq(n1.stableSig, n2.stableSig, "battery desc normalizes stable sig");
+        NodeInfo dyn = node("android.widget.TextView", "message one", "", "com.test:id/dynamic", 0, 0, 1, 1, false, false);
+        NodeInfo dyn2 = node("android.widget.TextView", "message two", "", "com.test:id/dynamic", 0, 0, 1, 1, false, false);
+        eq("message one", dyn.text, "raw text preserved");
+        Normalizer.fillNode(dyn, p, true);
+        Normalizer.fillNode(dyn2, p, true);
+        eq(dyn.stableSig, dyn2.stableSig, "profile normalize rid merges stable sig");
+        NodeInfo blk = node("android.widget.Button", "OK", "", "", 0, 0, 1, 1, true, false);
+        blk.tapBlocked = true;
+        check(!isSelectable(blk), "tapBlocked not selectable");
+        check(isCandidate(blk), "tapBlocked still candidate/tree");
+        blk.blocked = true;
+        check(!isCandidate(blk), "blocked fully excluded");
+        ArrayList<NodeInfo> bn = new ArrayList<NodeInfo>();
+        bn.add(blk);
+        check(pickCandidate(bn) == null, "blocked pick none");
+
+        // Stable page key ignores battery values and changes with semantic page content.
+        reset();
+        ArrayList<NodeInfo> pa = new ArrayList<NodeInfo>();
+        pa.add(node("android.view.View", "", "Battery 96 percent", "com.x:id/batt", 0, 0, 1, 1, false, false));
+        pa.add(node("android.widget.Button", "OK", "", "com.x:id/ok", 0, 0, 1, 1, true, false));
+        String k1 = Pages.stablePageKey(pa);
+        ArrayList<NodeInfo> pb = new ArrayList<NodeInfo>();
+        pb.add(node("android.view.View", "", "Battery 100 percent", "com.x:id/batt", 0, 0, 1, 1, false, false));
+        pb.add(node("android.widget.Button", "OK", "", "com.x:id/ok", 0, 0, 1, 1, true, false));
+        eq(k1, Pages.stablePageKey(pb), "stable page key battery invariant");
+        pb.get(1).rid = "com.x:id/cancel";
+        Normalizer.fillNode(pb.get(1), sProfile, true);
+        check(!k1.equals(Pages.stablePageKey(pb)), "stable page key semantic change");
+
+        // Legacy raw page key still detects battery change for A/B comparison.
+        check(!Pages.rawPageKey(pa).equals(Pages.rawPageKey(pb)), "raw page key reflects raw change");
+
+        // Normalized-off fallback: battery desc remains distinct.
+        reset();
+        sNormalizeEnabled = false;
+        NodeInfo off = node("android.view.View", "", "Battery 96 percent", "", 0, 0, 1, 1, false, false);
+        check(off.stableSig.contains("Battery 96 percent"), "normalize off keeps raw desc");
+        sNormalizeEnabled = true;
+
+        // Fastbot actId should use stable key (same for normalized battery states).
+        String ida = Util.fastbotActId("d2_", Pages.stablePageKey(pa));
+        String idb = Util.fastbotActId("d2_", Pages.stablePageKey(pb));
+        check(ida.startsWith("d2_") && !ida.equals(idb), "fastbot actId prefix and semantic change");
+        eq("d2_0", Util.fastbotActId("d2_", ""), "fastbot actId empty key");
+
+        // ignore.all node excluded from stable page key but retained in raw page key.
+        reset();
+        ArrayList<NodeInfo> allNodes = new ArrayList<NodeInfo>();
+        NodeInfo keep = node("android.widget.Button", "OK", "", "com.x:id/ok", 0, 0, 1, 1, true, false);
+        NodeInfo hidden = node("android.widget.TextView", "secret", "", "com.x:id/hidden", 0, 0, 1, 1, false, false);
+        hidden.blocked = true;
+        allNodes.add(keep);
+        allNodes.add(hidden);
+        ArrayList<NodeInfo> keepOnly = new ArrayList<NodeInfo>();
+        keepOnly.add(node("android.widget.Button", "OK", "", "com.x:id/ok", 0, 0, 1, 1, true, false));
+        eq(Pages.stablePageKey(keepOnly), Pages.stablePageKey(allNodes), "ignore.all excluded stable key");
+        check(!Pages.rawPageKey(keepOnly).equals(Pages.rawPageKey(allNodes)), "ignore.all kept raw key");
+
+        // tapBlocked target must not be allowed for replay actions.
+        reset();
+        NodeInfo blockedTarget = node("android.widget.Button", "T", "", "com.x:id/t", 0, 0, 1, 1, true, false);
+        blockedTarget.tapBlocked = true;
+        check(!replayAllowed(blockedTarget), "replay tapBlocked blocked");
+        NodeInfo normalTarget = node("android.widget.Button", "T", "", "com.x:id/t", 0, 0, 1, 1, true, false);
+        check(replayAllowed(normalTarget), "replay normal target allowed");
+
+        // >256 distinct pages no longer hit fixed array limit.
+        reset();
+        int lastId = 0;
+        for (int i = 0; i < 300; i++) {
+            ArrayList<NodeInfo> loopNodes = new ArrayList<NodeInfo>();
+            loopNodes.add(node("cls" + i, "txt" + i, "", "rid" + i, 0, 0, 1, 1, true, false));
+            lastId = Pages.beginPage(loopNodes);
+        }
+        eqi(300, lastId, "beginPage over 256 pages");
+        eqi(300, sPages.size(), "pages map over 256");
+        sSatSteps = 0;
+        sPageBudget = 40;
+        sSamePageStreak = 0;
+        ArrayList<NodeInfo> lastNodes = new ArrayList<NodeInfo>();
+        NodeInfo lastNode = node("cls299", "txt299", "", "rid299", 0, 0, 1, 1, true, false);
+        lastNodes.add(lastNode);
+        Pages.updatePageStats(lastNodes);
+        eqi(1, pg(sPgSteps, sCurStableKey), "page stats over 256 keyed map");
+        NodeOps.markElemTried(lastNode);
+        check(countUntried(lastNodes) == 0, "untried over 256 page");
     }
 }
