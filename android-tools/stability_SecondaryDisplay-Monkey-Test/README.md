@@ -45,7 +45,7 @@ stability_SecondaryDisplay-Monkey-Test/
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
@@ -205,7 +205,8 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 ./scripts/run_control_d2.sh --steps=200 --throttle-ms=500 --gesture-pct=20 --seed=0 --runtime-min=0 --depth=12 \
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
   --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] \
-  [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b --scenario-report=<device path>]
+  [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b --scenario-report=<device path>] \
+  [--normalize=on|off] [--blacklist=on|off]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -227,6 +228,8 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # --wake-only: 仅按 DeviceProfile 发送唤醒广播后退出（脚本内部用于替代 RearWake）
 # --scenarios: 模式 B 并发场景目录（本地 JSON，自动推送）；--scenario-interval-steps 注入间隔步数（默认 20）
 # --scenario-ids: 逗号分隔场景 id 过滤；--scenario-report: 设备端报告路径（默认 <artifact_dir>/scenario_report.json）
+# --normalize=on|off: 动态文本归一化 + 统一 stablePageKey（默认 on；off 为旧逻辑 fallback，summary 仍输出 rawUniqueNodes/rawPages）
+# --blacklist=on|off: Profile 黑名单开关（默认 on；ignore.tap 仅禁止点选、保留树/页面签名；ignore.all 完全屏蔽）
 ```
 
 设备端直接运行（等价；位置参数与命名参数均支持）：
@@ -623,6 +626,30 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 - 参数映射/输出契约与平台接入说明见 `stp/aimonkey/README.md` 与 `stp/aimonkey/bundle.json`；本仓库不含 STP 服务端，
   dry-run 以 `monkey_d2_stp.sh --dry-run`（及 `tools/run_tests.sh host` 的 `STP_DRYRUN_OK`）为准。
 - Fastbot 工件仍仅本地，不随 bundle/仓库分发；无 `aim.jar`、`RearWake` 依赖；raw/incident 仅留 gitignored `logs/` 或 STP 指定输出目录。
+
+## P4-M1：覆盖统计归一化 + Profile 黑名单 + Fastbot 归一化输入（2026-01-01）
+
+- 引擎：`bin/ControlMonkey.dex` 124,508 B，md5 `10e452d6db89810939a6bc3adf05c25c`
+- **R1 动态归一化与稳定键**
+  - 新增纯逻辑 `Normalizer`：保守归一化 `Battery N percent`、`N%`、`HH:MM`/AM/PM、日期/星期/ISO 日期、纯数字；语义文本（`Delete`/`Cancel`/`Flash is on` 等）保持不变；
+  - `A11yTree.collectNodes` **保留原始 `NodeInfo.text/desc`**（弹窗、Scenario 断言、页面 XML 快照仍用原文），新增派生
+    `normText/normDesc/stableSig/legacySig`；`normalize.rid` 可按 RID 显式归并非结构化动态文本；
+  - `Pages` 统一为单一归一化 `stablePageKey`（页面 key/页面统计/Fastbot actId 共用），`sPgSteps/sPgLastNew/sPgEnter/sPgDone/sPgUntried`
+    从 `int[256]` 改为 `HashMap<String,Integer>`，移除页面数上限；`sRawPages`/`sRawVisited` 跟踪旧口径，`summary.json` 与
+    `NORM_STATS` 输出 `normalize/blacklist/rawUniqueNodes/rawPages/ignoredTap/ignoredAll`；`--normalize=off` 可退回旧式归一化做 A/B。
+- **R5 Profile 黑名单**
+  - `DeviceProfile` 支持 `ignore.tap.rid`/`ignore.tap.desc`/`ignore.tap.regex`、`ignore.all.rid`/`ignore.all.desc`/`ignore.all.regex`
+    （正则多模式用 `;` 分隔）；`ignore.tap` 节点仍保留在树/页面签名/XML 中但不作为随机动作候选，`ignore.all` 从候选、页面键与
+    Fastbot 归一化 XML 中完全屏蔽（原始 XML 快照仍保留）；
+  - MLY-LX2 默认仅将 `home_time_image`/`home_date`/`Battery N percent` 设为 tap-only 黑名单，**不拉黑壁纸节点**（`pet_wallpaper`/
+    `home_static_wallpaper` 保持可长按进入壁纸选择器）；`--blacklist=off` 可关闭并输出 `ignoredTap=0/ignoredAll=0`。
+- **R7 Fastbot 归一化输入**
+  - `Fastbot.pageActId()` 改用统一 `sCurStableKey`（`d2_<stablePageKey>`），归一化后的电量/时间/日期变化不再分裂 actId；
+  - `Fastbot` 调用 `AiClient.getAction` 时传入 `A11yTree.buildNormalizedPageXml(root)`（按 R1/profile 归一化并遵守 ignore.all），
+    `pages/page-*.xml` 与审核快照仍保持原始文本；`--normalize=off` 时回退 raw XML 与旧式键。
+- 验证：host `495` checks + `STP_DRYRUN_OK`；device `511` checks；e2e `7` checks 通过；设备场景回归 8/8 通过；
+  真机 `--normalize=on --blacklist=on` 8 步 `NORM_STATS ... ignoredTap=15` 对比 `--normalize=off --blacklist=off` 的
+  `rawUniqueNodes` 口径符合预期；Fastbot 6 步 `ok=6` 使用归一化 actId/XML 正常。详见 `evidence/p4_m1_normalization_20260101.md`。
 
 ## 实测结果（2026-12-24）
 

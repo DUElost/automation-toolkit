@@ -96,11 +96,15 @@ public final class Engine {
         sDlgLog = new StringBuilder();
         sRootPkg = "";
         Dialogs.initDlgKeywords();
-        sPgSteps = new int[256];
-        sPgLastNew = new int[256];
-        sPgEnter = new int[256];
-        sPgDone = new int[256];
-        sPgUntried = new int[256];
+        sPgSteps = new HashMap<String, Integer>();
+        sPgLastNew = new HashMap<String, Integer>();
+        sPgEnter = new HashMap<String, Integer>();
+        sPgDone = new HashMap<String, Integer>();
+        sPgUntried = new HashMap<String, Integer>();
+        sRawPages = new HashSet<String>();
+        sRawVisited = new HashSet<String>();
+        sIgnoredTap = 0;
+        sIgnoredAll = 0;
         sLastPage = null;
         sSamePageStreak = 0;
         sCurPageId = 0;
@@ -121,8 +125,8 @@ public final class Engine {
         sEscapes = 0;
         sAdapts = 0;
         sPrevVisitedSize = 0;
-        sLastActPageId = 0;
-        sLogPage = 0;
+        sLastActPageKey = null;
+        sLogPageKey = null;
         sLogMode = 0;
         sTrans = new HashMap<String, String>();
         sTransTried = new HashSet<String>();
@@ -269,6 +273,12 @@ public final class Engine {
                 + " recovered=" + sEmptyRecovered + " rawEmpty=" + rawEmpty
                 + " finalEmpty=" + sEmptyTree + " total=" + total
                 + " rawPct=" + rawPct + " finalPct=" + finalPct);
+        p("[ControlMonkey] NORM_STATS normalize=" + (sNormalizeEnabled ? 1 : 0)
+                + " blacklist=" + (sBlacklistEnabled ? 1 : 0)
+                + " uniqueNodes=" + sVisited.size() + " pages=" + sPages.size()
+                + " rawUniqueNodes=" + (sRawVisited == null ? 0 : sRawVisited.size())
+                + " rawPages=" + (sRawPages == null ? 0 : sRawPages.size())
+                + " ignoredTap=" + sIgnoredTap + " ignoredAll=" + sIgnoredAll);
         p("SUMMARY steps=" + sStepsDone + " ok=" + sInjectedOk + " fail=" + sInjectedFail
                 + " empty=" + sEmptyTree + " uniqueNodes=" + sVisited.size()
                 + " pages=" + sPages.size() + " rewakes=" + sRewakes + " hardResets=" + sHardResets);

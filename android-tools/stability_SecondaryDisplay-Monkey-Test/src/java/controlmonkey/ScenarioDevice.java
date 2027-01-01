@@ -281,7 +281,7 @@ public final class ScenarioDevice {
                     o.scrollable = true;
                 }
                 if (NodeOps.isCandidate(n)) {
-                    o.elements.add(n.sig);
+                    o.elements.add(NodeOps.coverSig(n));
                     o.candidates++;
                 }
             }

@@ -34,6 +34,8 @@ final class Config {
     String scenarioIds = "";
     int scenarioIntervalSteps = 20;
     String scenarioReport = "";
+    boolean normalize = true;
+    boolean blacklist = true;
 
     static Config parse(String[] args) {
         Config cfg = new Config();
@@ -238,9 +240,24 @@ final class Config {
                 throw new IllegalArgumentException("--scenario-report must not be empty");
             }
             scenarioReport = v;
+        } else if (key.equals("normalize")) {
+            normalize = parseOnOff(key, value);
+        } else if (key.equals("blacklist")) {
+            blacklist = parseOnOff(key, value);
         } else {
             throw new IllegalArgumentException("unknown option: --" + key);
         }
+    }
+
+    private static boolean parseOnOff(String key, String value) {
+        String v = value.trim().toLowerCase();
+        if (v.equals("1") || v.equals("true") || v.equals("on")) {
+            return true;
+        }
+        if (v.equals("0") || v.equals("false") || v.equals("off")) {
+            return false;
+        }
+        throw new IllegalArgumentException("invalid --" + key + " value: " + value + " (expected on|off)");
     }
 
     void apply() {
@@ -260,6 +277,8 @@ final class Config {
         State.sReplayOn = replayMode != 0;
         State.sReplayLoad = replayLoad;
         State.sEmptyRetryLimit = emptyRetry;
+        State.sNormalizeEnabled = normalize;
+        State.sBlacklistEnabled = blacklist;
     }
 
     static String usage() {
@@ -269,6 +288,7 @@ final class Config {
                 + "--runtime-min=0 --depth=12 --decider=heuristic --click-visit=4 --click-tried=2 "
                 + "--scroll-gate-pct=40 --sat-steps=20 --page-budget=40 --replay=legacy --replay-load=0 "
                 + "[--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] [--wake-only]\n"
-                + "  scenario: [--scenarios=<file>] [--scenario-ids=a,b] [--scenario-interval-steps=20] [--scenario-report=<path>]";
+                + "  scenario: [--scenarios=<file>] [--scenario-ids=a,b] [--scenario-interval-steps=20] [--scenario-report=<path>]\n"
+                + "  P4: [--normalize=on|off] [--blacklist=on|off]";
     }
 }

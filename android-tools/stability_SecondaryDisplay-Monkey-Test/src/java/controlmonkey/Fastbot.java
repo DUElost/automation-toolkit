@@ -62,11 +62,12 @@ final class Fastbot {
     }
 
     static String pageActId() {
-        String prefix = sProfile.fastbotPagePrefix;
-        if (sLastPage == null) {
-            return prefix + "0";
-        }
-        return prefix + Integer.toHexString(sLastPage.hashCode());
+        return pageActIdFor(sProfile.fastbotPagePrefix,
+                sCurStableKey != null ? sCurStableKey : sLastPage);
+    }
+
+    static String pageActIdFor(String prefix, String stableKey) {
+        return Util.fastbotActId(prefix, stableKey);
     }
 
     static int listInt(List<?> list, int idx) {
@@ -91,7 +92,8 @@ final class Fastbot {
 
     private static boolean fastbotActInner(AccessibilityNodeInfo root, ArrayList<NodeInfo> nodes) throws Exception {
         ensureLoaded();
-        String xml = A11yTree.buildPageXml(root);
+        String xml = sNormalizeEnabled ? A11yTree.buildNormalizedPageXml(root)
+                : A11yTree.buildPageXml(root);
         String actId = pageActId();
         Object action;
         try {

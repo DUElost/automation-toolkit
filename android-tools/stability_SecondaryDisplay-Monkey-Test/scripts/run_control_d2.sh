@@ -15,6 +15,7 @@
 #             fastbot 仅 mode==2 触发 + 5% 预算；兼容位置参数 0/1/非 0）
 #   --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；>0 启用 waitRoot2 并同时汇报 raw/final 空窗口率）
 #   --scenarios / --scenario-ids / --scenario-interval-steps / --scenario-report: 模式 B 并发场景注入（本地 JSON 自动推送设备端）
+#   --normalize=on|off / --blacklist=on|off: P4 归一化稳定键/Profile 黑名单开关（默认 on）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -49,6 +50,7 @@ DISPLAY_ID_CLI=""; CAMERA_PKG_CLI=""; PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
 REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
 SCENARIOS_LOCAL_SRC=""; SCENARIOS_ARG=""; SCENARIO_IDS=""; SCENARIO_INTERVAL=20; SCENARIO_REPORT_DEV=""
+NORMALIZE_OPT=""; BLACKLIST_OPT=""
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
 _pos=0
 for a in "$@"; do
@@ -95,6 +97,8 @@ for a in "$@"; do
       esac
       ;;
     --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
+    --normalize=*) NORMALIZE_OPT="${a#*=}"; case "$NORMALIZE_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --normalize=$NORMALIZE_OPT" >&2; exit 2 ;; esac ;;
+    --blacklist=*) BLACKLIST_OPT="${a#*=}"; case "$BLACKLIST_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --blacklist=$BLACKLIST_OPT" >&2; exit 2 ;; esac ;;
     --scenarios=*)
       SCENARIOS_LOCAL_SRC="${a#*=}"
       [ -n "$SCENARIOS_LOCAL_SRC" ] || { echo "--scenarios 不能为空" >&2; exit 2; }
@@ -214,6 +218,9 @@ fi
 if [ -n "$SCENARIOS_LOCAL_SRC" ]; then
   "${ADB[@]}" push "$SCENARIOS_LOCAL_SRC" "$SCENARIOS_ARG" >/dev/null
 fi
+NORM_OPTS=""
+[ -n "$NORMALIZE_OPT" ] && NORM_OPTS="$NORM_OPTS --normalize=$NORMALIZE_OPT"
+[ -n "$BLACKLIST_OPT" ] && NORM_OPTS="$NORM_OPTS --blacklist=$BLACKLIST_OPT"
 SCENARIO_OPTS=""
 if [ -n "$SCENARIOS_LOCAL_SRC" ]; then
   SCENARIO_OPTS=" --scenarios=$SCENARIOS_ARG --scenario-interval-steps=$SCENARIO_INTERVAL"
@@ -283,9 +290,9 @@ else
   "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
 fi
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY$SCENARIO_OPTS ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY$NORM_OPTS$SCENARIO_OPTS ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY$SCENARIO_OPTS"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY$NORM_OPTS$SCENARIO_OPTS"
 rc=$?
 set -e
 

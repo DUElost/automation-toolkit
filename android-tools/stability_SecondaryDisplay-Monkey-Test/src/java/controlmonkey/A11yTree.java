@@ -102,7 +102,8 @@ final class A11yTree {
         if (rect.width() > 0 && rect.height() > 0) {
             NodeInfo node = new NodeInfo();
             node.cls = cs(root.getClassName());
-            node.text = norm(cs(root.getText()));
+            // Keep raw text/desc for dialogs, scenario assertions and XML snapshots.
+            node.text = cs(root.getText());
             node.desc = cs(root.getContentDescription());
             String rid = root.getViewIdResourceName();
             node.rid = rid == null ? "" : rid;
@@ -110,7 +111,17 @@ final class A11yTree {
             node.clickable = root.isClickable();
             node.scrollable = root.isScrollable();
             node.visible = true;
-            node.sig = node.cls + "#" + node.text + "#" + node.desc + "#" + node.rid;
+            Normalizer.fillNode(node, sProfile, sNormalizeEnabled);
+            if (sBlacklistEnabled) {
+                node.blocked = sProfile.isAllIgnored(node.rid, node.text, node.desc);
+                node.tapBlocked = !node.blocked
+                        && sProfile.isTapBlocked(node.rid, node.text, node.desc);
+                if (node.blocked) {
+                    sIgnoredAll++;
+                } else if (node.tapBlocked) {
+                    sIgnoredTap++;
+                }
+            }
             out.add(node);
         }
         int count = root.getChildCount();
@@ -121,20 +132,53 @@ final class A11yTree {
 
     static String buildPageXml(AccessibilityNodeInfo root) {
         StringBuilder sb = new StringBuilder();
-        nodeXml(root, 0, sb, 0);
+        nodeXml(root, 0, sb, 0, false);
         return sb.toString();
     }
 
-    private static void nodeXml(AccessibilityNodeInfo node, int index, StringBuilder sb, int depth) {
+    /** Normalized XML for Fastbot input; raw page snapshots still use buildPageXml. */
+    static String buildNormalizedPageXml(AccessibilityNodeInfo root) {
+        StringBuilder sb = new StringBuilder();
+        nodeXml(root, 0, sb, 0, true);
+        return sb.toString();
+    }
+
+    private static void nodeXml(AccessibilityNodeInfo node, int index, StringBuilder sb,
+                                int depth, boolean normalized) {
         if (node == null || depth > 25) {
             return;
         }
+        String rawText = cs(node.getText());
+        String rawDesc = cs(node.getContentDescription());
+        String rid = node.getViewIdResourceName();
+        String ridStr = rid == null ? "" : rid;
+        String text = rawText;
+        String desc = rawDesc;
+        if (normalized) {
+            if (sBlacklistEnabled && sProfile.isAllIgnored(ridStr, rawText, rawDesc)) {
+                return;
+            }
+            if (sNormalizeEnabled) {
+                text = Normalizer.normalizeText(rawText);
+                desc = Normalizer.normalizeText(rawDesc);
+                if (sProfile.shouldNormalizeRid(ridStr)) {
+                    if (rawText.length() > 0) {
+                        text = "#dynamic";
+                    }
+                    if (rawDesc.length() > 0) {
+                        desc = "#dynamic";
+                    }
+                }
+            } else {
+                text = Util.norm(rawText);
+            }
+        }
         sb.append("<node index=\"").append(index)
-                .append("\" text=\"").append(esc(cs(node.getText())))
-                .append("\" resource-id=\"").append(esc(node.getViewIdResourceName()))
+                .append("\" text=\"").append(esc(text))
+                .append("\" resource-id=\"").append(esc(ridStr))
                 .append("\" class=\"").append(esc(cs(node.getClassName())))
                 .append("\" package=\"").append(esc(cs(node.getPackageName())))
-                .append("\" content-desc=\"").append(esc(cs(node.getContentDescription())))
+                .append("\" content-desc=\"").append(esc(desc))
                 .append("\" checkable=\"").append(node.isCheckable())
                 .append("\" checked=\"").append(node.isChecked())
                 .append("\" clickable=\"").append(node.isClickable())
@@ -151,7 +195,7 @@ final class A11yTree {
         sb.append(r.left).append(',').append(r.top).append("][").append(r.right).append(',').append(r.bottom).append("]\">");
         int count = node.getChildCount();
         for (int i = 0; i < count; i++) {
-            nodeXml(node.getChild(i), i, sb, depth + 1);
+            nodeXml(node.getChild(i), i, sb, depth + 1, normalized);
         }
         sb.append("</node>");
     }

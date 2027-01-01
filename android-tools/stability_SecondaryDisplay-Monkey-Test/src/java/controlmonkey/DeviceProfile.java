@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 /**
  * Device/display/package parameters. Defaults match MLY-LX2 (built-in profile "mly_lx2");
@@ -31,6 +32,17 @@ final class DeviceProfile {
     String fastbotPagePrefix = "d2_";
     int cancelX = 150;
     int cancelY = 120;
+    String normalizeRids = "";
+    String ignoreTapRids = "com.android.externaldisplay:id/home_time_image,com.android.externaldisplay:id/home_date";
+    String ignoreTapDescs = "";
+    String ignoreTapRegex = "Battery [0-9]+ percent";
+    String ignoreAllRids = "";
+    String ignoreAllDescs = "";
+    String ignoreAllRegex = "";
+    private String cachedTapRegexSource;
+    private Pattern[] cachedTapRegex;
+    private String cachedAllRegexSource;
+    private Pattern[] cachedAllRegex;
 
     static DeviceProfile load(String spec) {
         DeviceProfile profile = new DeviceProfile();
@@ -104,6 +116,27 @@ final class DeviceProfile {
         if (props.containsKey("cancel.y")) {
             profile.cancelY = intProp(props, "cancel.y");
         }
+        if (props.containsKey("normalize.rid")) {
+            profile.normalizeRids = props.getProperty("normalize.rid").trim();
+        }
+        if (props.containsKey("ignore.tap.rid")) {
+            profile.ignoreTapRids = props.getProperty("ignore.tap.rid").trim();
+        }
+        if (props.containsKey("ignore.tap.desc")) {
+            profile.ignoreTapDescs = props.getProperty("ignore.tap.desc").trim();
+        }
+        if (props.containsKey("ignore.tap.regex")) {
+            profile.ignoreTapRegex = props.getProperty("ignore.tap.regex").trim();
+        }
+        if (props.containsKey("ignore.all.rid")) {
+            profile.ignoreAllRids = props.getProperty("ignore.all.rid").trim();
+        }
+        if (props.containsKey("ignore.all.desc")) {
+            profile.ignoreAllDescs = props.getProperty("ignore.all.desc").trim();
+        }
+        if (props.containsKey("ignore.all.regex")) {
+            profile.ignoreAllRegex = props.getProperty("ignore.all.regex").trim();
+        }
     }
 
     void applyOverrides(int displayIdOverride, String cameraPkgOverride) {
@@ -137,6 +170,117 @@ final class DeviceProfile {
         }
         if (fastbotModel.length() == 0 || fastbotPagePrefix.length() == 0) {
             throw new IllegalArgumentException("fastbot.model/page.prefix must be non-empty");
+        }
+        validateRegex("ignore.tap.regex", ignoreTapRegex);
+        validateRegex("ignore.all.regex", ignoreAllRegex);
+    }
+
+    boolean shouldNormalizeRid(String rid) {
+        return rid != null && rid.length() > 0 && listExactContains(normalizeRids, rid);
+    }
+
+    boolean isTapBlocked(String rid, String text, String desc) {
+        return listExactContains(ignoreTapRids, rid)
+                || descExactContains(ignoreTapDescs, text, desc)
+                || regexMatches(ignoreTapRegex, text, desc, true);
+    }
+
+    boolean isAllIgnored(String rid, String text, String desc) {
+        return listExactContains(ignoreAllRids, rid)
+                || descExactContains(ignoreAllDescs, text, desc)
+                || regexMatches(ignoreAllRegex, text, desc, false);
+    }
+
+    private static boolean listExactContains(String csv, String value) {
+        if (csv == null || csv.length() == 0 || value == null || value.length() == 0) {
+            return false;
+        }
+        String[] parts = csv.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].trim();
+            if (p.length() > 0 && p.equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean descExactContains(String csv, String text, String desc) {
+        if (csv == null || csv.length() == 0) {
+            return false;
+        }
+        String[] parts = csv.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].trim();
+            if (p.length() == 0) {
+                continue;
+            }
+            if (p.equalsIgnoreCase(text == null ? "" : text)
+                    || p.equalsIgnoreCase(desc == null ? "" : desc)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean regexMatches(String semicolonSource, String text, String desc, boolean tap) {
+        Pattern[] patterns;
+        if (tap) {
+            if (cachedTapRegexSource == null || !cachedTapRegexSource.equals(semicolonSource)) {
+                cachedTapRegex = compileSemicolon(semicolonSource);
+                cachedTapRegexSource = semicolonSource;
+            }
+            patterns = cachedTapRegex;
+        } else {
+            if (cachedAllRegexSource == null || !cachedAllRegexSource.equals(semicolonSource)) {
+                cachedAllRegex = compileSemicolon(semicolonSource);
+                cachedAllRegexSource = semicolonSource;
+            }
+            patterns = cachedAllRegex;
+        }
+        if (patterns == null) {
+            return false;
+        }
+        String t = text == null ? "" : text;
+        String d = desc == null ? "" : desc;
+        for (int i = 0; i < patterns.length; i++) {
+            if (patterns[i].matcher(t).find() || patterns[i].matcher(d).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Pattern[] compileSemicolon(String source) {
+        if (source == null || source.trim().length() == 0) {
+            return null;
+        }
+        String[] parts = source.split(";");
+        java.util.ArrayList<Pattern> out = new java.util.ArrayList<Pattern>();
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].trim();
+            if (p.length() > 0) {
+                out.add(Pattern.compile(p));
+            }
+        }
+        return out.toArray(new Pattern[0]);
+    }
+
+    private static void validateRegex(String key, String source) {
+        if (source == null || source.trim().length() == 0) {
+            return;
+        }
+        String[] parts = source.split(";");
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].trim();
+            if (p.length() == 0) {
+                continue;
+            }
+            try {
+                Pattern.compile(p);
+            } catch (Exception e) {
+                throw new IllegalArgumentException("invalid regex for " + key + ": " + p);
+            }
         }
     }
 
