@@ -166,7 +166,7 @@ fi
 "${ADB[@]}" shell "ls -l /data/tombstones 2>/dev/null" > "$RAW/tombstones.txt" || true
 
 # ControlMonkey 产物（不覆盖设备文件；按固定文件名拉取）
-for f in summary.json dialogs.json transitions.txt scenario_report.json; do
+for f in summary.json dialogs.json transitions.txt scenario_report.json coverage.json; do
   if "${ADB[@]}" shell "[ -f $ARTIFACT_DIR/$f ]" >/dev/null 2>&1; then
     "${ADB[@]}" pull "$ARTIFACT_DIR/$f" "$RAW/controlmonkey/$f" >/dev/null 2>&1 || true
   fi

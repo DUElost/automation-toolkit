@@ -33,7 +33,6 @@ final class State {
     static HashMap<String, Integer> sVisited;
     static HashMap<String, Integer> sPages;
     static ArrayList<String> sPageLabels;
-    static HashMap<String, Integer> sTried;
     static String sLastPage;
     static int sSamePageStreak;
     static int sCurPageId;
@@ -89,6 +88,8 @@ final class State {
     static int sReplays;
     static boolean sReplayOn;
     static boolean sReplayLoad;
+    static boolean sCoverageLoad;
+    static boolean sCoverageSave = true;
     static String sReplayPage;
     static int sReplayCnt;
     /** 0=off, 1=legacy, 2=auto. */
@@ -100,6 +101,7 @@ final class State {
     static boolean sBlacklistEnabled = true;
     static HashSet<String> sRawPages;
     static HashSet<String> sRawVisited;
+    static HashSet<String> sHistoricalPages;
     static int sIgnoredTap;
     static int sIgnoredAll;
 }

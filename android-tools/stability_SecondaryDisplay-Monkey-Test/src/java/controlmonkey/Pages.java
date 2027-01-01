@@ -215,7 +215,7 @@ final class Pages {
 
     static void setPendingAction() {
         if (sLastOk == 0) {
-            NodeOps.clearPending();
+            NodeOps.clearTransitionPending();
             return;
         }
         String src = sCurStableKey;
@@ -224,18 +224,18 @@ final class Pages {
         }
         String kind = kindForLabel(sLastLabel);
         if (kind == null) {
-            NodeOps.clearPending();
+            NodeOps.clearTransitionPending();
             return;
         }
         String target = "-";
         if (kind.equals("TAP") || kind.equals("LONG") || kind.equals("SWIPE")) {
             if (!validNodeTarget(sLastTarget)) {
-                NodeOps.clearPending();
+                NodeOps.clearTransitionPending();
                 return;
             }
             target = sLastTargetKey;
             if (target == null) {
-                NodeOps.clearPending();
+                NodeOps.clearTransitionPending();
                 return;
             }
         }
@@ -264,6 +264,6 @@ final class Pages {
                 trans.put(key, dst);
             }
         }
-        NodeOps.clearPending();
+        NodeOps.clearTransitionPending();
     }
 }

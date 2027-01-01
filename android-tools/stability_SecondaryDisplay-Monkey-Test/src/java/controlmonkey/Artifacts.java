@@ -31,6 +31,10 @@ final class Artifacts {
         return sBaseDir + "/dialogs.json";
     }
 
+    static String coveragePath() {
+        return sBaseDir + "/coverage.json";
+    }
+
     private Artifacts() {
     }
 
@@ -146,6 +150,15 @@ final class Artifacts {
                 .append(",\"rawPages\":").append(sRawPages == null ? 0 : sRawPages.size())
                 .append(",\"ignoredTap\":").append(sIgnoredTap)
                 .append(",\"ignoredAll\":").append(sIgnoredAll)
+                .append(",\"coverageLoad\":").append(sCoverageLoad)
+                .append(",\"coverageSave\":").append(sCoverageSave)
+                .append(",\"actions\":").append(PageActionState.actionCount())
+                .append(",\"actionStates\":{\"unvisited\":")
+                .append(PageActionState.countState(PageActionState.UNVISITED))
+                .append(",\"valid\":").append(PageActionState.countState(PageActionState.VALID))
+                .append(",\"attempted\":").append(PageActionState.countState(PageActionState.ATTEMPTED))
+                .append(",\"saturated\":").append(PageActionState.countState(PageActionState.SATURATED))
+                .append("}")
                 .append(",\"thresholds\":{\"visit\":").append(sThrVisit)
                 .append(",\"tried\":").append(sThrTried)
                 .append(",\"scrollPct\":").append(sThrScrollPct)

@@ -16,6 +16,7 @@
 #   --empty-retry: 无窗口时步内重查次数（每次 120ms，默认 2；0=关闭；>0 启用 waitRoot2 并同时汇报 raw/final 空窗口率）
 #   --scenarios / --scenario-ids / --scenario-interval-steps / --scenario-report: 模式 B 并发场景注入（本地 JSON 自动推送设备端）
 #   --normalize=on|off / --blacklist=on|off: P4 归一化稳定键/Profile 黑名单开关（默认 on）
+#   --coverage-load=on|off / --coverage-save=on|off: P4-M2 跨轮覆盖账本 coverage.json 加载/保存（默认 load 跟随 replay-load，save on）
 #   decider=heuristic  使用内置启发式选点（默认）
 #   decider=fastbot    使用 Fastbot 开源原生决策引擎（AiClient + libfastbot_native.so）
 #                      Fastbot 工件受 Fastbot Revised License（仅内部使用，不得对外分发）约束，
@@ -51,6 +52,7 @@ CLICK_VISIT=4; CLICK_TRIED=2; SCROLL_GATE=40; SAT_STEPS=20; PAGE_BUDGET=40
 REPLAY=1; REPLAY_LOAD=0; EMPTY_RETRY=2
 SCENARIOS_LOCAL_SRC=""; SCENARIOS_ARG=""; SCENARIO_IDS=""; SCENARIO_INTERVAL=20; SCENARIO_REPORT_DEV=""
 NORMALIZE_OPT=""; BLACKLIST_OPT=""
+COVERAGE_LOAD_OPT=""; COVERAGE_SAVE_OPT=""
 # 第一遍：位置参数（仅前 14 个，保持向后兼容）
 _pos=0
 for a in "$@"; do
@@ -99,6 +101,14 @@ for a in "$@"; do
     --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
     --normalize=*) NORMALIZE_OPT="${a#*=}"; case "$NORMALIZE_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --normalize=$NORMALIZE_OPT" >&2; exit 2 ;; esac ;;
     --blacklist=*) BLACKLIST_OPT="${a#*=}"; case "$BLACKLIST_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --blacklist=$BLACKLIST_OPT" >&2; exit 2 ;; esac ;;
+    --coverage-load=*)
+      v="${a#*=}"
+      case "$v" in on|1|true|ON|TRUE) COVERAGE_LOAD_OPT=1 ;; off|0|false|OFF|FALSE) COVERAGE_LOAD_OPT=0 ;; *) echo "无效 --coverage-load=$v" >&2; exit 2 ;; esac
+      ;;
+    --coverage-save=*)
+      v="${a#*=}"
+      case "$v" in on|1|true|ON|TRUE) COVERAGE_SAVE_OPT=1 ;; off|0|false|OFF|FALSE) COVERAGE_SAVE_OPT=0 ;; *) echo "无效 --coverage-save=$v" >&2; exit 2 ;; esac
+      ;;
     --scenarios=*)
       SCENARIOS_LOCAL_SRC="${a#*=}"
       [ -n "$SCENARIOS_LOCAL_SRC" ] || { echo "--scenarios 不能为空" >&2; exit 2; }
@@ -145,6 +155,8 @@ case "$REPLAY_LOAD" in
   1|true|on) REPLAY_LOAD=1 ;;
   *) if [ "$REPLAY_LOAD" -ne 0 ] 2>/dev/null; then REPLAY_LOAD=1; else REPLAY_LOAD=0; fi ;;
 esac
+COVERAGE_LOAD="${COVERAGE_LOAD_OPT:-$REPLAY_LOAD}"
+COVERAGE_SAVE="${COVERAGE_SAVE_OPT:-1}"
 # profile 解析（默认读取 profiles/mly_lx2.properties；本地文件自动推送；CLI 覆盖 display/camera）
 CM_DISPLAY_ID=""; CM_WIDTH=""; CM_HEIGHT=""; CM_CAMERA_PKG=""; CM_SHELL_PKG=""
 CM_SLEEP_SETTING=""; CM_CANCEL_X=""; CM_CANCEL_Y=""
@@ -283,16 +295,12 @@ fi
 # 清理上次可能残留的注入触点
 "${ADB[@]}" shell "input -d $DISPLAY_ID motionevent CANCEL $CANCEL_X $CANCEL_Y" >/dev/null 2>&1 || true
 
-# 清理上一轮运行产物，保证 summary.json / pages 只反映本轮；replayLoad=1 时保留 transitions.txt 供跨轮次加载
-if [ "$REPLAY_LOAD" != "0" ]; then
-  "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey/pages; rm -f /data/local/tmp/ControlMonkey/summary.json /data/local/tmp/ControlMonkey/dialogs.json" >/dev/null 2>&1 || true
-else
-  "${ADB[@]}" shell "rm -rf /data/local/tmp/ControlMonkey" >/dev/null 2>&1 || true
-fi
+# 清理本轮一次性产物；按参数分别保留 transitions.txt / coverage.json（兼容 replay-load 与 coverage-load 独立组合）
+"${ADB[@]}" shell "mkdir -p /data/local/tmp/ControlMonkey; rm -rf /data/local/tmp/ControlMonkey/pages; rm -f /data/local/tmp/ControlMonkey/summary.json /data/local/tmp/ControlMonkey/dialogs.json /data/local/tmp/ControlMonkey/steps.jsonl /data/local/tmp/ControlMonkey/scenario_report.json; [ $REPLAY_LOAD = 0 ] && rm -f /data/local/tmp/ControlMonkey/transitions.txt; [ $COVERAGE_LOAD = 0 ] && rm -f /data/local/tmp/ControlMonkey/coverage.json; true" >/dev/null 2>&1 || true
 
-echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY$NORM_OPTS$SCENARIO_OPTS ----"
+echo "---- 副屏 $st; ControlMonkey steps=$STEPS throttle=${THROTTLE}ms gesture=${GEST}% seed=$SEED runtime=${RT}min depth=$DEPTH decider=$DECIDER thr=${CLICK_VISIT}/${CLICK_TRIED}/${SCROLL_GATE} sat=$SAT_STEPS budget=$PAGE_BUDGET replay=$REPLAY load=$REPLAY_LOAD emptyRetry=$EMPTY_RETRY covLoad=$COVERAGE_LOAD covSave=$COVERAGE_SAVE$NORM_OPTS$SCENARIO_OPTS ----"
 set +e
-"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY$NORM_OPTS$SCENARIO_OPTS"
+"${ADB[@]}" shell "CLASSPATH=$CP app_process /system/bin ControlMonkey --profile=$PROFILE_ARG --display-id=$DISPLAY_ID --camera-pkg=$CAMERA_PKG --steps=$STEPS --throttle-ms=$THROTTLE --gesture-pct=$GEST --seed=$SEED --runtime-min=$RT --depth=$DEPTH --decider=$DECIDER --click-visit=$CLICK_VISIT --click-tried=$CLICK_TRIED --scroll-gate-pct=$SCROLL_GATE --sat-steps=$SAT_STEPS --page-budget=$PAGE_BUDGET --replay=$REPLAY_ARG --replay-load=$REPLAY_LOAD --empty-retry=$EMPTY_RETRY --coverage-load=$COVERAGE_LOAD --coverage-save=$COVERAGE_SAVE$NORM_OPTS$SCENARIO_OPTS"
 rc=$?
 set -e
 

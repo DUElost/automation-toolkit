@@ -35,8 +35,8 @@ final class Replay {
             if (!NodeOps.replayAllowed(node)) {
                 return 0;
             }
+            NodeOps.markElemAction(node, "TAP");
             NodeOps.markVisited(node);
-            NodeOps.markElemTried(node);
             ok = Input.tapNode(node) ? 1 : 0;
             target = NodeOps.nodeTarget(node);
             label = "REPLAY_TAP";
@@ -45,8 +45,8 @@ final class Replay {
             if (!NodeOps.replayAllowed(node)) {
                 return 0;
             }
+            NodeOps.markElemAction(node, "LONG");
             NodeOps.markVisited(node);
-            NodeOps.markElemTried(node);
             ok = Input.longPressNode(node) ? 1 : 0;
             target = NodeOps.nodeTarget(node);
             label = "REPLAY_LONG";
@@ -55,8 +55,8 @@ final class Replay {
             if (!NodeOps.replayAllowed(node)) {
                 return 0;
             }
+            NodeOps.markElemAction(node, "SWIPE");
             NodeOps.markVisited(node);
-            NodeOps.markElemTried(node);
             ok = Input.swipeInNode(node) ? 1 : 0;
             target = NodeOps.nodeTarget(node);
             label = "REPLAY_SWIPE";

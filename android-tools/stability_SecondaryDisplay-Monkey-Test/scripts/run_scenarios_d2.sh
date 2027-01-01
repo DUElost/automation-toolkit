@@ -9,7 +9,7 @@
 #       [--mode=solo|concurrent] [--steps=N] [--throttle-ms=MS] [--seed=N]
 #       [--decider=heuristic|fastbot] [--scenario-interval-steps=N]
 #       [--runtime-min=MIN] [--gesture-pct=N] [--depth=N] [--replay=off|legacy|auto] [--empty-retry=N]
-#       [--normalize=on|off] [--blacklist=on|off]
+#       [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]
 # 默认: catalog=scenarios/mly_lx2.json profile=mly_lx2 mode=solo report=logs/scenario_report.json
 #       concurrent 默认 steps=85 throttle=500 seed=0 decider=heuristic interval=10（覆盖全部 8 场景）
 # 说明:
@@ -41,6 +41,7 @@ REPORT="$ROOT/logs/scenario_report.json"
 STEPS=85; THROTTLE=500; SEED=0; DECIDER=heuristic; INTERVAL=10
 RUNTIME_MIN=0; GEST=20; DEPTH=12; REPLAY_OPT=""; EMPTY_RETRY=2
 NORMALIZE_OPT=""; BLACKLIST_OPT=""
+COVERAGE_LOAD_OPT=""; COVERAGE_SAVE_OPT=""
 PROFILE_LOCAL_SRC=""; PROFILE_ARG=mly_lx2
 DISPLAY_ID=""; CAMERA_PKG=""; SHELL_PKG=""; SLEEP_SETTING=""; CANCEL_X=""; CANCEL_Y=""
 
@@ -79,6 +80,8 @@ for a in "$@"; do
     --empty-retry=*) EMPTY_RETRY="${a#*=}" ;;
     --normalize=*) NORMALIZE_OPT="${a#*=}"; case "$NORMALIZE_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --normalize=$NORMALIZE_OPT" >&2; exit 2 ;; esac ;;
     --blacklist=*) BLACKLIST_OPT="${a#*=}"; case "$BLACKLIST_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --blacklist=$BLACKLIST_OPT" >&2; exit 2 ;; esac ;;
+    --coverage-load=*) COVERAGE_LOAD_OPT="${a#*=}"; case "$COVERAGE_LOAD_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --coverage-load=$COVERAGE_LOAD_OPT" >&2; exit 2 ;; esac ;;
+    --coverage-save=*) COVERAGE_SAVE_OPT="${a#*=}"; case "$COVERAGE_SAVE_OPT" in on|off|1|0|true|false|ON|OFF|TRUE|FALSE) ;; *) echo "无效 --coverage-save=$COVERAGE_SAVE_OPT" >&2; exit 2 ;; esac ;;
     --help|-h)
       sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0
@@ -215,6 +218,8 @@ else
   fi
   [ -n "$NORMALIZE_OPT" ] && RUN_ARGS+=("--normalize=$NORMALIZE_OPT")
   [ -n "$BLACKLIST_OPT" ] && RUN_ARGS+=("--blacklist=$BLACKLIST_OPT")
+  [ -n "$COVERAGE_LOAD_OPT" ] && RUN_ARGS+=("--coverage-load=$COVERAGE_LOAD_OPT")
+  [ -n "$COVERAGE_SAVE_OPT" ] && RUN_ARGS+=("--coverage-save=$COVERAGE_SAVE_OPT")
   echo "---- Scenario mode=B catalog=$(basename "$CATALOG") interval=$INTERVAL steps=$STEPS ----"
   rm -f "$REPORT"
   _dev_now=$("${ADB[@]}" shell "date +%s" 2>/dev/null | tr -d '\r')

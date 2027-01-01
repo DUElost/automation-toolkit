@@ -43,8 +43,10 @@ PURE_SOURCES=(
   src/java/controlmonkey/Empty.java
   src/java/controlmonkey/ReplayPolicy.java
   src/java/controlmonkey/Swipe.java
+  src/java/controlmonkey/PageActionState.java
   src/java/controlmonkey/NodeOps.java
   src/java/controlmonkey/Pages.java
+  src/java/controlmonkey/CoverageLedger.java
   src/java/controlmonkey/Dialogs.java
   src/java/controlmonkey/Artifacts.java
   src/java/controlmonkey/DeviceProfile.java

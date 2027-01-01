@@ -42,9 +42,15 @@ final class NodeOps {
         return v == null ? 0 : v.intValue();
     }
 
+    static String currentPageKey() {
+        if (sCurStableKey != null && sCurStableKey.length() > 0) {
+            return sCurStableKey;
+        }
+        return "page" + sCurPageId;
+    }
+
     static int triedElem(NodeInfo n) {
-        Integer v = sTried.get(sCurPageId + "::E:" + coverSig(n));
-        return v == null ? 0 : v.intValue();
+        return PageActionState.attemptsForTarget(currentPageKey(), coverSig(n));
     }
 
     static void markVisited(NodeInfo n) {
@@ -57,35 +63,41 @@ final class NodeOps {
     }
 
     static void addTried(String key) {
-        String k = sCurPageId + "::" + key;
-        Integer v = sTried.get(k);
-        sTried.put(k, v == null ? 1 : v.intValue() + 1);
+        String page = currentPageKey();
+        if (key == null || key.length() == 0) {
+            return;
+        }
+        if (key.startsWith("E:")) {
+            PageActionState.recordAttempt(page, "NODE", key.substring(2), sCurStep);
+        } else if (key.equals("G")) {
+            PageActionState.recordAttempt(page, "GESTURE", "-", sCurStep);
+        } else if (key.equals("BACK")) {
+            PageActionState.recordAttempt(page, "BACK", "-", sCurStep);
+        } else {
+            PageActionState.recordAttempt(page, "NODE", key, sCurStep);
+        }
     }
 
     static void markElemTried(NodeInfo n) {
-        addTried("E:" + coverSig(n));
+        PageActionState.recordAttempt(currentPageKey(), "NODE", coverSig(n), sCurStep);
+    }
+
+    static void markElemAction(NodeInfo n, String kind) {
+        PageActionState.recordAttempt(currentPageKey(), kind, coverSig(n), sCurStep);
     }
 
     static int weight(NodeInfo n) {
-        int w = 10;
+        int base = 10;
         if (n.clickable) {
-            w += 8;
+            base += 8;
         }
         if (n.scrollable) {
-            w += 3;
+            base += 3;
         }
         if (n.text.length() > 0 || n.desc.length() > 0) {
-            w += 4;
+            base += 4;
         }
-        int te = triedElem(n);
-        if (te == 0) {
-            return w + 8;
-        }
-        w -= te * 3;
-        if (w <= 0) {
-            w = 1;
-        }
-        return w;
+        return PageActionState.weighted(currentPageKey(), coverSig(n), base);
     }
 
     static boolean isSelectable(NodeInfo n) {
@@ -102,11 +114,7 @@ final class NodeOps {
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
             if (eligibleCandidate(node, skipTapBlocked)) {
-                int w = weight(node) - visitCount(node) * 3;
-                if (w <= 0) {
-                    w = 1;
-                }
-                total += w;
+                total += weight(node);
             }
         }
         if (total <= 0) {
@@ -118,11 +126,7 @@ final class NodeOps {
         for (int i = 0; i < n; i++) {
             NodeInfo node = nodes.get(i);
             if (eligibleCandidate(node, skipTapBlocked)) {
-                int w = weight(node) - visitCount(node) * 3;
-                if (w <= 0) {
-                    w = 1;
-                }
-                acc += w;
+                acc += weight(node);
                 if (r < acc) {
                     return node;
                 }
@@ -174,10 +178,14 @@ final class NodeOps {
     }
 
     static String markPointTried(ArrayList<NodeInfo> nodes, int x, int y) {
+        return markPointAction(nodes, x, y, "NODE");
+    }
+
+    static String markPointAction(ArrayList<NodeInfo> nodes, int x, int y, String kind) {
         NodeInfo node = findNodeAt(nodes, x, y);
         if (node != null) {
+            markElemAction(node, kind);
             markVisited(node);
-            markElemTried(node);
             return nodeTarget(node);
         }
         return "fb:rect";
@@ -327,10 +335,15 @@ final class NodeOps {
         sLastOk = ok;
     }
 
-    static void clearPending() {
+    static void clearTransitionPending() {
         sPendingSrc = null;
         sPendingKind = null;
         sPendingTarget = null;
+    }
+
+    static void clearPending() {
+        clearTransitionPending();
+        PageActionState.clearPending();
     }
 
     static boolean fbClickBlocked(NodeInfo node) {

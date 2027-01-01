@@ -25,6 +25,9 @@ final class Config {
     /** 0=off, 1=legacy, 2=auto. */
     int replayMode = 1;
     boolean replayLoad = false;
+    boolean coverageLoad = false;
+    boolean coverageLoadSet = false;
+    boolean coverageSave = true;
     int emptyRetry = 2;
     String profile = DeviceProfile.DEFAULT_PROFILE;
     int displayId = -1;
@@ -187,6 +190,11 @@ final class Config {
             } else {
                 throw new IllegalArgumentException("invalid --replay-load value: " + value);
             }
+        } else if (key.equals("coverage-load")) {
+            coverageLoad = parseOnOff(key, value);
+            coverageLoadSet = true;
+        } else if (key.equals("coverage-save")) {
+            coverageSave = parseOnOff(key, value);
         } else if (key.equals("empty-retry")) {
             emptyRetry = Integer.parseInt(value);
         } else if (key.equals("profile")) {
@@ -276,6 +284,8 @@ final class Config {
         State.sReplayMode = replayMode;
         State.sReplayOn = replayMode != 0;
         State.sReplayLoad = replayLoad;
+        State.sCoverageLoad = coverageLoadSet ? coverageLoad : replayLoad;
+        State.sCoverageSave = coverageSave;
         State.sEmptyRetryLimit = emptyRetry;
         State.sNormalizeEnabled = normalize;
         State.sBlacklistEnabled = blacklist;
@@ -289,6 +299,6 @@ final class Config {
                 + "--scroll-gate-pct=40 --sat-steps=20 --page-budget=40 --replay=legacy --replay-load=0 "
                 + "[--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] [--wake-only]\n"
                 + "  scenario: [--scenarios=<file>] [--scenario-ids=a,b] [--scenario-interval-steps=20] [--scenario-report=<path>]\n"
-                + "  P4: [--normalize=on|off] [--blacklist=on|off]";
+                + "  P4: [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]";
     }
 }
