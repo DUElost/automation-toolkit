@@ -37,6 +37,7 @@ stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
 │   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
 │   ├── run_scenarios_d2.sh 外部事件场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
+│   ├── summarize_steps_d2.sh 离线 steps.jsonl 汇总（按页停留/有效率/动作饱和 + 最近 N 步轨迹）
 │   ├── collect_incident_d2.sh 异常现场采集与归因（平台优先 + ControlMonkey 上下文 → incident.json + report.md）
 │   ├── monkey_d2_stp.sh    STP/AIMonkey 统一包装（参数映射/预授权/运行/产物/incident/result.json/退出码）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
@@ -45,7 +46,7 @@ stability_SecondaryDisplay-Monkey-Test/
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化、PageActionState/CoverageLedger 动作账本）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化、PageActionState/CoverageLedger 动作账本、StepLog/StepAnalyzer/StepSummaryCli 步骤观测）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
@@ -206,7 +207,8 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
   --decider=heuristic --click-visit=4 --click-tried=2 --scroll-gate-pct=40 --sat-steps=20 --page-budget=40 \
   --replay=legacy --replay-load=0 [--empty-retry=2] [--profile=mly_lx2|<file>] [--display-id=N] [--camera-pkg=PKG] \
   [--scenarios=<file> --scenario-interval-steps=20 --scenario-ids=a,b --scenario-report=<device path>] \
-  [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off]
+  [--normalize=on|off] [--blacklist=on|off] [--coverage-load=on|off] [--coverage-save=on|off] \
+  [--steps-log=on|off] [--steps-log-sample=N] [--steps-log-max-kb=8192]
 ./scripts/run_control_d2.sh --steps=15 --throttle-ms=300 --gesture-pct=20 --seed=777
 ```
 
@@ -231,6 +233,7 @@ scrollable / bounds` 识别控件，在控件 bounds 内点击或滑动；另有
 # --normalize=on|off: 动态文本归一化 + 统一 stablePageKey（默认 on；off 为旧逻辑 fallback，summary 仍输出 rawUniqueNodes/rawPages）
 # --blacklist=on|off: Profile 黑名单开关（默认 on；ignore.tap 仅禁止点选、保留树/页面签名；ignore.all 完全屏蔽）
 # --coverage-load/--coverage-save: P4-M2 跨轮动作覆盖账本 coverage.json 加载/保存（load 默认跟随 replay-load，save 默认 on）
+# --steps-log/--steps-log-sample/--steps-log-max-kb: P4-M3 流式 steps.jsonl（默认 on/每步/8192KB 上限）
 ```
 
 设备端直接运行（等价；位置参数与命名参数均支持）：
@@ -677,6 +680,25 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   真机验证 `coverage-load=0` 首次生成 `coverage.json`，随后 `--replay-load=0 --coverage-load=1` 跨轮加载成功且清理后文件保留
   （run1 `actions=11 actionStates={valid:3,attempted:8,saturated:0}`；run2 `actions=14 actionStates={valid:5,attempted:8,saturated:1}`，
   `pages=2` 不混入历史页、旧页保留在 coverage.json（5 pages），本轮 `pages/page-*.xml` 正常保存）。详见 `evidence/p4_m2_action_ledger_20270101.md`。
+
+## P4-M3：流式步骤观测 steps.jsonl + 离线汇总 CLI + 事故取证接入（2027-01-01）
+
+- 引擎：`bin/ControlMonkey.dex` 143,800 B，md5 `95c6e74d74b049ef6b676672c88545e1`
+- **R6 流式 `steps.jsonl`**
+  - 新增 `StepLog`：`BufferedWriter`(8KB) 流式追加，严禁整文件覆写；每 20 行批量 flush + `close()` flush；
+    支持 `--steps-log=on|off`（默认 on）、`--steps-log-sample=N`（默认 1 全部，隔 N 采样）、`--steps-log-max-kb=N`（默认 8192KB=8MB）
+    硬体积上限，超限置 `truncated=true` 不再写；写 `summary.json` 的 `stepsLog/stepsLogLines/stepsLogBytes/stepsLogTruncated`；
+  - 每行 JSON 字段：`step/action/ok/target/pageStableKey/pageId/nodeCount/unique/newElements/emptyReason/mode`；
+    Engine 正常步与 `SKIP_NO_WINDOW` 空窗步均记录；`run_control_d2.sh` 清理本轮 `steps.jsonl`，`monkey_d2_stp.sh`/`collect_incident_d2.sh` 拉取。
+- **离线汇总**
+  - 新增纯 Java `StepAnalyzer` + `StepSummaryCli` + `scripts/summarize_steps_d2.sh`：
+    `--steps=FILE [--coverage=FILE] [--out=FILE] [--format=json|text] [--limit=N]`；
+  - 输出 `step_summary.json`：`total/ok/fail/empty/okRate/emptyReasons/actionStates`、按页 `steps/ok/fail/empty/okRate/newElements/actions/actionStates`
+    （按页停留/有效率/饱和状态曲线）以及 `head`/`tail` 最近 N 步操作轨迹；text 格式输出可读摘要；
+  - `collect_incident_d2.sh` 事故包拉取 `steps.jsonl` 并自动生成 `step_summary.json` / `step_summary.txt`。
+- 验证：host `583` checks + `STP_DRYRUN_OK`；device `599` checks；e2e `7` checks 通过；
+  真机 10 步 `steps.jsonl` 10 行（2320 B）与 `summary.json stepsLogLines=10` 一致，incident 包生成 `step_summary.json/txt`
+  （`total=10 ok=10 okRate=100 actionStates={valid:3,saturated:1} pages=3 tail=10`）。详见 `evidence/p4_m3_steps_observability_20270101.md`。
 
 ## 实测结果（2026-12-24）
 

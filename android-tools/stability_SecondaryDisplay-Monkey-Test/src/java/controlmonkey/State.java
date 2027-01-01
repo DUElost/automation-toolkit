@@ -104,4 +104,10 @@ final class State {
     static HashSet<String> sHistoricalPages;
     static int sIgnoredTap;
     static int sIgnoredAll;
+    static boolean sStepsLog = true;
+    static int sStepsLogSample = 1;
+    static long sStepsLogMaxBytes = 8L * 1024L * 1024L;
+    static int sStepsLogLines;
+    static long sStepsLogBytes;
+    static boolean sStepsLogTruncated;
 }

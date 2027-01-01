@@ -47,6 +47,9 @@ PURE_SOURCES=(
   src/java/controlmonkey/NodeOps.java
   src/java/controlmonkey/Pages.java
   src/java/controlmonkey/CoverageLedger.java
+  src/java/controlmonkey/StepLog.java
+  src/java/controlmonkey/StepAnalyzer.java
+  src/java/controlmonkey/StepSummaryCli.java
   src/java/controlmonkey/Dialogs.java
   src/java/controlmonkey/Artifacts.java
   src/java/controlmonkey/DeviceProfile.java
