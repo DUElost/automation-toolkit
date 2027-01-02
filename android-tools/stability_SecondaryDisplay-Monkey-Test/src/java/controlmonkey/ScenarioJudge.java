@@ -23,6 +23,15 @@ final class ScenarioJudge {
         if (cmd.startsWith("click:")) {
             return cmd.substring(6).trim().length() > 0;
         }
+        if (cmd.equals("back")) {
+            return true;
+        }
+        if (cmd.startsWith("tap:")) {
+            return isValidTapTarget(cmd.substring(4));
+        }
+        if (cmd.startsWith("longclick:")) {
+            return isValidTapTarget(cmd.substring(10));
+        }
         if (cmd.startsWith("sleep:")) {
             try {
                 return Integer.parseInt(cmd.substring(6).trim()) >= 0;
@@ -31,6 +40,141 @@ final class ScenarioJudge {
             }
         }
         return false;
+    }
+
+    static boolean isValidTapTarget(String target) {
+        if (target == null) {
+            return false;
+        }
+        String t = target.trim();
+        if (t.length() == 0) {
+            return false;
+        }
+        if (hasSelectorPrefix(t)) {
+            int colon = t.indexOf(':');
+            return t.substring(colon + 1).trim().length() > 0;
+        }
+        if (t.indexOf(',') >= 0) {
+            return parseCoords(t) != null;
+        }
+        return true;
+    }
+
+    static boolean hasSelectorPrefix(String target) {
+        return target != null && (target.startsWith("text:")
+                || target.startsWith("desc:") || target.startsWith("rid:"));
+    }
+
+    /** Parse "x,y" coordinates; returns null for selectors or malformed values. */
+    static int[] parseCoords(String target) {
+        if (target == null) {
+            return null;
+        }
+        String t = target.trim();
+        int comma = t.indexOf(',');
+        if (comma <= 0 || comma != t.lastIndexOf(',') || comma == t.length() - 1) {
+            return null;
+        }
+        String xs = t.substring(0, comma).trim();
+        String ys = t.substring(comma + 1).trim();
+        if (!allDigits(xs) || !allDigits(ys)) {
+            return null;
+        }
+        try {
+            int x = Integer.parseInt(xs);
+            int y = Integer.parseInt(ys);
+            if (x < 0 || y < 0) {
+                return null;
+            }
+            return new int[]{x, y};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static boolean allDigits(String s) {
+        if (s.length() == 0) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Resolve a tap/longclick selector against collected nodes on display 2.
+     * Supported forms: x,y coordinates (handled by caller), plain text/desc/rid match,
+     * or prefixed text:/desc:/rid: (case-insensitive exact first, then substring).
+     */
+    static NodeInfo resolveTapTarget(ArrayList<NodeInfo> nodes, String target) {
+        if (nodes == null || target == null) {
+            return null;
+        }
+        String t = target.trim();
+        if (t.length() == 0 || (!hasSelectorPrefix(t) && parseCoords(t) != null)) {
+            return null;
+        }
+        String field = "any";
+        String value = t;
+        if (t.startsWith("text:")) {
+            field = "text";
+            value = t.substring(5).trim();
+        } else if (t.startsWith("desc:")) {
+            field = "desc";
+            value = t.substring(5).trim();
+        } else if (t.startsWith("rid:")) {
+            field = "rid";
+            value = t.substring(4).trim();
+        }
+        if (value.length() == 0) {
+            return null;
+        }
+        NodeInfo hit = findTapNode(nodes, field, value, true);
+        return hit != null ? hit : findTapNode(nodes, field, value, false);
+    }
+
+    private static NodeInfo findTapNode(ArrayList<NodeInfo> nodes, String field, String value,
+                                        boolean exact) {
+        String needle = value.toLowerCase();
+        for (int i = 0; i < nodes.size(); i++) {
+            NodeInfo n = nodes.get(i);
+            if (n == null || n.blocked || n.tapBlocked || n.bounds == null) {
+                continue;
+            }
+            if (n.bounds.width() <= 0 || n.bounds.height() <= 0) {
+                continue;
+            }
+            if (field.equals("text")) {
+                if (matchField(n.text, needle, exact)) {
+                    return n;
+                }
+            } else if (field.equals("desc")) {
+                if (matchField(n.desc, needle, exact)) {
+                    return n;
+                }
+            } else if (field.equals("rid")) {
+                if (matchField(n.rid, needle, exact)) {
+                    return n;
+                }
+            } else if (matchField(n.text, needle, exact)
+                    || matchField(n.desc, needle, exact)
+                    || matchField(n.rid, needle, exact)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchField(String value, String needle, boolean exact) {
+        if (value == null || value.length() == 0) {
+            return false;
+        }
+        String v = value.toLowerCase();
+        return exact ? v.equals(needle) : v.contains(needle);
     }
 
     static boolean isValidPredicate(String pred) {

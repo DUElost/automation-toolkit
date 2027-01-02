@@ -36,8 +36,9 @@
 stability_SecondaryDisplay-Monkey-Test/
 ├── scripts/
 │   ├── run_control_d2.sh   ControlMonkey 一键脚本（推 dex(md5) → 预授权 → 不休眠 → 唤醒副屏 → 清残留触点 → 清产物 → 运行 → 清理）
-│   ├── run_scenarios_d2.sh 外部事件场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
+│   ├── run_scenarios_d2.sh 外部事件/定向路径场景运行器（模式 A 独立逐场景 / 模式 B 与引擎并发；产出 scenario_report.json）
 │   ├── summarize_steps_d2.sh 离线 steps.jsonl 汇总（按页停留/有效率/动作饱和 + 最近 N 步轨迹）
+│   ├── run_ab_d2.sh       P4-M4 heuristic vs fastbot 长跑 A/B（逐轮复位/清模型/拉取 summary/TSV 与并集汇总）
 │   ├── collect_incident_d2.sh 异常现场采集与归因（平台优先 + ControlMonkey 上下文 → incident.json + report.md）
 │   ├── monkey_d2_stp.sh    STP/AIMonkey 统一包装（参数映射/预授权/运行/产物/incident/result.json/退出码）
 │   └── run_monkey_d2.sh    补丁版 monkey 一键脚本（同上流程，参数透传给 monkey）
@@ -46,16 +47,17 @@ stability_SecondaryDisplay-Monkey-Test/
 │   ├── monkey_d2.dex       补丁版 monkey（基于设备 /system/framework/monkey.jar 重打包）
 │   └── A11yProbe2.dex      无障碍节点树验证探针
 ├── src/
-│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化、PageActionState/CoverageLedger 动作账本、StepLog/StepAnalyzer/StepSummaryCli 步骤观测）
+│   ├── java/               ControlMonkey 模块化 Java 源码（入口/配置/DeviceProfile、A11y 树、调度/回放、弹窗、输入、Fastbot 适配/FastbotStats、产物、场景配置/判定/执行/报告、异常归因/报告、Normalizer 归一化、PageActionState/CoverageLedger 动作账本、StepLog/StepAnalyzer/StepSummaryCli 步骤观测）
 │   └── A11yProbe2.smali    无障碍节点树验证探针（smali）
 ├── profiles/mly_lx2.properties  DeviceProfile 示例/默认属性（display id/尺寸/包名/唤醒/睡眠/Fastbot）
 ├── scenarios/mly_lx2.json  外部事件场景目录（8 个场景：调试通知/短信/来电/音乐、相机预览、壁纸选择器、电量）
+├── scenarios/mly_lx2_paths.json P4-M4 DSL 定向 UI 路径目录（长按壁纸→选择器→返回/tap 应用，opt-in）
 ├── stp/aimonkey/           STP/aimonkey 自定义 bundle（bundle.json/run.sh/README.md；不依赖 aim.jar/RearWake）
 ├── tests/java/controlmonkey/ 单测（SelfTestCore / HostTests / DeviceSelfTest）
 ├── patch/patch_monkey.py   生成 monkey_d2.dex 的补丁脚本（smali 文本替换）
 ├── tools/
 │   ├── build_dex.sh        重新组装 dex（ControlMonkey: javac+d8；A11yProbe2: smali）
-│   ├── run_tests.sh        测试入口（host/device/e2e/scenario/all）
+│   ├── run_tests.sh        测试入口（host/device/e2e/scenario/paths/all）
 │   ├── profile.sh          宿主机脚本读取 DeviceProfile properties
 │   └── toolchain.sh        发现 JAVAC/JAVA/D8/ANDROID_JAR/ADB_BIN（支持环境变量覆盖）
 ├── evidence/               验证与对比证据（display 2 节点树 dump、多种子验证、A/B、P0/P1/P2/P3 证据）
@@ -130,6 +132,8 @@ ControlMonkey 已迁至 Java 源码（`src/java/`），通过 JDK 8 语法 `java
 ./tools/run_tests.sh host     # 宿主 JVM 纯逻辑单测（无需 Android SDK，CI 可跑）
 ./tools/run_tests.sh device   # 构建 dex + 设备端 DeviceSelfTest（纯逻辑 + 隐藏 API 桥 + 产物 I/O + 尺寸探测）
 ./tools/run_tests.sh e2e      # 拉起副屏相机 → DeviceSelfTest hardreset 真机 E2E（使用 --wake-only）
+./tools/run_tests.sh scenario # 副屏外部事件场景回归（scenarios/mly_lx2.json，需 adb + 副屏设备）
+./tools/run_tests.sh paths    # P4-M4 DSL 定向 UI 路径回归（scenarios/mly_lx2_paths.json，需 adb + 副屏设备）
 ./tools/run_tests.sh all      # host + device
 ```
 
@@ -266,6 +270,8 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
 ./scripts/run_scenarios_d2.sh --scenario-ids=debug_notify,battery_level_16
 ./scripts/run_scenarios_d2.sh --profile=profiles/mly_lx2.properties --report=logs/report.json
 ./tools/run_tests.sh scenario                                    # 等价设备场景回归（报告写入 build/scenario_report.json）
+./scripts/run_scenarios_d2.sh --catalog=scenarios/mly_lx2_paths.json  # P4-M4 定向 UI 路径（tap/longclick/back DSL）
+./tools/run_tests.sh paths                                       # 等价定向路径回归（报告写入 build/scenario_paths_report.json）
 
 # 模式 B（concurrent）：与 ControlMonkey 并发，在指定步数间隔注入事件并关联引擎日志
 # 默认 steps=85 / scenario-interval-steps=10（覆盖全部 8 场景）；heuristic 默认追加 --replay=off
@@ -278,6 +284,11 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   `timeout_ms`（默认 3000）、`hold_ms`（模式 B 事件保持时间，默认 1500）、`expect_recovery`（默认 true）、`modes`（可选 `["solo"]`/`["concurrent"]`，默认两者）。
 - 命令 DSL：`sh:<shell 命令>`、`click:<按钮文本/desc>`（跨所有 display 找可点击节点并 `ACTION_CLICK`）、`sleep:<ms>`、`wake`（profile 唤醒广播）、
   `swipeup`（显示窗口内上滑，用于关闭 NOTIFY/SMS 等瞬态提示）。
+- P4-M4 定向路径 DSL（仅副屏 display 2，轻量扩展 `ScenarioDevice`，不新增 schemas 引擎）：
+  `tap:<目标>`、`longclick:<目标>`（`<目标>` 支持 `x,y` 坐标，或选择器：纯文本/desc/rid 精确优先再子串，大小写不敏感；
+  可带 `text:`/`desc:`/`rid:` 前缀；跳过被 Profile 屏蔽/零尺寸节点，命中后取节点中心注入触摸）；
+  `back`（通过 `Input.backKey()` 向副屏注入 BACK 键）。
+  定向路径放在独立 opt-in 目录 `scenarios/mly_lx2_paths.json`（`modes=["solo"]`），不改变默认 8 个外部事件场景。
 - 观测谓词（AND，取值支持 `=`/`>`/`>=`/`<`/`<=`）：`on=true|false`、`wins=0`、`nodes=0`、`nodes>=N`、`pkg=<包名>`、`text=<子串>`、`desc=<子串>`、
   `rid=<资源 id 子串>`、`page=<稳定页面键>`、`loading=true|false`、`battery=16`、`log=<日志子串>`（相对注入前日志快照的新增匹配）。
 - 报告（设备端默认 `/data/local/tmp/ControlMonkey/scenario_report.json`，脚本拉取到 `logs/` 或 `--report`）：
@@ -703,6 +714,42 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   真机 10 步 `steps.jsonl` 10 行（2320 B）与 `summary.json stepsLogLines=10` 一致，incident 包生成 `step_summary.json/txt`
   （`total=10 ok=10 okRate=100 actionStates={valid:3,saturated:1} pages=3 tail=10`）。详见 `evidence/p4_m3_steps_observability_20270101.md`。
 
+## P4-M4：Fastbot 归一化 A/B 可观测性 + ScenarioDevice 定向路径 DSL（2027-01-01）
+
+- 引擎：`bin/ControlMonkey.dex` 151,572 B，md5 `a8b5a8742ff580c0ab09c78b9091ffb8`
+- **R7 Fastbot 归一化长跑 A/B 与统计**
+  - 新增纯逻辑 `FastbotStats`：`fastbotAct` 记录 `calls/returned/handled/fallback/blocked/noAction/unsupported/errors`，
+    `Operate` 动作类型 `click/longClick/scroll/back/nop/fuzz/other`，点按命中 `node/rid/desc/cls/miss`，
+    以及可选 `operate.targetSeen/aidSeen`；`summary.json` 输出 `fastbot` 对象，摘要日志输出 `FASTBOT_STATS`（heuristic 全 0）。
+  - 沿用 P4-M1 归一化 `stablePageKey` actId（`d2_<stablePageKey>`）与归一化 XML；Fastbot 仍仅反射访问本地工件，仓库不含工件。
+  - 新增 `scripts/run_ab_d2.sh`：逐轮复位副屏、fastbot 组默认清 `/sdcard/fastbot_<model>.fbm`、调用 `run_control_d2.sh`、
+    拉取 summary、生成 `runs.tsv` 与 `unions.tsv`；支持 `--dry-run` 与 `--fastbot-model-reset=off`（模型复用对照）。
+    典型用法：
+    ```bash
+    ANDROID_SERIAL=<serial> ./scripts/run_ab_d2.sh --steps=500 --throttle-ms=200 \
+      --seeds=20261225,20261226,31415926,27182818 --modes=heuristic,fastbot \
+      --replay=legacy --normalize=on --blacklist=on
+    ```
+    指标口径：同 seed/步数/参数下对比 `steps/ok/fail/empty/uniqueNodes/pages/rawUniqueNodes/rawPages`、动作态
+    `actions/actionStates`、Fastbot `calls/handled/fallback/actions/hits` 以及每组跨 seed 的元素/页面标签并集；
+    Fastbot 等模型冷启动（每轮清 `.fbm`），原始日志与 summary 只留 gitignored `logs/`。
+- **R4 ScenarioDevice 轻量定向路径 DSL**（不新建 schemas 引擎）
+  - `ScenarioJudge`/`ScenarioDevice` 新增 `tap:<目标>`、`longclick:<目标>`、`back`：目标支持 `x,y` 坐标或
+    纯文本/desc/rid 选择器（精确优先再子串，可带 `text:`/`desc:`/`rid:` 前缀并允许前缀值含逗号，跳过 `tapBlocked`/零尺寸节点），
+    命中后取节点中心注入副屏触摸；兼容原 `click:` 与 8 个外部事件场景。
+  - 新增 opt-in `scenarios/mly_lx2_paths.json`（2 条 solo 定向路径：长按壁纸→返回、长按壁纸→tap 应用→封面屏校验），
+    `tools/run_tests.sh paths` 运行路径回归。
+- 验证：host `639` + `STP_DRYRUN_OK` + `STEP_SUMMARY_CLI_OK` + `AB_DRYRUN_OK`；device `655`；e2e `7`；
+  默认场景 `8/8`；定向路径 `2/2`；两台 MLY-LX2 各 `4 seed × 500 步 × heuristic/fastbot` 长跑（16 轮 rc=0，heuristic fail=0、
+  fastbot 15 次过渡窗口瞬态 fail；稳定键并集 15 vs 16，Fastbot 统计覆盖 calls/动作/命中/回退分类）详情与指标见
+  `evidence/p4_m4_ab_dsl_20270101.md`。
+- **定位结论（Issue #72 P4-M4 验收）**：默认稳定性/长稳压测推荐 `heuristic`（两机合计 fail=0、empty=118，无过渡窗口注入失败）；
+  `fastbot` 保留为可选探索补充（归一化稳定键下 union 16 元素/11 页面标签略高于 15/9，但 4000 loop 中 15 次过渡窗口瞬态 fail、
+  门控回退 45.0%、点按 pointMiss 56.6%，需继续优化门控与注入稳定性后再评估默认切换）。
+- **PR #76 评审复核**：`run_ab_d2.sh` 修复稀疏自定义 profile 合并默认 `mly_lx2.properties`（含 fastbot.model 回退/覆盖与校验）、
+  `unions.tsv` 按本轮 seed 精确读取并剥离 `\r`、`jget` 强制至少 1 位数字；补充 `--fastbot-model` 仅用于清理 `.fbm` 名称的注释；
+  Java/dex 未改动（保持 `151,572 B` / md5 `a8b5a8742ff580c0ab09c78b9091ffb8`）。
+
 ## 实测结果（2026-12-24）
 
 - 封面屏常态起步：识别并点击 `TextView`（日期/时钟）、`View "Battery 100 percent"`、`ImageView`（壁纸，content-desc），
@@ -802,7 +849,7 @@ fastbot_local/
 
 1. 每步把 display 2 节点树按 Fastbot `TreeBuilder` 格式序列化为 XML（`<node index=... text=... resource-id=... class=... package=... content-desc=... checkable=... checked=... clickable=... enabled=... focusable=... focused=... scrollable=... long-clickable=... password=... selected=... bounds="[l,t][r,b]">...</node>`，含 XML 转义，限深 25）；
 2. 启动时 `AiClient.InitAgent(AlgorithmType.Reuse, "externaldisplay_d2")`；
-3. 每步 `AiClient.getAction(actId, xml)`：`actId` = `<fastbot.page.prefix><pageKey.hashCode 十六进制>`（默认 `d2_`，基于页面节点签名，跨种子/跨轮次稳定）；
+3. 每步 `AiClient.getAction(actId, xml)`：`actId` = `<fastbot.page.prefix><stablePageKey>`（默认 `d2_`，P4-M1 起使用归一化稳定页面键，动态电量/时间/日期变化不再分裂状态；XML 使用归一化文本并遵守 `ignore.all`）；
 4. `Operate` 映射到副屏动作：
    - `CLICK`/`FEED` → 在 `pos=[l,t,r,b]` 内点击（`FEED` 不做文本输入）；`LONG_CLICK` → 720ms 长按；
      点击/长按后按“包含该坐标的**最小面积**候选节点（同面积取最内层）”记录元素覆盖（`findNodeAt`）；

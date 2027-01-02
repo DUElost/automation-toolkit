@@ -163,6 +163,7 @@ final class Artifacts {
                 .append(",\"attempted\":").append(PageActionState.countState(PageActionState.ATTEMPTED))
                 .append(",\"saturated\":").append(PageActionState.countState(PageActionState.SATURATED))
                 .append("}")
+                .append(",\"fastbot\":").append(FastbotStats.json())
                 .append(",\"thresholds\":{\"visit\":").append(sThrVisit)
                 .append(",\"tried\":").append(sThrTried)
                 .append(",\"scrollPct\":").append(sThrScrollPct)

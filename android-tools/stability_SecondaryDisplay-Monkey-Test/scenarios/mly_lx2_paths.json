@@ -1,0 +1,51 @@
+{
+  "scenarios": [
+    {
+      "id": "wallpaper_longpress_back_path",
+      "description": "Directed path: longclick wallpaper -> wallpaper carousel -> back to cover",
+      "modes": [
+        "solo"
+      ],
+      "inject": [
+        "longclick:wallpaper",
+        "sleep:1000"
+      ],
+      "observe": [
+        "rid=wallpaper_carousel",
+        "rid=wallpaper_carousel_page_root"
+      ],
+      "cleanup": [
+        "back",
+        "sleep:800",
+        "wake"
+      ],
+      "timeout_ms": 3000,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    },
+    {
+      "id": "wallpaper_longpress_tap_apply_path",
+      "description": "Directed path: longclick wallpaper -> tap carousel page root to apply -> cover",
+      "modes": [
+        "solo"
+      ],
+      "inject": [
+        "longclick:wallpaper",
+        "sleep:1000",
+        "tap:rid:wallpaper_carousel_page_root",
+        "sleep:1200"
+      ],
+      "observe": [
+        "rid=mode_normal",
+        "rid=ext_status_bar"
+      ],
+      "cleanup": [
+        "sleep:600",
+        "wake"
+      ],
+      "timeout_ms": 3000,
+      "hold_ms": 1500,
+      "expect_recovery": true
+    }
+  ]
+}

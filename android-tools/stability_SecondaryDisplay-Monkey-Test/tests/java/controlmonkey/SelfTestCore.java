@@ -144,6 +144,7 @@ final class SelfTestCore {
         sReplayCnt = 0;
         sReplayMode = 1;
         sEmptyRetryLimit = 0;
+        FastbotStats.reset();
         sRandom = new Random(12345L);
         sProfile = new DeviceProfile();
     }
@@ -165,6 +166,7 @@ final class SelfTestCore {
         testP4NormalizerBlacklist();
         testP4ActionStateAndLedger();
         testP4StepLogAnalyzer();
+        testP4FastbotStatsAndDsl();
     }
 
     private static void testUtil() {
@@ -839,6 +841,12 @@ final class SelfTestCore {
                 + "\"stepsLog\":true,\"stepsLogLines\":0,\"stepsLogBytes\":0,\"stepsLogTruncated\":false,"
                 + "\"actions\":0,"
                 + "\"actionStates\":{\"unvisited\":0,\"valid\":0,\"attempted\":0,\"saturated\":0},"
+                + "\"fastbot\":{\"calls\":0,\"returned\":0,\"handled\":0,\"fallback\":0,"
+                + "\"blocked\":0,\"noAction\":0,\"unsupported\":0,\"errors\":0,"
+                + "\"actions\":{\"click\":0,\"longClick\":0,\"scroll\":0,\"back\":0,"
+                + "\"nop\":0,\"fuzz\":0,\"other\":0},"
+                + "\"hits\":{\"node\":0,\"rid\":0,\"desc\":0,\"cls\":0,\"miss\":0},"
+                + "\"operate\":{\"targetSeen\":0,\"aidSeen\":0}},"
                 + "\"thresholds\":{\"visit\":4,\"tried\":2,\"scrollPct\":40,"
                 + "\"satSteps\":20,\"pageBudget\":40}}", json, "summary json");
         String tmpDir = System.getProperty("java.io.tmpdir", "/data/local/tmp");
@@ -1920,5 +1928,137 @@ final class SelfTestCore {
         } finally {
             f.delete();
         }
+    }
+
+    private static void testP4FastbotStatsAndDsl() {
+        reset();
+        FastbotStats.recordCall();
+        FastbotStats.recordReturned("CLICK");
+        FastbotStats.recordOperate("tgt", "aid");
+        FastbotStats.recordPointTarget(node("android.widget.Button", "OK", "", "com.x:id/ok",
+                0, 0, 10, 10, true, false));
+        FastbotStats.recordHandled();
+        FastbotStats.recordCall();
+        FastbotStats.recordReturned("SCROLL_LEFT_RIGHT");
+        FastbotStats.recordBlocked();
+        FastbotStats.recordCall();
+        FastbotStats.recordReturned("LONG_CLICK");
+        FastbotStats.recordPointTarget(node("android.widget.Button", "OK", "desc", "",
+                0, 0, 10, 10, true, false));
+        FastbotStats.recordHandled();
+        FastbotStats.recordCall();
+        FastbotStats.recordReturned("BACK");
+        FastbotStats.recordBlocked();
+        FastbotStats.recordCall();
+        FastbotStats.recordNoAction();
+        FastbotStats.recordCall();
+        FastbotStats.recordReturned("WEIRD");
+        FastbotStats.recordUnsupported();
+        FastbotStats.recordCall();
+        FastbotStats.recordError();
+        HashMap<?, ?> fj = (HashMap<?, ?>) Json.parse(FastbotStats.json());
+        eqi(7, ((Number) fj.get("calls")).intValue(), "fastbot stats calls");
+        eqi(5, ((Number) fj.get("returned")).intValue(), "fastbot stats returned");
+        eqi(2, ((Number) fj.get("handled")).intValue(), "fastbot stats handled");
+        eqi(5, ((Number) fj.get("fallback")).intValue(), "fastbot stats fallback");
+        eqi(2, ((Number) fj.get("blocked")).intValue(), "fastbot stats blocked");
+        eqi(1, ((Number) fj.get("noAction")).intValue(), "fastbot stats noAction");
+        eqi(1, ((Number) fj.get("unsupported")).intValue(), "fastbot stats unsupported");
+        eqi(1, ((Number) fj.get("errors")).intValue(), "fastbot stats errors");
+        HashMap<?, ?> fa = (HashMap<?, ?>) fj.get("actions");
+        eqi(1, ((Number) fa.get("click")).intValue(), "fastbot stats click");
+        eqi(1, ((Number) fa.get("longClick")).intValue(), "fastbot stats longClick");
+        eqi(1, ((Number) fa.get("scroll")).intValue(), "fastbot stats scroll");
+        eqi(1, ((Number) fa.get("back")).intValue(), "fastbot stats back");
+        eqi(1, ((Number) fa.get("other")).intValue(), "fastbot stats other");
+        HashMap<?, ?> fh = (HashMap<?, ?>) fj.get("hits");
+        eqi(2, ((Number) fh.get("node")).intValue(), "fastbot stats hit node");
+        eqi(1, ((Number) fh.get("rid")).intValue(), "fastbot stats hit rid");
+        eqi(1, ((Number) fh.get("desc")).intValue(), "fastbot stats hit desc");
+        eqi(0, ((Number) fh.get("miss")).intValue(), "fastbot stats hit miss before reset");
+        HashMap<?, ?> fo = (HashMap<?, ?>) fj.get("operate");
+        eqi(1, ((Number) fo.get("targetSeen")).intValue(), "fastbot stats operate target");
+        eqi(1, ((Number) fo.get("aidSeen")).intValue(), "fastbot stats operate aid");
+        check(FastbotStats.summaryLine().contains("calls=7") && FastbotStats.summaryLine().contains("hitRid=1"),
+                "fastbot stats summary line");
+        FastbotStats.recordPointTarget(null);
+        eqi(1, FastbotStats.pointMiss, "fastbot stats point miss");
+        FastbotStats.reset();
+        eqi(0, FastbotStats.calls, "fastbot stats reset");
+        check(!FastbotStats.summaryLine().contains("calls=7"), "fastbot stats reset line");
+
+        // Scenario DSL: tap / longclick / back validation, coordinate parsing and target resolution.
+        check(ScenarioJudge.isValidCommand("back"), "dsl back valid");
+        check(!ScenarioJudge.isValidCommand("back:1"), "dsl back prefix invalid");
+        check(ScenarioJudge.isValidCommand("tap:148,120"), "dsl tap coords valid");
+        check(ScenarioJudge.isValidCommand("longclick:10,20"), "dsl longclick coords valid");
+        check(ScenarioJudge.isValidCommand("tap:rid:sub_screen_shutter"), "dsl tap rid valid");
+        check(ScenarioJudge.isValidCommand("longclick:desc:Dark beach"), "dsl longclick desc valid");
+        check(ScenarioJudge.isValidCommand("tap:text:Take photo"), "dsl tap text valid");
+        check(ScenarioJudge.isValidCommand("tap:wallpaper"), "dsl tap plain valid");
+        check(ScenarioJudge.isValidCommand("tap:text:Hello, world"), "dsl tap text with comma valid");
+        check(ScenarioJudge.isValidCommand("longclick:rid:a,b"), "dsl longclick rid with comma valid");
+        check(!ScenarioJudge.isValidCommand("tap:"), "dsl tap empty invalid");
+        check(!ScenarioJudge.isValidCommand("tap:rid:"), "dsl tap prefix empty invalid");
+        check(!ScenarioJudge.isValidCommand("tap:1,2,3"), "dsl tap malformed coords invalid");
+        check(!ScenarioJudge.isValidCommand("tap:a,b"), "dsl tap nonnumeric coords invalid");
+        check(!ScenarioJudge.isValidCommand("tap:-1,2"), "dsl tap negative coords invalid");
+        check(!ScenarioJudge.isValidCommand("longclick:1,"), "dsl longclick trailing comma invalid");
+        check(ScenarioJudge.parseCoords(" 12 , 34 ") != null
+                && ScenarioJudge.parseCoords("12,34")[0] == 12
+                && ScenarioJudge.parseCoords("12,34")[1] == 34, "dsl coords parse");
+        check(ScenarioJudge.parseCoords("rid:x") == null && ScenarioJudge.parseCoords("x") == null,
+                "dsl coords non-coordinate null");
+
+        reset();
+        ArrayList<NodeInfo> nodes = new ArrayList<NodeInfo>();
+        NodeInfo cover = node("android.widget.ImageView", "", "Corgi pet live wallpaper",
+                "com.android.externaldisplay:id/pet_wallpaper", 0, 0, 296, 240, false, false);
+        NodeInfo shutter = node("android.widget.ImageButton", "", "Take photo",
+                "com.android.externaldisplay:id/sub_screen_shutter", 236, 160, 280, 204, true, false);
+        NodeInfo delete = node("android.widget.TextView", "Delete", "",
+                "com.android.externaldisplay:id/sub_screen_delete_confirm", 64, 95, 232, 135, true, false);
+        NodeInfo blocked = node("android.widget.TextView", "12:00", "",
+                "com.android.externaldisplay:id/home_time_image", 0, 0, 100, 20, true, false);
+        blocked.tapBlocked = true;
+        NodeInfo hidden = node("android.widget.Button", "Delete", "", "com.x:id/zero", 0, 0, 0, 0, true, false);
+        nodes.add(cover);
+        nodes.add(shutter);
+        nodes.add(delete);
+        nodes.add(blocked);
+        nodes.add(hidden);
+        eq(shutter, ScenarioJudge.resolveTapTarget(nodes, "rid:sub_screen_shutter"), "dsl resolve rid exact");
+        eq(shutter, ScenarioJudge.resolveTapTarget(nodes, "Take photo"), "dsl resolve desc substring");
+        eq(delete, ScenarioJudge.resolveTapTarget(nodes, "text:Delete"), "dsl resolve text exact");
+        eq(delete, ScenarioJudge.resolveTapTarget(nodes, "DELETE"), "dsl resolve any case-insensitive");
+        eq(cover, ScenarioJudge.resolveTapTarget(nodes, "wallpaper"), "dsl resolve plain substring");
+        eq(null, ScenarioJudge.resolveTapTarget(nodes, "rid:home_time_image"), "dsl resolve skips tapBlocked");
+        eq(null, ScenarioJudge.resolveTapTarget(nodes, "rid:zero"), "dsl resolve skips zero bounds");
+        eq(null, ScenarioJudge.resolveTapTarget(nodes, "10,20"), "dsl resolve coords returns null");
+        eq(null, ScenarioJudge.resolveTapTarget(nodes, "desc:missing"), "dsl resolve miss");
+        ArrayList<NodeInfo> commaNodes = new ArrayList<NodeInfo>();
+        commaNodes.add(node("android.widget.TextView", "Hello, world", "", "com.x:id/a,b",
+                0, 0, 100, 20, true, false));
+        commaNodes.add(node("android.widget.TextView", "12,34", "", "", 0, 20, 100, 40, true, false));
+        eq(commaNodes.get(0), ScenarioJudge.resolveTapTarget(commaNodes, "text:Hello, world"),
+                "dsl resolve prefixed text with comma");
+        eq(commaNodes.get(0), ScenarioJudge.resolveTapTarget(commaNodes, "rid:a,b"),
+                "dsl resolve prefixed rid with comma");
+        eq(commaNodes.get(1), ScenarioJudge.resolveTapTarget(commaNodes, "text:12,34"),
+                "dsl resolve prefixed numeric text not coordinate");
+
+        String catalog = "{\"scenarios\":[{\"id\":\"path\",\"description\":\"directed\","
+                + "\"inject\":[\"tap:rid:sub_screen_shutter\",\"longclick:wallpaper\",\"back\",\"sleep:10\"],"
+                + "\"observe\":[\"text=Delete\"],\"cleanup\":[\"back\"],\"modes\":[\"solo\"]}]}";
+        ArrayList<ScenarioCatalog.Scenario> parsed = ScenarioCatalog.parse(catalog);
+        eqi(1, parsed.size(), "dsl catalog parse");
+        eqi(4, parsed.get(0).inject.size(), "dsl catalog inject count");
+        boolean rejected = false;
+        try {
+            ScenarioCatalog.parse("{\"scenarios\":[{\"id\":\"bad\",\"inject\":[\"tap:a,b\"],\"observe\":[\"text=x\"]}]}");
+        } catch (IllegalArgumentException e) {
+            rejected = true;
+        }
+        check(rejected, "dsl catalog rejects bad coords");
     }
 }

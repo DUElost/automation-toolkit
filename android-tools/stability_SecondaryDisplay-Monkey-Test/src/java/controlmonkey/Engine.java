@@ -105,6 +105,7 @@ public final class Engine {
         sPages = new HashMap<String, Integer>();
         sPageLabels = new ArrayList<String>();
         PageActionState.reset();
+        FastbotStats.reset();
         sDlgSeen = new HashSet<String>();
         sDlgLog = new StringBuilder();
         sRootPkg = "";
@@ -315,6 +316,9 @@ public final class Engine {
                 + " rawUniqueNodes=" + (sRawVisited == null ? 0 : sRawVisited.size())
                 + " rawPages=" + (sRawPages == null ? 0 : sRawPages.size())
                 + " ignoredTap=" + sIgnoredTap + " ignoredAll=" + sIgnoredAll);
+        if (sUseFastbot || FastbotStats.calls > 0) {
+            p(FastbotStats.summaryLine());
+        }
         p("SUMMARY steps=" + sStepsDone + " ok=" + sInjectedOk + " fail=" + sInjectedFail
                 + " empty=" + sEmptyTree + " uniqueNodes=" + sVisited.size()
                 + " pages=" + sPages.size() + " rewakes=" + sRewakes + " hardResets=" + sHardResets);
