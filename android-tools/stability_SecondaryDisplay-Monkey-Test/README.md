@@ -743,6 +743,12 @@ CLASSPATH=/data/local/tmp/ControlMonkey.dex app_process /system/bin ControlMonke
   默认场景 `8/8`；定向路径 `2/2`；两台 MLY-LX2 各 `4 seed × 500 步 × heuristic/fastbot` 长跑（16 轮 rc=0，heuristic fail=0、
   fastbot 15 次过渡窗口瞬态 fail；稳定键并集 15 vs 16，Fastbot 统计覆盖 calls/动作/命中/回退分类）详情与指标见
   `evidence/p4_m4_ab_dsl_20270101.md`。
+- **定位结论（Issue #72 P4-M4 验收）**：默认稳定性/长稳压测推荐 `heuristic`（两机合计 fail=0、empty=118，无过渡窗口注入失败）；
+  `fastbot` 保留为可选探索补充（归一化稳定键下 union 16 元素/11 页面标签略高于 15/9，但 4000 loop 中 15 次过渡窗口瞬态 fail、
+  门控回退 45.0%、点按 pointMiss 56.6%，需继续优化门控与注入稳定性后再评估默认切换）。
+- **PR #76 评审复核**：`run_ab_d2.sh` 修复稀疏自定义 profile 合并默认 `mly_lx2.properties`（含 fastbot.model 回退/覆盖与校验）、
+  `unions.tsv` 按本轮 seed 精确读取并剥离 `\r`、`jget` 强制至少 1 位数字；补充 `--fastbot-model` 仅用于清理 `.fbm` 名称的注释；
+  Java/dex 未改动（保持 `151,572 B` / md5 `a8b5a8742ff580c0ab09c78b9091ffb8`）。
 
 ## 实测结果（2026-12-24）
 

@@ -146,6 +146,24 @@ run_host() {
     echo "AB_DRYRUN_INVALID_MODES_NOT_REJECTED" >&2
     exit 1
   fi
+  # Sparse custom profile must merge over default mly_lx2.properties; custom fastbot.model falls back/overrides properly.
+  printf 'display.width=320\n' > "$out/sparse_profile.properties"
+  "$ROOT/scripts/run_ab_d2.sh" --dry-run --profile="$out/sparse_profile.properties" --seeds=1 \
+    --modes=heuristic --out-dir="$out/ab_dry_sparse" > "$out/ab_dryrun_sparse.txt"
+  grep -q "AB_DRY_RUN .*display_id=2 .*camera_pkg=com.myos.camera .*shell_pkg=com.android.externaldisplay .*cancel=150,120 .*fastbot_model=externaldisplay_d2" \
+    "$out/ab_dryrun_sparse.txt"
+  printf 'fastbot.model=custom_model\n' > "$out/custom_model.properties"
+  "$ROOT/scripts/run_ab_d2.sh" --dry-run --profile="$out/custom_model.properties" --seeds=1 \
+    --modes=heuristic --out-dir="$out/ab_dry_model" > "$out/ab_dryrun_model.txt"
+  grep -q "fastbot_model=custom_model" "$out/ab_dryrun_model.txt"
+  "$ROOT/scripts/run_ab_d2.sh" --dry-run --profile="$out/custom_model.properties" --fastbot-model=cli_model \
+    --seeds=1 --modes=heuristic --out-dir="$out/ab_dry_model2" > "$out/ab_dryrun_model2.txt"
+  grep -q "fastbot_model=cli_model" "$out/ab_dryrun_model2.txt"
+  printf 'fastbot.model=bad/model\n' > "$out/bad_model.properties"
+  if "$ROOT/scripts/run_ab_d2.sh" --dry-run --profile="$out/bad_model.properties" >/dev/null 2>&1; then
+    echo "AB_DRYRUN_INVALID_PROFILE_MODEL_NOT_REJECTED" >&2
+    exit 1
+  fi
   echo "AB_DRYRUN_OK"
 }
 

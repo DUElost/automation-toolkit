@@ -12,6 +12,8 @@
 #       [--steps-log=on|off] [--steps-log-sample=N] [--steps-log-max-kb=N]
 #       [--fastbot-model-reset=on|off] [--fastbot-model=MODEL]
 #       [--profile=mly_lx2|FILE] [--display-id=N] [--camera-pkg=PKG] [--dry-run]
+# 说明: --fastbot-model 仅用于指定 reset_device 清理的 /sdcard/fastbot_<MODEL>.fbm 模型名；
+#       引擎决策仍读取 profile 的 fastbot.model（默认 mly_lx2.properties，自定义 profile 可覆盖）。
 # 输出:
 #   <out-dir>/<mode>_seed<seed>.log        每轮完整引擎输出（含 SUMMARY/PAGES/elem）
 #   <out-dir>/summary-<mode>-seed<seed>.json  从设备拉取的 summary.json
@@ -90,33 +92,45 @@ for sd in "${_seeds[@]}"; do
   fi
 done
 
-# profile 解析（与 run_control/run_scenarios 一致）
+# profile 解析（与 run_control 一致：先加载默认 mly_lx2.properties，再叠加自定义稀疏 profile）
 CM_DISPLAY_ID=""; CM_WIDTH=""; CM_HEIGHT=""; CM_CAMERA_PKG=""; CM_SHELL_PKG=""
 CM_SLEEP_SETTING=""; CM_CANCEL_X=""; CM_CANCEL_Y=""
-_PROFILE_FILE="$ROOT/profiles/mly_lx2.properties"
+_DEFAULT_PROFILE_FILE="$ROOT/profiles/mly_lx2.properties"
+if ! cm_profile_apply_file "$_DEFAULT_PROFILE_FILE"; then
+  echo "缺少默认 profile 文件: $_DEFAULT_PROFILE_FILE" >&2
+  exit 2
+fi
 if [ "$PROFILE" != "mly_lx2" ]; then
   if [ ! -f "$PROFILE" ]; then
     echo "profile 需为内置 mly_lx2 或本地 properties 文件: $PROFILE" >&2
     exit 2
   fi
-  _PROFILE_FILE="$PROFILE"
+  cm_profile_apply_file "$PROFILE" || true
 fi
-cm_profile_apply_file "$_PROFILE_FILE" || { echo "缺少 profile 文件: $_PROFILE_FILE" >&2; exit 2; }
 DISPLAY_ID="${DISPLAY_ID_CLI:-$CM_DISPLAY_ID}"
 CAMERA_PKG="${CAMERA_PKG_CLI:-$CM_CAMERA_PKG}"
 SHELL_PKG="$CM_SHELL_PKG"
 CANCEL_X="$CM_CANCEL_X"; CANCEL_Y="$CM_CANCEL_Y"
 if [ -z "$FB_MODEL" ]; then
-  FB_MODEL="$(sed -n 's/^[[:space:]]*fastbot\.model[[:space:]]*=[[:space:]]*//p' "$_PROFILE_FILE" | tr -d '\r' | tail -1)"
+  FB_MODEL="$(sed -n 's/^[[:space:]]*fastbot\.model[[:space:]]*=[[:space:]]*//p' "$_DEFAULT_PROFILE_FILE" | tr -d ' \t\r' | tail -1)"
   [ -n "$FB_MODEL" ] || FB_MODEL="externaldisplay_d2"
+  if [ "$PROFILE" != "mly_lx2" ]; then
+    _CUSTOM_MODEL="$(sed -n 's/^[[:space:]]*fastbot\.model[[:space:]]*=[[:space:]]*//p' "$PROFILE" | tr -d ' \t\r' | tail -1)"
+    if [ -n "$_CUSTOM_MODEL" ]; then
+      FB_MODEL="$_CUSTOM_MODEL"
+    fi
+  fi
 fi
+case "$FB_MODEL" in
+  ''|*[!A-Za-z0-9_.-]*) echo "无效 fastbot model: $FB_MODEL（来自 profile/--fastbot-model）" >&2; exit 2 ;;
+esac
 if [ -z "$OUT_DIR" ]; then
   OUT_DIR="$ROOT/logs/ab_p4m4_$(date +%Y%m%d_%H%M%S)"
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
   echo "AB_DRY_RUN steps=$STEPS throttle_ms=$THROTTLE gesture_pct=$GESTURE depth=$DEPTH replay=$REPLAY normalize=$NORMALIZE blacklist=$BLACKLIST"
-  echo "AB_DRY_RUN out_dir=$OUT_DIR display_id=$DISPLAY_ID fastbot_model=$FB_MODEL fastbot_model_reset=$FB_MODEL_RESET"
+  echo "AB_DRY_RUN out_dir=$OUT_DIR display_id=$DISPLAY_ID camera_pkg=$CAMERA_PKG shell_pkg=$SHELL_PKG cancel=${CANCEL_X},${CANCEL_Y} fastbot_model=$FB_MODEL fastbot_model_reset=$FB_MODEL_RESET"
   for m in "${_modes[@]}"; do
     for sd in "${_seeds[@]}"; do
       echo "AB_RUN mode=$m seed=$sd log=$OUT_DIR/${m}_seed${sd}.log summary=$OUT_DIR/summary-${m}-seed${sd}.json"
@@ -161,7 +175,7 @@ reset_device() {
 
 jget() {
   local file="$1" key="$2"
-  grep -o "\"${key}\":[0-9-]*" "$file" 2>/dev/null | head -1 | cut -d: -f2 || true
+  grep -Eo "\"${key}\":-?[0-9]+" "$file" 2>/dev/null | head -1 | cut -d: -f2 || true
 }
 
 TSV="$OUT_DIR/runs.tsv"
@@ -209,13 +223,13 @@ done
 UNIONS="$OUT_DIR/unions.tsv"
 printf 'mode\tunionElements\tunionPages\n' > "$UNIONS"
 for m in "${_modes[@]}"; do
-  _files=("$OUT_DIR/${m}_seed"*.log)
   all_el="$(mktemp)"
   all_pg="$(mktemp)"
-  for f in "${_files[@]}"; do
+  for sd in "${_seeds[@]}"; do
+    f="$OUT_DIR/${m}_seed${sd}.log"
     [ -f "$f" ] || continue
-    sed -n 's/^  elem: //p' "$f" | sed 's/ x[0-9]*$//' >> "$all_el"
-    sed -n 's/^  page#[0-9]*: //p' "$f" >> "$all_pg"
+    tr -d '\r' < "$f" | sed -n 's/^  elem: //p' | sed 's/ x[0-9]*$//' >> "$all_el"
+    tr -d '\r' < "$f" | sed -n 's/^  page#[0-9]*: //p' >> "$all_pg"
   done
   ue=$(sort -u "$all_el" | wc -l | tr -d ' ')
   up=$(sort -u "$all_pg" | wc -l | tr -d ' ')
